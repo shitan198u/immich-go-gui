@@ -158,10 +158,9 @@ class ProgressCard(QFrame):
         layout.setSpacing(8)
 
         # Status line
+        self._status_tone = "idle"
         self.status_label = QLabel("Idle")
-        self.status_label.setStyleSheet(
-            f"font-size: 14px; font-weight: 700; color: {theme_tokens(_active_theme_name())['text_muted']};"
-        )
+        self._apply_status_style()
         layout.addWidget(self.status_label)
 
         # Folders progress
@@ -180,11 +179,28 @@ class ProgressCard(QFrame):
         self.stats_label.setObjectName("Hint")
         layout.addWidget(self.stats_label)
 
-    def set_idle(self) -> None:
-        self.status_label.setText("Idle")
+    def _apply_status_style(self) -> None:
+        tone = getattr(self, "_status_tone", "idle")
+        color_map = {
+            "idle": theme_tokens(_active_theme_name())["text_muted"],
+            "running": "#3b82f6",
+            "paused": "#f59e0b",
+            "complete_ok": "#22c55e",
+            "complete_err": "#f59e0b",
+        }
+        color = color_map.get(tone, color_map["idle"])
         self.status_label.setStyleSheet(
-            f"font-size: 14px; font-weight: 700; color: {theme_tokens(_active_theme_name())['text_muted']};"
+            f"font-size: 14px; font-weight: 700; color: {color};"
         )
+
+    def refresh_theme(self) -> None:
+        """Re-apply theme-aware status styling without resetting progress."""
+        self._apply_status_style()
+
+    def set_idle(self) -> None:
+        self._status_tone = "idle"
+        self.status_label.setText("Idle")
+        self._apply_status_style()
         self.folders_label.setText("Waiting for changes or scheduled run...")
         self.file_label.setText("")
         self.stats_label.setText("")
@@ -199,10 +215,9 @@ class ProgressCard(QFrame):
         skipped: int = 0,
         failed: int = 0,
     ) -> None:
+        self._status_tone = "running"
         self.status_label.setText("Running")
-        self.status_label.setStyleSheet(
-            "font-size: 14px; font-weight: 700; color: #3b82f6;"
-        )
+        self._apply_status_style()
         self.folders_label.setText(f"Folder {completed} of {total}: {folder}")
         if current_file:
             self.file_label.setText(f"Uploading: {current_file}")
@@ -216,23 +231,19 @@ class ProgressCard(QFrame):
         self.stats_label.setText(" · ".join(parts))
 
     def set_paused(self, reason: str = "") -> None:
+        self._status_tone = "paused"
         self.status_label.setText("Paused")
-        self.status_label.setStyleSheet(
-            "font-size: 14px; font-weight: 700; color: #f59e0b;"
-        )
+        self._apply_status_style()
         self.folders_label.setText(reason or "Uploads paused")
 
     def set_complete(self, success: int, fail: int) -> None:
         if fail == 0:
+            self._status_tone = "complete_ok"
             self.status_label.setText("Complete")
-            self.status_label.setStyleSheet(
-                "font-size: 14px; font-weight: 700; color: #22c55e;"
-            )
         else:
+            self._status_tone = "complete_err"
             self.status_label.setText("Complete (with errors)")
-            self.status_label.setStyleSheet(
-                "font-size: 14px; font-weight: 700; color: #f59e0b;"
-            )
+        self._apply_status_style()
         self.folders_label.setText(f"{success} succeeded, {fail} failed")
         self.file_label.setText("")
         self.stats_label.setText("")

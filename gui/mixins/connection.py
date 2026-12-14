@@ -1,5 +1,5 @@
 from PySide6.QtCore import QEventLoop, QObject, QRunnable, QThreadPool, Signal
-from PySide6.QtWidgets import QCheckBox, QMessageBox
+from PySide6.QtWidgets import QMessageBox
 
 from core.network import test_immich_connection
 
@@ -37,6 +37,34 @@ class _ConnTask(QRunnable):
 
 
 class ConnectionMixin:
+    def _current_conn_params(self) -> tuple[str, str, bool]:
+        cfg_inputs = self.inputs.get("config", {})
+        srv_widget = cfg_inputs.get("server") or getattr(self, "server_url_edit", None)
+        api_widget = cfg_inputs.get("api_key") or getattr(self, "api_key_edit", None)
+        ssl_widget = cfg_inputs.get("skip-ssl")
+        server_url = srv_widget.text().strip() if srv_widget else ""
+        api_key = api_widget.text().strip() if api_widget else ""
+        skip_ssl = ssl_widget.isChecked() if ssl_widget else False
+        return server_url, api_key, skip_ssl
+
+    def _next_conn_generation(self, params: tuple[str, str, bool]) -> int:
+        gen = getattr(self, "_conn_test_gen", 0) + 1
+        self._conn_test_gen = gen
+        self._pending_conn_params = params
+        return gen
+
+    def _is_conn_result_current(
+        self, gen: int, params: tuple[str, str, bool] | None = None
+    ) -> bool:
+        if gen != getattr(self, "_conn_test_gen", 0):
+            return False
+        target = (
+            params
+            if params is not None
+            else getattr(self, "_pending_conn_params", None)
+        )
+        return not (target is not None and target != self._current_conn_params())
+
     def _ensure_conn_signals(self) -> _ConnSignals:
         if not hasattr(self, "_conn_signals"):
             self._conn_signals = _ConnSignals()
@@ -44,13 +72,7 @@ class ConnectionMixin:
         return self._conn_signals
 
     def on_test_connection_clicked(self):
-        srv_widget = self.inputs.get("config", {}).get("server")
-        api_widget = self.inputs.get("config", {}).get("api_key")
-        ssl_widget = self.inputs.get("config", {}).get("skip-ssl")
-
-        server_url = srv_widget.text().strip() if srv_widget else ""
-        api_key = api_widget.text().strip() if api_widget else ""
-        skip_ssl = ssl_widget.isChecked() if ssl_widget else False
+        server_url, api_key, skip_ssl = self._current_conn_params()
 
         if not server_url:
             QMessageBox.warning(
@@ -69,6 +91,8 @@ class ConnectionMixin:
             btn.setEnabled(False)
             btn.setText("Testing…")
 
+        params = (server_url, api_key, skip_ssl)
+        gen = self._next_conn_generation(params)
         signals = _ConnSignals()
         loop = QEventLoop()
         result_box: dict[str, object] = {}
@@ -79,13 +103,16 @@ class ConnectionMixin:
 
         signals.finished.connect(_done)
         QThreadPool.globalInstance().start(
-            _ConnTask(0, server_url, api_key, skip_ssl, 6.0, signals)
+            _ConnTask(gen, server_url, api_key, skip_ssl, 6.0, signals)
         )
         loop.exec()
 
         if btn is not None:
             btn.setEnabled(True)
             btn.setText(orig_text)
+
+        if not self._is_conn_result_current(gen, params):
+            return
 
         res = result_box["res"]
         if res.ok:
@@ -98,22 +125,19 @@ class ConnectionMixin:
 
     def _auto_test_connection(self):
         """Silent background test — updates status card off the GUI thread."""
-        srv = self.server_url_edit.text().strip()
-        key = self.api_key_edit.text().strip()
-        gen = getattr(self, "_conn_test_gen", 0) + 1
-        self._conn_test_gen = gen
+        srv, key, skip_ssl = self._current_conn_params()
+        gen = self._next_conn_generation((srv, key, skip_ssl))
         if not srv or not key:
             self._last_conn_test_ok = None
             self.update_status()
             return
-        skip_ssl = self.inputs["config"].get("skip-ssl", QCheckBox()).isChecked()
         signals = self._ensure_conn_signals()
         QThreadPool.globalInstance().start(
             _ConnTask(gen, srv, key, skip_ssl, 4.0, signals)
         )
 
     def _on_auto_conn_finished(self, gen: int, res: object) -> None:
-        if gen != getattr(self, "_conn_test_gen", 0):
+        if not self._is_conn_result_current(gen):
             return
         self._last_conn_test_ok = getattr(res, "ok", False)
         self.update_status()

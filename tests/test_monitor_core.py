@@ -992,3 +992,101 @@ def test_compute_retry_delay_minutes_respects_backoff_and_limit():
     assert MonitorMixin._compute_retry_delay_minutes(2, cfg) == 5
     assert MonitorMixin._compute_retry_delay_minutes(3, cfg) == 15
     assert MonitorMixin._compute_retry_delay_minutes(4, cfg) is None
+
+
+def test_glob_to_immich_ban_pattern_escapes_plus_and_braces(tmp_path):
+    from core.folder_runner import _build_upload_plan, _glob_to_immich_ban_pattern
+
+    assert _glob_to_immich_ban_pattern("**/C++/**") == r"**/C\+\+/**"
+    assert (
+        _glob_to_immich_ban_pattern("**/dir{1,2}/[a+b]/**") == r"**/dir\{1,2\}/[a+b]/**"
+    )
+
+    folder_str = str(tmp_path)
+    cfg = MonitorConfig(
+        folders=[folder_str],
+        folder_filters={
+            folder_str: FolderFilter(
+                folder_path=folder_str,
+                exclude_patterns=["**/C++/**"],
+            )
+        },
+    )
+    plan = _build_upload_plan(
+        folder_str, cfg, "http://localhost:2283", "key", datetime.now(UTC)
+    )
+    assert r"--ban-file=**/C\+\+/**" in plan.argv
+
+
+def test_eligible_retry_folders_excludes_exhausted_folders():
+    cfg = MonitorConfig(max_retries=2)
+    state = MonitorState()
+    fs_a = state.get_folder_state("/photos/a")
+    fs_a.last_error = "failed too many times"
+    fs_a.retry_count = 3
+    fs_b = state.get_folder_state("/photos/b")
+    fs_b.last_error = "transient failure"
+    fs_b.retry_count = 1
+
+    eligible = MonitorMixin._eligible_retry_folders(
+        ["/photos/a", "/photos/b"], state, cfg
+    )
+    assert eligible == [("/photos/b", 1)]
+
+
+def test_retry_deferred_while_auto_paused_resumes_after_pause_clears():
+    class _RunnerStub:
+        def get_running(self):
+            return False
+
+        def set_paused(self, _v):
+            pass
+
+        def get_current_folder(self):
+            return ""
+
+        def get_completed_folders(self):
+            return 0
+
+        def get_total_folders(self):
+            return 0
+
+        class pause_event:
+            @staticmethod
+            def set():
+                pass
+
+    class _Host(MonitorMixin):
+        def __init__(self):
+            self.monitor_config = MonitorConfig(monitor_enabled=True)
+            self._monitor_runner_state = _RunnerStub()
+            self._auto_pause_reason = "Network paused: offline"
+            self._pending_retry = False
+            self.started = []
+
+        def _start_run(self, full_rescan=False, trigger="manual"):
+            self.started.append((full_rescan, trigger))
+
+    host = _Host()
+    host._on_retry_timer_fired()
+    assert host._pending_retry is True
+    assert host.started == []
+
+    host._auto_pause_reason = None
+    host._resume_uploads()
+    assert host._pending_retry is False
+    assert host.started == [(False, "retry")]
+
+
+def test_network_monitor_set_server_url_updates_target(monkeypatch):
+    nm = NetworkMonitor(NetworkPolicy.ALWAYS, server_url="http://old:2283")
+    seen = []
+    monkeypatch.setattr(
+        NetworkMonitor,
+        "_is_server_reachable",
+        staticmethod(lambda url: seen.append(url) or True),
+    )
+    assert nm.check_status() == NetworkStatus.ALLOWED
+    nm.set_server_url("http://new:2283")
+    assert nm.check_status() == NetworkStatus.ALLOWED
+    assert seen == ["http://old:2283", "http://new:2283"]

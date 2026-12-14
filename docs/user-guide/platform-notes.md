@@ -75,7 +75,7 @@ immich-go binary: `~/.immich-go-gui/bin/`
 
 ### Architecture note
 
-Current release builds target **x86_64**. On Apple Silicon, the app runs under Rosetta if available. If you prefer native arm64, run from source until arm64 release artifacts are published.
+macOS release `.dmg` artifacts target **Apple Silicon (`arm64`)**. Intel Mac (`x86_64`) users should run from source.
 
 ---
 

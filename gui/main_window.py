@@ -67,7 +67,11 @@ def build_windows_startup_command(
     compiled = (
         is_compiled
         if is_compiled is not None
-        else (hasattr(sys, "__compiled__") or getattr(sys, "frozen", False))
+        else (
+            "__compiled__" in globals()
+            or hasattr(sys, "__compiled__")
+            or getattr(sys, "frozen", False)
+        )
     )
     if compiled:
         return f'"{exe}"'

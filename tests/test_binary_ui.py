@@ -392,9 +392,10 @@ def test_binary_ui_check_for_updates_async(qapp, monkeypatch):
             self.binary_manager = manager
             self.btn_check_updates = _Btn()
             self.current_version = "0.32.0"
+            self.check_calls = 0
 
         def check_binary_version(self):
-            pass
+            self.check_calls += 1
 
     bm = MagicMock()
     bm.check_binary.return_value = BinaryStatus(
@@ -414,5 +415,8 @@ def test_binary_ui_check_for_updates_async(qapp, monkeypatch):
     QApplication.processEvents()
 
     assert host.btn_check_updates.enabled is True
+    assert host.btn_check_updates.text == "Check for Updates"
+    assert host.check_calls == 1
     bm.get_latest_version.assert_called_once()
+    bm.get_release_notes.assert_not_called()
     info_mock.assert_called_once()

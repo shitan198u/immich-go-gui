@@ -35,6 +35,10 @@ class ThemeMixin:
             self.activity_feed, "refresh_theme"
         ):
             self.activity_feed.refresh_theme()
+        if hasattr(self, "progress_card") and hasattr(
+            self.progress_card, "refresh_theme"
+        ):
+            self.progress_card.refresh_theme()
         self.update()
 
     def refresh_sidebar_icons(self, theme: str):

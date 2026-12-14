@@ -104,10 +104,22 @@ def test_serverless_tab_run_enabled_after_connection_failure(gui):
 def test_auto_test_connection_discards_stale_results(gui):
     from core.network import ConnectionTestResult
 
+    gui.inputs["config"]["server"].setText("http://localhost:2283")
+    gui.inputs["config"]["api_key"].setText("secret")
+    params = gui._current_conn_params()
+    gui._pending_conn_params = params
     gui._conn_test_gen = 5
     gui._last_conn_test_ok = True
     gui._on_auto_conn_finished(4, ConnectionTestResult(ok=False, message="stale"))
     assert gui._last_conn_test_ok is True
 
-    gui._on_auto_conn_finished(5, ConnectionTestResult(ok=False, message="current"))
+    # Editing URL invalidates generation immediately before debounce fires
+    gui.inputs["config"]["server"].setText("http://changed:2283")
+    gui._on_auto_conn_finished(5, ConnectionTestResult(ok=True, message="old-url"))
+    assert gui._last_conn_test_ok is None
+
+    cur_gen = gui._next_conn_generation(gui._current_conn_params())
+    gui._on_auto_conn_finished(
+        cur_gen, ConnectionTestResult(ok=False, message="current")
+    )
     assert gui._last_conn_test_ok is False

@@ -287,8 +287,49 @@ def test_reset_run_state_clears_active_lock_paths(gui, tmp_path, monkeypatch):
         lambda *a, **k: QMessageBox.StandardButton.Yes,
     )
     monkeypatch.setattr("core.process_tracker.reset_all_locks", lambda: 1)
+    monkeypatch.setattr("core.process_tracker.scan_locks", lambda: [])
 
     gui.on_reset_run_state_clicked()
     assert gui.active_lock_paths == set()
     assert gui.active_lock_path is None
     assert gui.running_process is False
+
+
+def test_reset_run_state_preserves_surviving_locks(gui, tmp_path, monkeypatch):
+    from PySide6.QtWidgets import QMessageBox
+
+    from core.process_tracker import RunLock
+
+    surviving_path = tmp_path / "run_surviving.lock"
+    gui.active_lock_paths = {surviving_path}
+    gui.active_lock_path = surviving_path
+
+    warn_calls = []
+    monkeypatch.setattr(
+        "PySide6.QtWidgets.QMessageBox.question",
+        lambda *a, **k: QMessageBox.StandardButton.Yes,
+    )
+    monkeypatch.setattr(
+        "PySide6.QtWidgets.QMessageBox.warning",
+        lambda *a, **k: warn_calls.append(a),
+    )
+    monkeypatch.setattr("core.process_tracker.reset_all_locks", lambda: 0)
+    monkeypatch.setattr(
+        "core.process_tracker.scan_locks",
+        lambda: [
+            RunLock(
+                run_id="surviving",
+                lock_path=surviving_path,
+                gui_pid=1,
+                started_at="2026-01-01T00:00:00+00:00",
+                tab_key="upload-folder",
+                command_summary="upload",
+                binary_path="./immich-go",
+            )
+        ],
+    )
+
+    gui.on_reset_run_state_clicked()
+    assert gui.active_lock_paths == {surviving_path}
+    assert gui.active_lock_path == surviving_path
+    assert warn_calls

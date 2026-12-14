@@ -25,14 +25,19 @@ class _BinaryCheckSignals(QObject):
 
 
 class _BinaryCheckTask(QRunnable):
-    def __init__(self, manager, signals: _BinaryCheckSignals) -> None:
+    def __init__(
+        self, manager, signals: _BinaryCheckSignals, current_version: str = ""
+    ) -> None:
         super().__init__()
         self._manager = manager
         self._signals = signals
+        self._current_version = current_version
 
     def run(self) -> None:
         latest = self._manager.get_latest_version()
-        notes = self._manager.get_release_notes(latest) if latest else ""
+        notes = ""
+        if latest and clean_version(self._current_version) != clean_version(latest):
+            notes = self._manager.get_release_notes(latest)
         self._signals.finished.emit(latest, notes)
 
 
@@ -103,11 +108,18 @@ class BinaryUIMixin:
         self.check_binary_version()
         btn = getattr(self, "btn_check_updates", None)
         if btn is not None:
+            btn_text_attr = getattr(btn, "text", None)
+            self._check_updates_restore_text = (
+                btn_text_attr()
+                if callable(btn_text_attr)
+                else (btn_text_attr or "Check for Updates")
+            )
             btn.setEnabled(False)
             btn.setText("Checking…")
         signals = self._ensure_binary_check_signals()
+        current_version = getattr(self, "current_version", "")
         QThreadPool.globalInstance().start(
-            _BinaryCheckTask(self.binary_manager, signals)
+            _BinaryCheckTask(self.binary_manager, signals, current_version)
         )
 
     def _on_binary_updates_fetched(
@@ -116,7 +128,9 @@ class BinaryUIMixin:
         btn = getattr(self, "btn_check_updates", None)
         if btn is not None:
             btn.setEnabled(True)
-        self.check_binary_version()
+            btn.setText(
+                getattr(self, "_check_updates_restore_text", "Check for Updates")
+            )
 
         if not latest_version:
             QMessageBox.warning(

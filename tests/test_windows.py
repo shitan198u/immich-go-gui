@@ -348,3 +348,33 @@ def test_build_windows_startup_command_compiled_vs_source(tmp_path):
         app_script=script,
     )
     assert source_cmd == f'"C:\\Python313\\python.exe" "{script}"'
+
+
+def test_build_windows_startup_command_detects_module_compiled(monkeypatch):
+    import gui.main_window as mw
+
+    exe = r"C:\Program Files\Immich-Go GUI\Immich-Go-GUI.exe"
+    monkeypatch.setitem(mw.__dict__, "__compiled__", True)
+    assert mw.build_windows_startup_command(executable=exe) == f'"{exe}"'
+
+
+def test_naive_started_at_timestamp_does_not_raise_in_is_lock_active(
+    tmp_path, monkeypatch
+):
+    from datetime import UTC, datetime
+
+    monkeypatch.setenv("IMMICH_GO_GUI_CONFIG", str(tmp_path / "config.toml"))
+    monkeypatch.setattr("core.process_tracker._is_process_alive", lambda _pid: False)
+    from core.process_tracker import (
+        create_lock,
+        is_lock_active,
+        release_lock,
+        update_lock,
+    )
+
+    l_path = create_lock("upload-folder", "upload", "./immich-go")
+    update_lock(l_path, started_at=datetime.now(UTC).replace(tzinfo=None).isoformat())
+    try:
+        assert is_lock_active(l_path) is True
+    finally:
+        release_lock(l_path)

@@ -56,6 +56,7 @@ class MonitorMixin:
         self._monitor_thread: threading.Thread | None = None
         self._state_lock = threading.Lock()
         self._auto_pause_reason: str | None = None
+        self._pending_retry: bool = False
 
         # Watcher
         self._watcher = FolderWatcher(
@@ -206,6 +207,7 @@ class MonitorMixin:
             self._network_timer.stop()
             if hasattr(self, "_retry_timer"):
                 self._retry_timer.stop()
+            self._pending_retry = False
             if hasattr(self, "_watcher"):
                 self._watcher.stop()
             self._set_watcher_inactive("Monitor disabled")
@@ -492,6 +494,7 @@ class MonitorMixin:
         """Cancel current run."""
         if hasattr(self, "_retry_timer"):
             self._retry_timer.stop()
+        self._pending_retry = False
         if not self._monitor_runner_state.get_running():
             return
         self._monitor_runner_state.cancel_event.set()
@@ -509,6 +512,20 @@ class MonitorMixin:
         idx = min(retry_count - 1, len(delays) - 1)
         return max(1, int(delays[idx]))
 
+    @staticmethod
+    def _eligible_retry_folders(
+        folders: list[str], state: MonitorState, cfg: MonitorConfig
+    ) -> list[tuple[str, int]]:
+        """Return failed folders that still have retry budget along with retry_count."""
+        if cfg.max_retries <= 0:
+            return []
+        eligible: list[tuple[str, int]] = []
+        for folder in folders:
+            fs = state.get_folder_state(folder)
+            if fs.last_error and 0 < fs.retry_count <= cfg.max_retries:
+                eligible.append((folder, fs.retry_count))
+        return eligible
+
     def _schedule_retry(self, delay_ms: int) -> None:
         if not self.monitor_config.monitor_enabled:
             return
@@ -517,9 +534,14 @@ class MonitorMixin:
 
     def _on_retry_timer_fired(self) -> None:
         if not self.monitor_config.monitor_enabled:
+            self._pending_retry = False
             return
-        if self._monitor_runner_state.get_running() or self._auto_pause_reason:
+        if self._auto_pause_reason:
+            self._pending_retry = True
             return
+        if self._monitor_runner_state.get_running():
+            return
+        self._pending_retry = False
         self._start_run(full_rescan=False, trigger="retry")
 
     def _pause_uploads(self, reason: str) -> None:
@@ -542,6 +564,14 @@ class MonitorMixin:
                 self._monitor_runner_state.get_completed_folders(),
                 self._monitor_runner_state.get_total_folders(),
             )
+        if (
+            getattr(self, "_pending_retry", False)
+            and not self._auto_pause_reason
+            and self.monitor_config.monitor_enabled
+            and not self._monitor_runner_state.get_running()
+        ):
+            self._pending_retry = False
+            self._start_run(full_rescan=False, trigger="retry")
 
     # ── Run Orchestration ──────────────────────────────────
 
@@ -551,8 +581,17 @@ class MonitorMixin:
             return
         if hasattr(self, "_retry_timer"):
             self._retry_timer.stop()
+        self._pending_retry = False
 
         folders = [f for f in self.monitor_config.folders if os.path.isdir(f)]
+        if trigger == "retry":
+            with self._state_lock:
+                folders = [
+                    f
+                    for f, _ in self._eligible_retry_folders(
+                        folders, self.monitor_state, self.monitor_config
+                    )
+                ]
         if not folders:
             self._monitor_signals.log_entry.emit(
                 "", f"Run not started: no existing watched folders ({trigger})", "warn"
@@ -761,14 +800,8 @@ class MonitorMixin:
                 and cfg.monitor_enabled
             ):
                 with self._state_lock:
-                    max_failed_retry = max(
-                        (
-                            state.get_folder_state(f).retry_count
-                            for f in folders
-                            if state.get_folder_state(f).last_error
-                        ),
-                        default=0,
-                    )
+                    eligible = self._eligible_retry_folders(folders, state, cfg)
+                max_failed_retry = max((rc for _, rc in eligible), default=0)
                 delay_min = self._compute_retry_delay_minutes(max_failed_retry, cfg)
                 if delay_min is not None:
                     self._monitor_signals.log_entry.emit(
@@ -927,6 +960,7 @@ class MonitorMixin:
         self._network_timer.stop()
         if hasattr(self, "_retry_timer"):
             self._retry_timer.stop()
+        self._pending_retry = False
         if hasattr(self, "_watcher"):
             self._watcher.stop()
         if hasattr(self, "_activity_monitor") and self._activity_monitor:

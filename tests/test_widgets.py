@@ -235,3 +235,19 @@ def test_activity_feed_theme_contrast_and_refresh(qapp, qtbot):
     cursor.setPosition(1)
     dark_color = cursor.charFormat().foreground().color().name().lower()
     assert dark_color == "#e8ecef"
+
+
+def test_progress_card_refresh_theme_preserves_fields(qapp, qtbot):
+    from gui.widgets.activity_feed import ProgressCard
+
+    qapp.setProperty("theme", "light")
+    card = ProgressCard()
+    qtbot.addWidget(card)
+    card.set_idle()
+    assert "#5d6b7a" in card.status_label.styleSheet().lower()
+    prev_folders = card.folders_label.text()
+
+    qapp.setProperty("theme", "dark")
+    card.refresh_theme()
+    assert "#97a1aa" in card.status_label.styleSheet().lower()
+    assert card.folders_label.text() == prev_folders

@@ -226,6 +226,10 @@ class PersistenceMixin:
                 msg,
                 QMessageBox.StandardButton.Ok,
             )
+        if hasattr(self, "_network_monitor") and hasattr(
+            self._network_monitor, "set_server_url"
+        ):
+            self._network_monitor.set_server_url(server_url)
         self._update_secret_status()
         self._mark_server_details_clean()
 
