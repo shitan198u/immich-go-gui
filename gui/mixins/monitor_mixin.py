@@ -56,6 +56,8 @@ class MonitorMixin:
         self._monitor_thread: threading.Thread | None = None
         self._state_lock = threading.Lock()
         self._auto_pause_reason: str | None = None
+        self._network_pause_reason: str | None = None
+        self._activity_pause_reason: str | None = None
         self._pending_retry: bool = False
 
         # Watcher
@@ -411,12 +413,23 @@ class MonitorMixin:
         t = threading.Thread(target=_check_task, daemon=True)
         t.start()
 
+    def _sync_auto_pause_state(self) -> None:
+        """Keep _auto_pause_reason synchronized across network & activity sources."""
+        reason = getattr(self, "_network_pause_reason", None) or getattr(
+            self, "_activity_pause_reason", None
+        )
+        self._auto_pause_reason = reason
+        if reason:
+            self._pause_uploads(reason)
+        else:
+            self._resume_uploads()
+
     def _on_network_status_checked(self, status: NetworkStatus) -> None:
         """Process network status result on the main GUI thread."""
         if status == NetworkStatus.ALLOWED:
-            if self._auto_pause_reason and "network" in self._auto_pause_reason.lower():
-                self._auto_pause_reason = None
-                self._resume_uploads()
+            if getattr(self, "_network_pause_reason", None):
+                self._network_pause_reason = None
+                self._sync_auto_pause_state()
         elif status in (
             NetworkStatus.BLOCKED_METERED,
             NetworkStatus.BLOCKED_SSID,
@@ -428,21 +441,17 @@ class MonitorMixin:
                 NetworkStatus.BLOCKED_SSID: "Network paused: not on allowed SSID",
                 NetworkStatus.BLOCKED_OFFLINE: "Network paused: offline",
             }.get(status, "Network paused")
-            self._auto_pause_reason = reason
-            self._pause_uploads(reason)
+            self._network_pause_reason = reason
+            self._sync_auto_pause_state()
 
     def _on_activity_changed(self, active: bool, reason: str) -> None:
         """Handle activity monitor pause/resume events on the GUI thread."""
         if active:
-            self._auto_pause_reason = f"Activity paused: {reason}"
-            self._pause_uploads(self._auto_pause_reason)
-        else:
-            if (
-                self._auto_pause_reason
-                and "activity" in self._auto_pause_reason.lower()
-            ):
-                self._auto_pause_reason = None
-                self._resume_uploads()
+            self._activity_pause_reason = f"Activity paused: {reason}"
+            self._sync_auto_pause_state()
+        elif getattr(self, "_activity_pause_reason", None):
+            self._activity_pause_reason = None
+            self._sync_auto_pause_state()
 
     # ── Run Controls ───────────────────────────────────────
 

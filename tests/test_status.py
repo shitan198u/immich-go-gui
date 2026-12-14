@@ -329,7 +329,11 @@ def test_reset_run_state_preserves_surviving_locks(gui, tmp_path, monkeypatch):
         ],
     )
 
+    timer_calls = []
+    monkeypatch.setattr(gui, "_start_process_timer", lambda: timer_calls.append(True))
+
     gui.on_reset_run_state_clicked()
     assert gui.active_lock_paths == {surviving_path}
     assert gui.active_lock_path == surviving_path
+    assert timer_calls == [True]
     assert warn_calls

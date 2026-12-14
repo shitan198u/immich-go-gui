@@ -75,7 +75,7 @@ immich-go binary: `~/.immich-go-gui/bin/`
 
 ### Architecture note
 
-macOS release `.dmg` artifacts target **Apple Silicon (`arm64`)**. Intel Mac (`x86_64`) users should run from source.
+macOS release `.dmg` artifacts target **Apple Silicon (`arm64`)**. Intel Mac (`x86_64`) users should run from source on **macOS 14 or newer** (the locked `PySide6` macOS wheels require macOS 14+).
 
 ---
 

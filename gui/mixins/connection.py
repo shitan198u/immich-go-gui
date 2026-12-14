@@ -85,6 +85,9 @@ class ConnectionMixin:
             )
             return
 
+        if hasattr(self, "_conn_test_debounce"):
+            self._conn_test_debounce.stop()
+
         btn = getattr(self, "btn_test_connection", None)
         orig_text = btn.text() if btn is not None else "Test Connection"
         if btn is not None:

@@ -202,6 +202,8 @@ class MenuMixin:
                 if hasattr(self, "active_lock_paths"):
                     self.active_lock_paths = {lk.lock_path for lk in surviving}
                 self.active_lock_path = surviving[0].lock_path
+                if hasattr(self, "_start_process_timer"):
+                    self._start_process_timer()
                 QMessageBox.warning(
                     self,
                     "Reset Run State",

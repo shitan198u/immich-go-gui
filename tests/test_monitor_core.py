@@ -982,7 +982,7 @@ def test_build_upload_plan_applies_explicit_folder_filter(tmp_path):
     )
     assert "--include-extensions=.jpg,.heic" in plan.argv
     assert "--exclude-extensions=.gif" in plan.argv
-    assert "--ban-file=**/@eaDir/**" in plan.argv
+    assert "--ban-file=/@eaDir/" in plan.argv
 
 
 def test_compute_retry_delay_minutes_respects_backoff_and_limit():
@@ -994,13 +994,13 @@ def test_compute_retry_delay_minutes_respects_backoff_and_limit():
     assert MonitorMixin._compute_retry_delay_minutes(4, cfg) is None
 
 
-def test_glob_to_immich_ban_pattern_escapes_plus_and_braces(tmp_path):
-    from core.folder_runner import _build_upload_plan, _glob_to_immich_ban_pattern
+def test_glob_to_immich_ban_dir_pattern_boundary_safety(tmp_path):
+    from core.folder_runner import _build_upload_plan, _glob_to_immich_ban_dir_pattern
 
-    assert _glob_to_immich_ban_pattern("**/C++/**") == r"**/C\+\+/**"
-    assert (
-        _glob_to_immich_ban_pattern("**/dir{1,2}/[a+b]/**") == r"**/dir\{1,2\}/[a+b]/**"
-    )
+    assert _glob_to_immich_ban_dir_pattern("**/@eaDir/**") == "/@eaDir/"
+    assert _glob_to_immich_ban_dir_pattern("**/C++/**") == r"/C\+\+/"
+    assert _glob_to_immich_ban_dir_pattern("**/private/*.jpg") is None
+    assert _glob_to_immich_ban_dir_pattern("a.jpg") is None
 
     folder_str = str(tmp_path)
     cfg = MonitorConfig(
@@ -1008,14 +1008,15 @@ def test_glob_to_immich_ban_pattern_escapes_plus_and_braces(tmp_path):
         folder_filters={
             folder_str: FolderFilter(
                 folder_path=folder_str,
-                exclude_patterns=["**/C++/**"],
+                exclude_patterns=["**/C++/**", "**/private/*.jpg"],
             )
         },
     )
     plan = _build_upload_plan(
         folder_str, cfg, "http://localhost:2283", "key", datetime.now(UTC)
     )
-    assert r"--ban-file=**/C\+\+/**" in plan.argv
+    assert r"--ban-file=/C\+\+/" in plan.argv
+    assert not any("private" in a or "a.jpg" in a for a in plan.argv)
 
 
 def test_eligible_retry_folders_excludes_exhausted_folders():
@@ -1035,6 +1036,13 @@ def test_eligible_retry_folders_excludes_exhausted_folders():
 
 
 def test_retry_deferred_while_auto_paused_resumes_after_pause_clears():
+    class _SignalStub:
+        def emit(self, *_args):
+            pass
+
+    class _SignalsStub:
+        paused_reason = _SignalStub()
+
     class _RunnerStub:
         def get_running(self):
             return False
@@ -1053,6 +1061,10 @@ def test_retry_deferred_while_auto_paused_resumes_after_pause_clears():
 
         class pause_event:
             @staticmethod
+            def clear():
+                pass
+
+            @staticmethod
             def set():
                 pass
 
@@ -1060,7 +1072,10 @@ def test_retry_deferred_while_auto_paused_resumes_after_pause_clears():
         def __init__(self):
             self.monitor_config = MonitorConfig(monitor_enabled=True)
             self._monitor_runner_state = _RunnerStub()
-            self._auto_pause_reason = "Network paused: offline"
+            self._monitor_signals = _SignalsStub()
+            self._auto_pause_reason = None
+            self._network_pause_reason = None
+            self._activity_pause_reason = None
             self._pending_retry = False
             self.started = []
 
@@ -1068,13 +1083,22 @@ def test_retry_deferred_while_auto_paused_resumes_after_pause_clears():
             self.started.append((full_rescan, trigger))
 
     host = _Host()
+    host._on_activity_changed(True, "Gaming")
+    host._on_network_status_checked(NetworkStatus.BLOCKED_OFFLINE)
     host._on_retry_timer_fired()
     assert host._pending_retry is True
     assert host.started == []
 
-    host._auto_pause_reason = None
-    host._resume_uploads()
+    # Network recovers while activity pause is still active -> must stay paused
+    host._on_network_status_checked(NetworkStatus.ALLOWED)
+    assert host._pending_retry is True
+    assert host._auto_pause_reason == "Activity paused: Gaming"
+    assert host.started == []
+
+    # Activity clears -> deferred retry now starts
+    host._on_activity_changed(False, "")
     assert host._pending_retry is False
+    assert host._auto_pause_reason is None
     assert host.started == [(False, "retry")]
 
 
