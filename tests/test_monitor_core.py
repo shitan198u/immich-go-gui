@@ -1008,15 +1008,29 @@ def test_glob_to_immich_ban_dir_pattern_boundary_safety(tmp_path):
         folder_filters={
             folder_str: FolderFilter(
                 folder_path=folder_str,
-                exclude_patterns=["**/C++/**", "**/private/*.jpg"],
+                exclude_patterns=["**/C++/**"],
             )
         },
     )
     plan = _build_upload_plan(
         folder_str, cfg, "http://localhost:2283", "key", datetime.now(UTC)
     )
-    assert r"--ban-file=/C\+\+/" in plan.argv
-    assert not any("private" in a or "a.jpg" in a for a in plan.argv)
+    ban_args = [a for a in plan.argv if a.startswith("--ban-file=")]
+    assert ban_args == [r"--ban-file=/C\+\+/"]
+
+    bad_cfg = MonitorConfig(
+        folders=[folder_str],
+        folder_filters={
+            folder_str: FolderFilter(
+                folder_path=folder_str,
+                exclude_patterns=["**/private/*.jpg"],
+            )
+        },
+    )
+    with pytest.raises(ValueError, match="Unsupported folder exclude_patterns"):
+        _build_upload_plan(
+            folder_str, bad_cfg, "http://localhost:2283", "key", datetime.now(UTC)
+        )
 
 
 def test_eligible_retry_folders_excludes_exhausted_folders():

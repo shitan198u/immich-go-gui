@@ -561,16 +561,23 @@ def _build_upload_plan(
         if folder_filter.exclude_patterns and not effective_advanced.get(
             "ban-file", {}
         ).get("enabled"):
-            ban_dirs = [
-                converted
-                for p in folder_filter.exclude_patterns
-                if (converted := _glob_to_immich_ban_dir_pattern(p)) is not None
-            ]
-            if len(ban_dirs) < len(folder_filter.exclude_patterns):
-                _log.debug(
-                    "Skipping non-directory exclude_patterns for --ban-file "
-                    "because immich-go --ban-file cannot anchor file extensions"
+            ban_dirs: list[str] = []
+            unsupported: list[str] = []
+            for p in folder_filter.exclude_patterns:
+                converted = _glob_to_immich_ban_dir_pattern(p)
+                if converted is None:
+                    unsupported.append(p)
+                else:
+                    ban_dirs.append(converted)
+            if unsupported:
+                joined = ", ".join(unsupported)
+                msg = (
+                    "Unsupported folder exclude_patterns for immich-go --ban-file "
+                    f"({joined}); use directory patterns ending in '/' or '/**', "
+                    "exclude_extensions, or Advanced --ban-file."
                 )
+                _log.warning("Command plan errors: [%s]", msg)
+                raise ValueError(msg)
             if ban_dirs:
                 effective_advanced["ban-file"] = {
                     "enabled": True,

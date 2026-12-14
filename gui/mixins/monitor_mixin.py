@@ -189,6 +189,9 @@ class MonitorMixin:
         if hasattr(self, "_activity_monitor") and self._activity_monitor:
             self._activity_monitor.stop()
             self._activity_monitor = None
+        if getattr(self, "_activity_pause_reason", None):
+            self._activity_pause_reason = None
+            self._sync_auto_pause_state()
 
         if self.monitor_config.monitor_enabled:
             self._start_watcher()

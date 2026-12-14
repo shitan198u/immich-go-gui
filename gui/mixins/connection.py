@@ -117,7 +117,9 @@ class ConnectionMixin:
         if not self._is_conn_result_current(gen, params):
             return
 
-        res = result_box["res"]
+        res = result_box.get("res")
+        if res is None:
+            return
         if res.ok:
             self._last_conn_test_ok = True
             QMessageBox.information(self, "Test Connection Succeeded", res.message)
