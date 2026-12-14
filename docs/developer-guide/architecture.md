@@ -69,7 +69,7 @@ immich-go-gui/
 │   │   ├── navigation.py  # NavGroup, NavItem sidebar navigation
 │   │   ├── activity_feed.py # Live monitor upload/activity feed
 │   │   └── ...            # cards, base_page, advanced_flag_row, etc.
-│   ├── mixins/            # Focused QMainWindow mixins (all ≤300 lines)
+│   ├── mixins/            # Focused QMainWindow mixins
 │   │   ├── layout.py      # Main layout & tab assembly
 │   │   ├── form_helpers.py# Inline field errors & helper controls
 │   │   ├── form_state.py  # Runtime state collection for command building
@@ -115,7 +115,7 @@ immich-go-gui/
 │   ├── activity_monitor.py# Activity-based auto-pause detection
 │   ├── network_awareness.py # Metered/SSID/offline detection & policy
 │   └── __init__.py        # Public re-exports
-├── tests/                 # Focused Pytest modules (30 modules, ~488 tests)
+├── tests/                 # Focused Pytest modules (30 modules, ~499 tests)
 ├── scripts/               # CLI help capture, review bundles, icon generator
 ├── docs/                  # User + developer + reference docs
 ├── packaging/             # Linux nfpm + Windows Inno Setup

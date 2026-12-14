@@ -94,8 +94,8 @@ ignore = [
 include = ["core"]
 
 [tool.ty.rules]
-unresolved-import = "warn"
-unresolved-attribute = "warn"
+import-not-found = "warn"
+missing-attribute = "warn"
 
 [tool.ty.terminal]
 error-on-warning = false

@@ -171,7 +171,7 @@ jobs:
         if: matrix.name == 'macos'
         uses: actions/setup-node@v7
         with:
-          node-version: '20'
+          node-version: '22'
 
       - name: Build macOS
         if: matrix.name == 'macos'

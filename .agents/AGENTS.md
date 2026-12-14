@@ -53,7 +53,8 @@ app.py (Qt UI)  →  core/* (Qt-free business logic)  →  immich-go (external b
 
 | Module | Role |
 |--------|------|
-| `app.py` (~4100 lines) | Qt UI: tabs, widgets, status, run/save/load, menus, diagnostics |
+| `app.py` (~150 lines) | Thin entry point, exception hook, `--self-test`, Nuitka pragmas |
+| `gui/main_window.py` | `ImmichGoGUI` `QMainWindow` composition (`gui/mixins/`, `gui/tabs/`, `gui/widgets/`) |
 | `theme.py` | Palettes, QSS, DPR-aware SVG icons (`load_themed_icon`) |
 | `core/flags.toml` (~2600 lines) | All tabs + flags (simple/advanced, secrets, defaults) |
 | `core/flag_registry.py` | Parses flags.toml → `REGISTRY` singleton |
@@ -115,7 +116,7 @@ Nuitka directives live at the top of `app.py`. All release workflow invocations 
 
 ## 6. Testing
 
-- **Suite Metrics**: **488 tests across 30 modules**, coverage gate **75%** on `core` (Linux CI).
+- **Suite Metrics**: **499 tests across 30 modules**, coverage gate **75%** on `core` (Linux CI).
 - **Conventions**:
   - Windows path normalization: pass argv through `_norm_argv(...)` before comparing paths.
   - Golden fixtures: `tests/fixtures/command_states/*.json`

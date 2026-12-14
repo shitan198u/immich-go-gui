@@ -40,7 +40,7 @@ def get_app_version() -> str:
     returns the static version string (e.g. '1.4.2').
     In a git clone / developer source tree, appends the '-dev' suffix (e.g. '1.4.2-dev').
     """
-    base_version = __version__
+    base_version: str = __version__.strip()
     if not base_version or base_version == "dev":
         try:
             base_version = _pkg_version("immich-go-gui")

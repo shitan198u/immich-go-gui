@@ -18,7 +18,7 @@ The application does not run immich-go inside the GUI window. It builds the comm
 1. Go to the [Releases page](https://github.com/shitan198u/immich-go-gui/releases/latest).
 2. Download the package for your operating system:
    - **Windows**: `Immich-Go-GUI-{VERSION}-Windows-x86_64-Setup.exe` or `…-Portable.zip`
-   - **macOS**: `Immich-Go-GUI-{VERSION}-macOS-x86_64.dmg`
+   - **macOS**: `Immich-Go-GUI-{VERSION}-macOS-arm64.dmg` (Apple Silicon)
    - **Linux**: AppImage, `.deb`, `.rpm`, or portable `.tar.gz`
 3. Run the executable. No Python installation is required.
 

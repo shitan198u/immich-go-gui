@@ -31,7 +31,7 @@ By default, no — keys go in the OS keyring (macOS Keychain, Windows Credential
 | Platform | Recommended | Alternatives |
 |----------|-------------|--------------|
 | Windows | `…-Windows-x86_64-Setup.exe` | `…-Portable.zip` |
-| macOS | `…-macOS-x86_64.dmg` | — |
+| macOS | `…-macOS-arm64.dmg` | — |
 | Linux desktop | `…-Linux-x86_64.AppImage` | `.deb`, `.rpm`, portable `.tar.gz` |
 
 Full notes: [Platform Notes](platform-notes.md).
