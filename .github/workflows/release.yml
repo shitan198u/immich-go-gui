@@ -95,7 +95,7 @@ jobs:
         if: matrix.name == 'linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y libxkbcommon-x11-0 libxcb-cursor0 xvfb libegl1 libgl1 libxcb-xinerama0 libxcb-icccm4 libxcb-image0 libxcb-keysyms1 libxcb-render-util0 libxcb-shape0 rpm
+          sudo apt-get install -y libxkbcommon-x11-0 libxcb-cursor0 xvfb libegl1 libgl1 libxcb-xinerama0 libxcb-icccm4 libxcb-image0 libxcb-keysyms1 libxcb-render-util0 libxcb-shape0 rpm xterm
 
       - name: Setup Ccache
         uses: hendrikmuhs/ccache-action@c8eb9d11a6190c4bad1cf7dbe822b648672895ae # v1.2.27
@@ -158,11 +158,11 @@ jobs:
           $env:IMMICH_GO_GUI_HEADLESS = "1"
           $exe = if (Test-Path "app.dist/Immich-Go-GUI.exe") { "app.dist/Immich-Go-GUI.exe" } else { "app.dist/app.exe" }
           Write-Host "Running Windows self-test on $exe..."
-          & $exe --self-test
-          if ($LASTEXITCODE -ne 0) { throw "Windows standalone self-test failed with exit code $LASTEXITCODE" }
+          $selfProc = Start-Process -FilePath $exe -ArgumentList "--self-test" -Wait -PassThru
+          if ($selfProc.ExitCode -ne 0) { throw "Windows standalone self-test failed with exit code $($selfProc.ExitCode)" }
           Write-Host "Running Windows terminal smoke test on $exe..."
-          & $exe --smoke-test-terminal
-          if ($LASTEXITCODE -ne 0) { throw "Windows standalone terminal smoke test failed with exit code $LASTEXITCODE" }
+          $termProc = Start-Process -FilePath $exe -ArgumentList "--smoke-test-terminal" -Wait -PassThru
+          if ($termProc.ExitCode -ne 0) { throw "Windows standalone terminal smoke test failed with exit code $($termProc.ExitCode)" }
 
       - name: Compile Windows Installer
         if: matrix.name == 'windows'
@@ -216,7 +216,6 @@ jobs:
           "$APP_BIN" --self-test
           echo "Running macOS terminal smoke test on $APP_BIN..."
           IMMICH_GO_GUI_HEADLESS=1 "$APP_BIN" --smoke-test-terminal
-          osascript -e 'tell application "Terminal" to quit' 2>/dev/null || true
 
       - name: Build Linux Standalone
         if: matrix.name == 'linux'
@@ -234,7 +233,6 @@ jobs:
       - name: Smoke test Linux standalone binary
         if: matrix.name == 'linux'
         run: |
-          sudo apt-get install -y xterm
           QT_QPA_PLATFORM=offscreen xvfb-run -a app.dist/Immich-Go-GUI --self-test
           IMMICH_GO_GUI_HEADLESS=1 xvfb-run -a app.dist/Immich-Go-GUI --smoke-test-terminal
 

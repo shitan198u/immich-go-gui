@@ -119,7 +119,77 @@ def run_self_test() -> int:
         return 1
 
 
-def run_terminal_smoke_test(timeout_seconds: float = 15.0) -> int:
+def _get_macos_terminal_window_ids() -> set[int]:
+    """Return open Terminal.app window IDs on macOS without launching Terminal."""
+    if sys.platform != "darwin":
+        return set()
+    import subprocess
+
+    try:
+        running = subprocess.run(
+            [
+                "osascript",
+                "-e",
+                'tell application "System Events" to (name of processes) contains "Terminal"',
+            ],
+            capture_output=True,
+            text=True,
+            timeout=5,
+            check=False,
+        )
+        if running.returncode != 0 or running.stdout.strip().lower() != "true":
+            return set()
+
+        ids_proc = subprocess.run(
+            [
+                "osascript",
+                "-e",
+                'tell application "Terminal" to get id of every window',
+            ],
+            capture_output=True,
+            text=True,
+            timeout=5,
+            check=False,
+        )
+        if ids_proc.returncode != 0:
+            return set()
+        return {
+            int(part.strip())
+            for part in ids_proc.stdout.split(",")
+            if part.strip().isdigit()
+        }
+    except Exception:
+        return set()
+
+
+def _close_macos_terminal_windows(window_ids: set[int]) -> None:
+    """Close only specific Terminal.app windows opened during smoke testing."""
+    if sys.platform != "darwin" or not window_ids:
+        return
+    import subprocess
+
+    for win_id in sorted(window_ids):
+        try:
+            subprocess.run(
+                [
+                    "osascript",
+                    "-e",
+                    "on run argv",
+                    "-e",
+                    'tell application "Terminal" to close (every window whose id is ((item 1 of argv) as integer))',
+                    "-e",
+                    "end run",
+                    str(win_id),
+                ],
+                capture_output=True,
+                timeout=5,
+                check=False,
+            )
+        except Exception:
+            pass
+
+
+def run_terminal_smoke_test(timeout_seconds: float = 30.0) -> int:
     """
     Run smoke diagnostics: verify Qt application initialization and that
     launch_external_terminal successfully spawns the OS-native terminal
@@ -135,6 +205,11 @@ def run_terminal_smoke_test(timeout_seconds: float = 15.0) -> int:
     import shutil
     import tempfile
     import time
+
+    temp_dir: Path | None = None
+    lock_path: Path | None = None
+    result_pid: int | None = None
+    before_terminal_windows: set[int] = set()
 
     try:
         # 1. Initialize Qt (verifies PySide6 shared libraries & plugins load in standalone bundle)
@@ -157,9 +232,7 @@ def run_terminal_smoke_test(timeout_seconds: float = 15.0) -> int:
         token = f"SMOKE_SUCCESS_{int(time.time())}"
         if sys.platform.startswith("win"):
             helper = temp_dir / "helper.bat"
-            helper.write_text(
-                f'@echo {token} > "{sentinel_file}"\r\n', encoding="utf-8"
-            )
+            helper.write_text(f'@echo {token}>"{sentinel_file}"\r\n', encoding="utf-8")
         else:
             helper = temp_dir / "helper.sh"
             helper.write_text(
@@ -173,8 +246,12 @@ def run_terminal_smoke_test(timeout_seconds: float = 15.0) -> int:
             binary_path=str(helper),
         )
 
-        # 3. Launch external terminal with headless flag to prevent interactive shell prompts
-        launch_env = {"IMMICH_GO_GUI_HEADLESS": "1"}
+        if sys.platform == "darwin":
+            before_terminal_windows = _get_macos_terminal_window_ids()
+
+        # 3. Preserve OS env (Windows cmd.exe needs SYSTEMROOT/PATH) and enable headless mode
+        launch_env = os.environ.copy()
+        launch_env["IMMICH_GO_GUI_HEADLESS"] = "1"
         result = launch_external_terminal(
             command=[str(helper)],
             env=launch_env,
@@ -186,9 +263,9 @@ def run_terminal_smoke_test(timeout_seconds: float = 15.0) -> int:
                 f"smoke-test-terminal: failed to launch terminal: {result.message}",
                 file=sys.stderr,
             )
-            release_lock(lock_path)
-            shutil.rmtree(temp_dir, ignore_errors=True)
             return 1
+
+        result_pid = result.pid
 
         # 4. Poll for sentinel file with strict timeout to prevent CI hangs
         deadline = time.time() + timeout_seconds
@@ -204,40 +281,6 @@ def run_terminal_smoke_test(timeout_seconds: float = 15.0) -> int:
                     pass
             time.sleep(0.3)
 
-        # 5. Clean up launched terminal process
-        if result.pid:
-            try:
-                if sys.platform.startswith("win"):
-                    import subprocess
-
-                    subprocess.run(
-                        ["taskkill", "/F", "/T", "/PID", str(result.pid)],
-                        capture_output=True,
-                        check=False,
-                    )
-                else:
-                    import signal
-
-                    os.kill(result.pid, signal.SIGTERM)
-            except Exception:
-                pass
-
-        if sys.platform == "darwin":
-            try:
-                import subprocess
-
-                subprocess.run(
-                    ["osascript", "-e", 'tell application "Terminal" to quit'],
-                    capture_output=True,
-                    timeout=5,
-                    check=False,
-                )
-            except Exception:
-                pass
-
-        release_lock(lock_path)
-        shutil.rmtree(temp_dir, ignore_errors=True)
-
         if not success:
             print(
                 f"smoke-test-terminal: timed out after {timeout_seconds}s waiting for sentinel execution",
@@ -251,6 +294,41 @@ def run_terminal_smoke_test(timeout_seconds: float = 15.0) -> int:
     except Exception as exc:
         print(f"smoke-test-terminal failed: {exc}", file=sys.stderr)
         return 1
+
+    finally:
+        # 5. Clean up only the launched terminal session and temporary files
+        if result_pid:
+            try:
+                if sys.platform.startswith("win"):
+                    import subprocess
+
+                    subprocess.run(
+                        ["taskkill", "/F", "/T", "/PID", str(result_pid)],
+                        capture_output=True,
+                        check=False,
+                    )
+                else:
+                    import signal
+
+                    os.kill(result_pid, signal.SIGTERM)
+            except Exception:
+                pass
+
+        if sys.platform == "darwin":
+            new_terminal_windows = (
+                _get_macos_terminal_window_ids() - before_terminal_windows
+            )
+            _close_macos_terminal_windows(new_terminal_windows)
+
+        if lock_path is not None:
+            try:
+                from core.process_tracker import release_lock
+
+                release_lock(lock_path)
+            except Exception:
+                pass
+        if temp_dir is not None:
+            shutil.rmtree(temp_dir, ignore_errors=True)
 
 
 if __name__ == "__main__":

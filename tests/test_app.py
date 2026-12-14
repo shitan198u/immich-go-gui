@@ -90,9 +90,13 @@ def test_run_self_test_creates_and_cleans_up_config_dir(tmp_path, monkeypatch):
 def test_run_terminal_smoke_test_success(monkeypatch, capsys):
     from core.terminal_launcher import LaunchResult
 
+    monkeypatch.setenv("SMOKE_INHERITED_ENV", "kept")
+    seen_env: dict[str, str] = {}
+
     def fake_launch(command, env, lock_path):
         import subprocess
 
+        seen_env.update(env)
         # Directly run the helper script to simulate terminal execution
         subprocess.run(command, check=True)
         return LaunchResult(ok=True, message="mocked launch", pid=999999)
@@ -102,11 +106,14 @@ def test_run_terminal_smoke_test_success(monkeypatch, capsys):
     captured = capsys.readouterr()
     assert code == 0
     assert "smoke-test-terminal: ok" in captured.out
+    assert seen_env.get("IMMICH_GO_GUI_HEADLESS") == "1"
+    assert seen_env.get("SMOKE_INHERITED_ENV") == "kept"
 
 
-def test_run_terminal_smoke_test_launch_failure(monkeypatch, capsys):
+def test_run_terminal_smoke_test_launch_failure(tmp_path, monkeypatch, capsys):
     from core.terminal_launcher import LaunchResult
 
+    monkeypatch.setenv("IMMICH_GO_GUI_CONFIG", str(tmp_path / "config.toml"))
     monkeypatch.setattr(
         "core.terminal_launcher.launch_external_terminal",
         lambda command, env, lock_path: LaunchResult(
@@ -117,6 +124,7 @@ def test_run_terminal_smoke_test_launch_failure(monkeypatch, capsys):
     captured = capsys.readouterr()
     assert code == 1
     assert "failed to launch terminal: terminal not found" in captured.err
+    assert not list((tmp_path / "locks").glob("*.lock"))
 
 
 def test_run_terminal_smoke_test_timeout(monkeypatch, capsys):
@@ -133,3 +141,58 @@ def test_run_terminal_smoke_test_timeout(monkeypatch, capsys):
     captured = capsys.readouterr()
     assert code == 1
     assert "timed out after" in captured.err
+
+
+def test_run_terminal_smoke_test_darwin_closes_only_new_windows(
+    tmp_path, monkeypatch, capsys
+):
+    from core.terminal_launcher import LaunchResult
+
+    monkeypatch.setenv("IMMICH_GO_GUI_CONFIG", str(tmp_path / "config.toml"))
+    monkeypatch.setattr(app_module.sys, "platform", "darwin")
+    window_snapshots = iter([{101}, {101, 202}])
+    closed_calls: list[set[int]] = []
+
+    monkeypatch.setattr(
+        app_module, "_get_macos_terminal_window_ids", lambda: next(window_snapshots)
+    )
+    monkeypatch.setattr(
+        app_module,
+        "_close_macos_terminal_windows",
+        lambda ids: closed_calls.append(ids),
+    )
+
+    def fake_launch(command, env, lock_path):
+        helper = app_module.Path(command[0])
+        sentinel = helper.parent / "sentinel.txt"
+        content = helper.read_text(encoding="utf-8")
+        token = content.split('"')[1]
+        sentinel.write_text(f"{token}\n", encoding="utf-8")
+        return LaunchResult(ok=True, message="mocked darwin", pid=None)
+
+    monkeypatch.setattr("core.terminal_launcher.launch_external_terminal", fake_launch)
+    code = app_module.run_terminal_smoke_test(timeout_seconds=2.0)
+    captured = capsys.readouterr()
+    assert code == 0
+    assert "smoke-test-terminal: ok" in captured.out
+    assert closed_calls == [{202}]
+
+
+def test_close_macos_terminal_windows_uses_argv_and_never_quits(monkeypatch):
+    import subprocess
+
+    monkeypatch.setattr(app_module.sys, "platform", "darwin")
+    calls: list[list[str]] = []
+
+    def fake_run(cmd, **_kwargs):
+        calls.append(cmd)
+        return SimpleNamespace(returncode=0, stdout="", stderr="")
+
+    monkeypatch.setattr(subprocess, "run", fake_run)
+    app_module._close_macos_terminal_windows({202})
+    assert len(calls) == 1
+    assert calls[0][0] == "osascript"
+    assert calls[0][-1] == "202"
+    joined = " ".join(calls[0])
+    assert "to quit" not in joined
+    assert "close (every window whose id" in joined
