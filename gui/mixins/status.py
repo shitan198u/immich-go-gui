@@ -55,7 +55,9 @@ class StatusMixin:
         base.errors.extend(adv.errors)
         base.warnings.extend(adv.warnings)
         base.warnings.extend(
-            collect_safety_warnings(tab_key, config_state, advanced_state)
+            collect_safety_warnings(
+                tab_key, config_state, advanced_state, tab_state=tab_state
+            )
         )
         return base
 
