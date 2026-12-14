@@ -460,6 +460,32 @@ def run_folder_upload(
     return result
 
 
+def _glob_to_immich_ban_pattern(pattern: str) -> str:
+    """Escape regex repetition operators unsupported unescaped by immich-go ban-file."""
+    out: list[str] = []
+    in_brackets = False
+    i = 0
+    while i < len(pattern):
+        ch = pattern[i]
+        if ch == "\\" and i + 1 < len(pattern):
+            out.append(ch)
+            out.append(pattern[i + 1])
+            i += 2
+            continue
+        if ch == "[" and not in_brackets:
+            in_brackets = True
+            out.append(ch)
+        elif ch == "]" and in_brackets:
+            in_brackets = False
+            out.append(ch)
+        elif not in_brackets and ch in ("+", "{", "}"):
+            out.append("\\" + ch)
+        else:
+            out.append(ch)
+        i += 1
+    return "".join(out)
+
+
 def _build_upload_plan(
     folder: str,
     config: MonitorConfig,
@@ -535,7 +561,10 @@ def _build_upload_plan(
         ).get("enabled"):
             effective_advanced["ban-file"] = {
                 "enabled": True,
-                "value": "\n".join(folder_filter.exclude_patterns),
+                "value": "\n".join(
+                    _glob_to_immich_ban_pattern(p)
+                    for p in folder_filter.exclude_patterns
+                ),
             }
 
     plan = build_plan_from_state(

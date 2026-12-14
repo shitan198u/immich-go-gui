@@ -39,6 +39,10 @@ class NetworkMonitor:
         self._allowed_ssids = set(allowed_ssids or [])
         self._server_url = (server_url or "").strip()
 
+    def set_server_url(self, server_url: str) -> None:
+        """Update the target server URL used for reachability checks."""
+        self._server_url = (server_url or "").strip()
+
     def check_status(self) -> NetworkStatus:
         """Check current network state against policy.
 

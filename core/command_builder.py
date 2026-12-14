@@ -774,13 +774,13 @@ def build_plan_from_state(
             and not o.endswith("=false")
             for o in emitter.opts
         )
-        from_admin_key = (
-            _resolve_from_admin_api_key(config_state, tab_state, advanced_state)
-            or (
-                plan.env.get("IMMICH_GO_UPLOAD_FROM_IMMICH_FROM_ADMIN_API_KEY")
-                or plan.env.get("IMMICH_GO_ARCHIVE_FROM_IMMICH_FROM_ADMIN_API_KEY")
-                or ""
-            ).strip()
+        from_admin_env_key = ENV_KEY_MAP.get(tab_key, {}).get("from_admin_api_key")
+        from_admin_key = _resolve_from_admin_api_key(
+            config_state, tab_state, advanced_state
+        ) or (
+            (plan.env.get(from_admin_env_key) or "").strip()
+            if from_admin_env_key
+            else ""
         )
         if from_pause_active and not from_admin_key:
             plan.warnings.append(_FROM_PAUSE_JOBS_WARNING)
