@@ -99,3 +99,15 @@ def test_serverless_tab_run_enabled_after_connection_failure(gui):
     gui.update_status()
     assert gui.btn_run.isEnabled() is True
     assert gui.btn_dry_run.isEnabled() is True
+
+
+def test_auto_test_connection_discards_stale_results(gui):
+    from core.network import ConnectionTestResult
+
+    gui._conn_test_gen = 5
+    gui._last_conn_test_ok = True
+    gui._on_auto_conn_finished(4, ConnectionTestResult(ok=False, message="stale"))
+    assert gui._last_conn_test_ok is True
+
+    gui._on_auto_conn_finished(5, ConnectionTestResult(ok=False, message="current"))
+    assert gui._last_conn_test_ok is False

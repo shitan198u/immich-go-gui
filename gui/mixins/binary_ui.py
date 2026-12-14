@@ -1,7 +1,7 @@
 import os
 import sys
 
-from PySide6.QtCore import Qt, QThread, Signal
+from PySide6.QtCore import QObject, QRunnable, Qt, QThread, QThreadPool, Signal
 from PySide6.QtWidgets import (
     QDialog,
     QLabel,
@@ -18,6 +18,22 @@ from core import (
     load_binary_metadata,
     save_binary_metadata,
 )
+
+
+class _BinaryCheckSignals(QObject):
+    finished = Signal(object, str)
+
+
+class _BinaryCheckTask(QRunnable):
+    def __init__(self, manager, signals: _BinaryCheckSignals) -> None:
+        super().__init__()
+        self._manager = manager
+        self._signals = signals
+
+    def run(self) -> None:
+        latest = self._manager.get_latest_version()
+        notes = self._manager.get_release_notes(latest) if latest else ""
+        self._signals.finished.emit(latest, notes)
 
 
 class InstallWorker(QThread):
@@ -77,10 +93,31 @@ class BinaryUIMixin:
         if hasattr(self, "lbl_binary_path"):
             self.lbl_binary_path.setText(getattr(self, "binary_path", ""))
 
+    def _ensure_binary_check_signals(self) -> _BinaryCheckSignals:
+        if not hasattr(self, "_binary_check_signals"):
+            self._binary_check_signals = _BinaryCheckSignals()
+            self._binary_check_signals.finished.connect(self._on_binary_updates_fetched)
+        return self._binary_check_signals
+
     def check_for_updates(self):
         self.check_binary_version()
+        btn = getattr(self, "btn_check_updates", None)
+        if btn is not None:
+            btn.setEnabled(False)
+            btn.setText("Checking…")
+        signals = self._ensure_binary_check_signals()
+        QThreadPool.globalInstance().start(
+            _BinaryCheckTask(self.binary_manager, signals)
+        )
 
-        latest_version = self.binary_manager.get_latest_version()
+    def _on_binary_updates_fetched(
+        self, latest_version: str | None, release_notes: str
+    ) -> None:
+        btn = getattr(self, "btn_check_updates", None)
+        if btn is not None:
+            btn.setEnabled(True)
+        self.check_binary_version()
+
         if not latest_version:
             QMessageBox.warning(
                 self,
@@ -99,7 +136,6 @@ class BinaryUIMixin:
             )
             return
 
-        release_notes = self.binary_manager.get_release_notes(latest_version)
         allow_untested = (
             getattr(self.app_config, "allow_untested_updates", False)
             if hasattr(self, "app_config")
