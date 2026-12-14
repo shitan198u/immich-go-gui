@@ -196,3 +196,42 @@ def test_eliding_label_size_hint_uses_full_width_when_less_than_widget_width(qtb
 
     assert hint.width() == full_w
     assert hint.width() == _expected_hint_width(full_w, 300)
+
+
+def test_eliding_label_change_event_is_reentrant_safe(qtbot):
+    from PySide6.QtCore import QEvent
+
+    label = ElidingLabel("A long path/to/some/file/for/eliding")
+    qtbot.addWidget(label)
+    calls = {"n": 0}
+    orig_refresh = label._refresh
+
+    def guarded_refresh():
+        calls["n"] += 1
+        orig_refresh()
+        if calls["n"] < 2:
+            label.changeEvent(QEvent(QEvent.Type.StyleChange))
+
+    label._refresh = guarded_refresh
+    label.changeEvent(QEvent(QEvent.Type.StyleChange))
+    assert calls["n"] == 1
+
+
+def test_activity_feed_theme_contrast_and_refresh(qapp, qtbot):
+    qapp.setProperty("theme", "light")
+    feed = ActivityFeed()
+    qtbot.addWidget(feed)
+    feed.add_entry("photos", "Uploaded image.jpg", "info")
+    feed._flush()
+
+    cursor = feed._text.textCursor()
+    cursor.setPosition(1)
+    light_color = cursor.charFormat().foreground().color().name().lower()
+    assert light_color == "#18222c"
+
+    qapp.setProperty("theme", "dark")
+    feed.refresh_theme()
+    cursor = feed._text.textCursor()
+    cursor.setPosition(1)
+    dark_color = cursor.charFormat().foreground().color().name().lower()
+    assert dark_color == "#e8ecef"

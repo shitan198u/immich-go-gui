@@ -163,11 +163,13 @@ def apply_base_palette(theme: str):
     app.setPalette(pal)
 
 
-def apply_application_theme(mode: str) -> str:
+def apply_application_theme(mode: str, *, force: bool = False) -> str:
     mode = normalize_theme_mode(mode)
     resolved = detect_system_theme() if mode == THEME_SYSTEM else mode.lower()
     app = QApplication.instance()
     if app is None:
+        return resolved
+    if not force and app.property("theme") == resolved and app.styleSheet():
         return resolved
     app.setProperty("theme", resolved)
     apply_base_palette(resolved)
