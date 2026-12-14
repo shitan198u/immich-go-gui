@@ -22,6 +22,7 @@ jobs:
     outputs:
       has_code_changes: ${{ steps.check.outputs.has_code_changes }}
       has_sync_relevant_changes: ${{ steps.check.outputs.has_sync_relevant_changes }}
+      run_compiled_smoke: ${{ steps.check.outputs.run_compiled_smoke }}
     steps:
       - name: Checkout code
         uses: actions/checkout@v7
@@ -31,10 +32,13 @@ jobs:
 
       - name: Check for code changes
         id: check
+        env:
+          HAS_VERIFY_LABEL: ${{ contains(github.event.pull_request.labels.*.name, 'verify-build') }}
         run: |
           if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
             echo "has_code_changes=true" >> $GITHUB_OUTPUT
             echo "has_sync_relevant_changes=true" >> $GITHUB_OUTPUT
+            echo "run_compiled_smoke=true" >> $GITHUB_OUTPUT
             exit 0
           fi
 
@@ -43,6 +47,7 @@ jobs:
           if [[ -z "$CHANGED_FILES" ]]; then
             echo "has_code_changes=false" >> $GITHUB_OUTPUT
             echo "has_sync_relevant_changes=false" >> $GITHUB_OUTPUT
+            echo "run_compiled_smoke=false" >> $GITHUB_OUTPUT
             exit 0
           fi
 
@@ -65,6 +70,17 @@ jobs:
             echo "has_sync_relevant_changes=true" >> $GITHUB_OUTPUT
           else
             echo "has_sync_relevant_changes=false" >> $GITHUB_OUTPUT
+          fi
+
+          # Trigger compiled Nuitka + packaged container smoke tests when entrypoint, theme/UI shell, packaging, or build workflows change (or when labeled verify-build)
+          COMPILED_FILES=$(echo "$CHANGED_FILES" | grep -E '^(app\.py|theme\.py|pyproject\.toml|uv\.lock|packaging/|assets/|gui/main_window\.py|gui/mixins/theme_mixin\.py|core/flags\.toml|scripts/verify_packaged_linux\.sh|\.github/actions/build-and-verify/|\.github/workflows/(release|pr-fast-feedback)\.yml)' || true)
+
+          if [[ "$HAS_VERIFY_LABEL" == "true" ]] || [[ -n "$COMPILED_FILES" ]]; then
+            echo "🏗️ Compiled & packaged build smoke verification required"
+            echo "run_compiled_smoke=true" >> $GITHUB_OUTPUT
+          else
+            echo "⏭️ Compiled build smoke skipped (add 'verify-build' PR label to force)"
+            echo "run_compiled_smoke=false" >> $GITHUB_OUTPUT
           fi
 
   # 2. Multi-OS Unit Tests (Linux, macOS, Windows)
@@ -176,17 +192,55 @@ jobs:
           fail-on-severity: high
           comment-summary-in-pr: always
 
-  # 5. Aggregate Results & PR Commenting
+  # 5. Compiled Build & Packaged Container Verification (Nuitka/packaging/UI changes or 'verify-build' label)
+  compiled-smoke:
+    name: 🏗️ Compiled Smoke (${{ matrix.name }})
+    runs-on: ${{ matrix.os }}
+    needs: analyze-changes
+    if: needs.analyze-changes.outputs.run_compiled_smoke == 'true'
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-22.04
+            name: linux
+          - os: windows-latest
+            name: windows
+          - os: macos-latest
+            name: macos
+
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Build, package, and verify runtime deliverables
+        uses: ./.github/actions/build-and-verify
+        with:
+          os-name: ${{ matrix.name }}
+          version: 1.0.0-pr.${{ github.event.pull_request.number || github.run_number }}
+          screenshot-dir: ${{ runner.temp }}/smoke-screenshots
+
+      - name: Upload PR GUI smoke screenshots
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: pr-smoke-screenshots-${{ matrix.name }}
+          path: ${{ runner.temp }}/smoke-screenshots/*.png
+          if-no-files-found: ignore
+
+  # 6. Aggregate Results & PR Commenting
   fast-feedback-complete:
     name: ✅ Fast Feedback Complete
     runs-on: ubuntu-latest
-    needs: [analyze-changes, unit-tests, quality, security-scan]
+    needs: [analyze-changes, unit-tests, quality, security-scan, compiled-smoke]
     if: always()
     steps:
       - name: Check if doc-only PR
         id: doc-check
         run: |
-          if [[ "${{ needs.analyze-changes.outputs.has_code_changes }}" != "true" && "${{ needs.analyze-changes.outputs.has_sync_relevant_changes }}" != "true" ]]; then
+          if [[ "${{ needs.analyze-changes.outputs.has_code_changes }}" != "true" && "${{ needs.analyze-changes.outputs.has_sync_relevant_changes }}" != "true" && "${{ needs.analyze-changes.outputs.run_compiled_smoke }}" != "true" ]]; then
             echo "📝 Documentation-only PR - skipping code quality checks"
             echo "is_doc_only=true" >> $GITHUB_OUTPUT
             exit 0
@@ -199,14 +253,17 @@ jobs:
           TEST_STATUS: ${{ needs.unit-tests.result }}
           QUALITY_STATUS: ${{ needs.quality.result }}
           SECURITY_STATUS: ${{ needs.security-scan.result }}
+          COMPILED_STATUS: ${{ needs.compiled-smoke.result }}
         run: |
           echo "Unit Tests: $TEST_STATUS"
           echo "Quality Checks: $QUALITY_STATUS"
           echo "Security Scan: $SECURITY_STATUS"
+          echo "Compiled Smoke: $COMPILED_STATUS"
 
-          if [[ "$TEST_STATUS" != "success" ]] || \
+          if [[ "$TEST_STATUS" != "success" && "$TEST_STATUS" != "skipped" ]] || \
              [[ "$QUALITY_STATUS" != "success" && "$QUALITY_STATUS" != "skipped" ]] || \
-             [[ "$SECURITY_STATUS" != "success" && "$SECURITY_STATUS" != "skipped" ]]; then
+             [[ "$SECURITY_STATUS" != "success" && "$SECURITY_STATUS" != "skipped" ]] || \
+             [[ "$COMPILED_STATUS" != "success" && "$COMPILED_STATUS" != "skipped" ]]; then
             echo "❌ Fast feedback checks failed"
             exit 1
           fi
@@ -220,10 +277,14 @@ jobs:
         with:
           script: |
             const isDocOnly = '${{ steps.doc-check.outputs.is_doc_only }}' === 'true';
+            const compiledStatus = '${{ needs.compiled-smoke.result }}';
+            const compiledLine = compiledStatus === 'success'
+              ? '- ✅ **Compiled & Packaged Container Smoke** (Linux AppImage/DEB/RPM, Windows Setup/Portable, macOS DMG)'
+              : '- ⏭️ **Compiled & Packaged Smoke** (skipped — no packaging/entrypoint changes; add `verify-build` label to force)';
 
             const commentBody = isDocOnly
               ? `## ✅ Fast Feedback Passed (Documentation)\n\nThis PR contains documentation/non-code changes — code verification was skipped.\n\n**Status:** Ready for review.`
-              : `## ✅ Fast Feedback Passed\n\nAll automated code quality checks passed successfully:\n- ✅ **Multi-OS Unit Tests** (Linux Xvfb, macOS, Windows)\n- ✅ **Version & Test Count Sync** (\`sync_version.py\` / \`sync_test_count.py --check\`)\n- ✅ **Security & Vulnerability Audit** (\`pip-audit\` / Dependency Review)\n\n**Status:** Ready to merge once approved!`;
+              : `## ✅ Fast Feedback Passed\n\nAll automated code quality checks passed successfully:\n- ✅ **Multi-OS Unit Tests** (Linux Xvfb, macOS, Windows)\n- ✅ **Version & Test Count Sync** (\`sync_version.py\` / \`sync_test_count.py --check\`)\n- ✅ **Security & Vulnerability Audit** (\`pip-audit\` / Dependency Review)\n${compiledLine}\n\n**Status:** Ready to merge once approved!`;
 
             const { data: comments } = await github.rest.issues.listComments({
               owner: context.repo.owner,

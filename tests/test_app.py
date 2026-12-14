@@ -198,16 +198,19 @@ def test_close_macos_terminal_windows_uses_argv_and_never_quits(monkeypatch):
     assert "close (every window whose id" in joined
 
 
-def test_run_gui_smoke_test_success(qapp, monkeypatch, capsys):
+def test_run_gui_smoke_test_success(qapp, monkeypatch, capsys, tmp_path):
     import os
 
     monkeypatch.delenv("IMMICH_GO_GUI_CONFIG", raising=False)
     monkeypatch.delenv("IMMICH_GO_GUI_HEADLESS", raising=False)
 
-    code = app_module.run_gui_smoke_test(duration_ms=10)
+    shot_path = tmp_path / "smoke.png"
+    code = app_module.run_gui_smoke_test(duration_ms=10, screenshot_path=shot_path)
     captured = capsys.readouterr()
     assert code == 0
     assert "smoke-test-gui: ok" in captured.out
+    assert shot_path.is_file()
+    assert shot_path.stat().st_size > 0
     assert "IMMICH_GO_GUI_CONFIG" not in os.environ
     assert "IMMICH_GO_GUI_HEADLESS" not in os.environ
 
@@ -226,3 +229,38 @@ def test_run_gui_smoke_test_failure(qapp, monkeypatch, capsys):
     assert code == 1
     assert "smoke-test-gui failed: boom" in captured.err
     assert "IMMICH_GO_GUI_CONFIG" not in os.environ
+
+
+def test_run_gui_smoke_test_fails_on_qt_critical_msg(qapp, monkeypatch, capsys):
+    from PySide6.QtCore import qCritical
+
+    orig_exercise = app_module._exercise_gui_smoke
+
+    def fake_exercise(window, app, screenshot_path=None):
+        orig_exercise(window, app, screenshot_path=screenshot_path)
+        qCritical("synthetic critical qt failure")
+
+    monkeypatch.setattr(app_module, "_exercise_gui_smoke", fake_exercise)
+    code = app_module.run_gui_smoke_test(duration_ms=10)
+    captured = capsys.readouterr()
+    assert code == 1
+    assert "synthetic critical qt failure" in captured.err
+
+
+def test_parse_smoke_screenshot_arg(monkeypatch):
+    monkeypatch.delenv("IMMICH_GO_GUI_SMOKE_SCREENSHOT", raising=False)
+    assert (
+        app_module._parse_smoke_screenshot_arg(["app.py", "--smoke-test-gui"]) is None
+    )
+    assert (
+        app_module._parse_smoke_screenshot_arg(
+            ["app.py", "--smoke-test-gui", "--smoke-screenshot", "/tmp/a.png"]
+        )
+        == "/tmp/a.png"
+    )
+    assert (
+        app_module._parse_smoke_screenshot_arg(
+            ["app.py", "--smoke-screenshot=/tmp/b.png"]
+        )
+        == "/tmp/b.png"
+    )
