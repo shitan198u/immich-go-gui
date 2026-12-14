@@ -331,9 +331,86 @@ def run_terminal_smoke_test(timeout_seconds: float = 30.0) -> int:
             shutil.rmtree(temp_dir, ignore_errors=True)
 
 
+def run_gui_smoke_test(duration_ms: int = 800) -> int:
+    """
+    Launch ImmichGoGUI with an isolated temporary config directory,
+    process Qt events briefly, and close cleanly.
+
+    Verifies that the compiled binary loads all Qt plugins, themes,
+    SVG icons, widgets, and startup paths without crashing.
+    """
+    import os
+    import shutil
+    import tempfile
+
+    temp_cfg_dir: Path | None = None
+    prev_cfg_env = os.environ.get("IMMICH_GO_GUI_CONFIG")
+    prev_headless_env = os.environ.get("IMMICH_GO_GUI_HEADLESS")
+    window = None
+
+    try:
+        if prev_cfg_env is None:
+            temp_cfg_dir = Path(tempfile.mkdtemp(prefix="immich-gui-smoke-"))
+            os.environ["IMMICH_GO_GUI_CONFIG"] = str(temp_cfg_dir / "config.toml")
+        os.environ["IMMICH_GO_GUI_HEADLESS"] = "1"
+
+        app = QApplication.instance()
+        own_app = app is None
+        if app is None:
+            if (
+                sys.platform.startswith("linux")
+                and not os.environ.get("DISPLAY")
+                and not os.environ.get("WAYLAND_DISPLAY")
+            ):
+                os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+            app = QApplication(sys.argv)
+
+        set_fusion_style()
+        window = ImmichGoGUI()
+        window._force_close = True
+        window.show()
+
+        def _finish() -> None:
+            if window is not None:
+                window.close()
+            if own_app and app is not None:
+                app.quit()
+
+        QTimer.singleShot(duration_ms, _finish)
+        if own_app:
+            app.exec()
+        else:
+            app.processEvents()
+            _finish()
+
+        print("smoke-test-gui: ok")
+        return 0
+    except Exception as exc:
+        print(f"smoke-test-gui failed: {exc}", file=sys.stderr)
+        return 1
+    finally:
+        if window is not None:
+            try:
+                window._force_close = True
+                window.close()
+                window.deleteLater()
+            except Exception:
+                pass
+        if prev_cfg_env is None:
+            os.environ.pop("IMMICH_GO_GUI_CONFIG", None)
+        if prev_headless_env is None:
+            os.environ.pop("IMMICH_GO_GUI_HEADLESS", None)
+        else:
+            os.environ["IMMICH_GO_GUI_HEADLESS"] = prev_headless_env
+        if temp_cfg_dir is not None:
+            shutil.rmtree(temp_cfg_dir, ignore_errors=True)
+
+
 if __name__ == "__main__":
     if "--self-test" in sys.argv:
         sys.exit(run_self_test())
+    if "--smoke-test-gui" in sys.argv:
+        sys.exit(run_gui_smoke_test())
     if "--smoke-test-terminal" in sys.argv:
         sys.exit(run_terminal_smoke_test())
 

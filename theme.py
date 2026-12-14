@@ -111,19 +111,18 @@ def theme_tokens(theme: str) -> dict:
     }
 
 
+_ASSETS_DIR = os.path.join(os.path.dirname(__file__), "assets")
 _QSS_TEMPLATE: str | None = None
 
 
 def build_stylesheet(theme: str) -> str:
     global _QSS_TEMPLATE
     if _QSS_TEMPLATE is None:
-        qss_path = os.path.join(os.path.dirname(__file__), "assets", "theme.qss")
+        qss_path = os.path.join(_ASSETS_DIR, "theme.qss")
         with open(qss_path, encoding="utf-8") as f:
             _QSS_TEMPLATE = f.read()
     t = theme_tokens(theme)
-    check_icon = os.path.join(
-        os.path.dirname(__file__), "assets", "icons", "check.svg"
-    ).replace("\\", "/")
+    check_icon = os.path.join(_ASSETS_DIR, "icons", "check.svg").replace("\\", "/")
     return _QSS_TEMPLATE.format(**t, check_icon=check_icon)
 
 
@@ -227,9 +226,7 @@ def load_themed_icon(icon_name: str, theme: str) -> QIcon:
         t = theme_tokens(theme)
         color = t["text_muted"]
 
-    svg_path = os.path.join(
-        os.path.dirname(__file__), "assets", "icons", f"{icon_name}.svg"
-    )
+    svg_path = os.path.join(_ASSETS_DIR, "icons", f"{icon_name}.svg")
 
     if not os.path.exists(svg_path):
         icon = QIcon()

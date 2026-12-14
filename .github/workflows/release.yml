@@ -160,6 +160,9 @@ jobs:
           Write-Host "Running Windows self-test on $exe..."
           $selfProc = Start-Process -FilePath $exe -ArgumentList "--self-test" -Wait -PassThru
           if ($selfProc.ExitCode -ne 0) { throw "Windows standalone self-test failed with exit code $($selfProc.ExitCode)" }
+          Write-Host "Running Windows GUI smoke test on $exe..."
+          $guiProc = Start-Process -FilePath $exe -ArgumentList "--smoke-test-gui" -Wait -PassThru
+          if ($guiProc.ExitCode -ne 0) { throw "Windows standalone GUI smoke test failed with exit code $($guiProc.ExitCode)" }
           Write-Host "Running Windows terminal smoke test on $exe..."
           $termProc = Start-Process -FilePath $exe -ArgumentList "--smoke-test-terminal" -Wait -PassThru
           if ($termProc.ExitCode -ne 0) { throw "Windows standalone terminal smoke test failed with exit code $($termProc.ExitCode)" }
@@ -214,8 +217,8 @@ jobs:
           fi
           echo "Running macOS self-test on $APP_BIN..."
           "$APP_BIN" --self-test
-          echo "Running macOS terminal smoke test on $APP_BIN..."
-          IMMICH_GO_GUI_HEADLESS=1 "$APP_BIN" --smoke-test-terminal
+          echo "Running macOS GUI smoke test on $APP_BIN..."
+          IMMICH_GO_GUI_HEADLESS=1 "$APP_BIN" --smoke-test-gui
 
       - name: Build Linux Standalone
         if: matrix.name == 'linux'
@@ -234,6 +237,7 @@ jobs:
         if: matrix.name == 'linux'
         run: |
           QT_QPA_PLATFORM=offscreen xvfb-run -a app.dist/Immich-Go-GUI --self-test
+          IMMICH_GO_GUI_HEADLESS=1 xvfb-run -a app.dist/Immich-Go-GUI --smoke-test-gui
           IMMICH_GO_GUI_HEADLESS=1 xvfb-run -a app.dist/Immich-Go-GUI --smoke-test-terminal
 
       - name: Build Linux AppImage
@@ -259,6 +263,13 @@ jobs:
           wget -q "https://github.com/AppImage/appimagetool/releases/download/${{ env.APPIMAGETOOL_VERSION }}/appimagetool-x86_64.AppImage" -O appimagetool
           chmod +x appimagetool
           ./appimagetool --appimage-extract-and-run AppDir "Immich-Go-GUI-$VERSION-Linux-x86_64.AppImage"
+
+      - name: Smoke test Linux AppImage
+        if: matrix.name == 'linux'
+        run: |
+          APPIMAGE="Immich-Go-GUI-$VERSION-Linux-x86_64.AppImage"
+          QT_QPA_PLATFORM=offscreen xvfb-run -a "./$APPIMAGE" --appimage-extract-and-run --self-test
+          IMMICH_GO_GUI_HEADLESS=1 xvfb-run -a "./$APPIMAGE" --appimage-extract-and-run --smoke-test-gui
 
       - name: Install nFPM
         if: matrix.name == 'linux'

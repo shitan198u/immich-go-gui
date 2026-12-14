@@ -196,3 +196,33 @@ def test_close_macos_terminal_windows_uses_argv_and_never_quits(monkeypatch):
     joined = " ".join(calls[0])
     assert "to quit" not in joined
     assert "close (every window whose id" in joined
+
+
+def test_run_gui_smoke_test_success(qapp, monkeypatch, capsys):
+    import os
+
+    monkeypatch.delenv("IMMICH_GO_GUI_CONFIG", raising=False)
+    monkeypatch.delenv("IMMICH_GO_GUI_HEADLESS", raising=False)
+
+    code = app_module.run_gui_smoke_test(duration_ms=10)
+    captured = capsys.readouterr()
+    assert code == 0
+    assert "smoke-test-gui: ok" in captured.out
+    assert "IMMICH_GO_GUI_CONFIG" not in os.environ
+    assert "IMMICH_GO_GUI_HEADLESS" not in os.environ
+
+
+def test_run_gui_smoke_test_failure(qapp, monkeypatch, capsys):
+    import os
+
+    monkeypatch.delenv("IMMICH_GO_GUI_CONFIG", raising=False)
+    monkeypatch.setattr(
+        app_module,
+        "ImmichGoGUI",
+        lambda: (_ for _ in ()).throw(RuntimeError("boom")),
+    )
+    code = app_module.run_gui_smoke_test(duration_ms=10)
+    captured = capsys.readouterr()
+    assert code == 1
+    assert "smoke-test-gui failed: boom" in captured.err
+    assert "IMMICH_GO_GUI_CONFIG" not in os.environ
