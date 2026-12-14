@@ -1,3 +1,4 @@
+import os
 import sys
 from pathlib import Path
 from typing import ClassVar
@@ -180,14 +181,19 @@ class ImmichGoGUI(
         connect_screen_changes(self._on_screen_changed)
 
         if not self._probe_keyring() and self.app_config.secrets_provider == "keyring":
-            QMessageBox.warning(
-                self,
-                "Keyring Unavailable",
-                "The OS keyring is not available on this system.\n\n"
-                "API keys will be stored in plaintext in secrets.toml.\n"
-                "Consider installing a Secret Service provider "
-                "(GNOME Keyring, KWallet) for secure storage.",
-            )
+            if os.environ.get("IMMICH_GO_GUI_HEADLESS"):
+                self.log.warning(
+                    "OS keyring unavailable in headless mode; secrets will fall back to secrets.toml."
+                )
+            else:
+                QMessageBox.warning(
+                    self,
+                    "Keyring Unavailable",
+                    "The OS keyring is not available on this system.\n\n"
+                    "API keys will be stored in plaintext in secrets.toml.\n"
+                    "Consider installing a Secret Service provider "
+                    "(GNOME Keyring, KWallet) for secure storage.",
+                )
 
         cleanup_stale_locks()
         active_locks = scan_locks()
