@@ -43,7 +43,10 @@ def build_upload_immich_tab(host) -> QWidget:
     d_range = QLineEdit()
     d_range.setPlaceholderText("2023-01-01,2023-12-31")
     host.inputs["upload-immich"]["from-date-range"] = d_range
-    form.add_row("Date Range Filter", d_range)
+    form.add_row(
+        "Date Range Filter",
+        host._wrap_with_field_error("upload-immich", "from-date-range", d_range),
+    )
 
     t_albums = QLineEdit()
     t_albums.setPlaceholderText("Family, Travel")

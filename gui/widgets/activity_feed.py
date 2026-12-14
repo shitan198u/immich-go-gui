@@ -4,9 +4,12 @@ Shows a scrolling list of recent upload events: file names, folder progress,
 errors, and summaries. Supports color-coded log levels.
 """
 
+from collections import deque
+
 from PySide6.QtCore import Qt, QTimer
 from PySide6.QtGui import QColor, QFont, QTextCharFormat, QTextCursor
 from PySide6.QtWidgets import (
+    QApplication,
     QFrame,
     QHBoxLayout,
     QLabel,
@@ -15,6 +18,17 @@ from PySide6.QtWidgets import (
     QVBoxLayout,
     QWidget,
 )
+
+from theme import detect_system_theme, theme_tokens
+
+
+def _active_theme_name() -> str:
+    app = QApplication.instance()
+    if app is not None:
+        prop = app.property("theme")
+        if prop in ("light", "dark"):
+            return str(prop)
+    return detect_system_theme()
 
 
 class ActivityEntry:
@@ -36,6 +50,7 @@ class ActivityFeed(QFrame):
         self.setObjectName("ActivityFeed")
 
         self._pending: list[ActivityEntry] = []
+        self._history: deque[ActivityEntry] = deque(maxlen=self.max_entries)
         self._flush_timer = QTimer(self)
         self._flush_timer.setSingleShot(True)
         self._flush_timer.setInterval(100)
@@ -76,6 +91,37 @@ class ActivityFeed(QFrame):
         if not self._flush_timer.isActive():
             self._flush_timer.start()
 
+    def _format_for_level(self, level: str, tokens: dict) -> QTextCharFormat:
+        fmt = QTextCharFormat()
+        fmt.setFontFamilies(["Consolas", "Courier New", "monospace"])
+        if level == "error":
+            fmt.setForeground(QColor("#ef4444"))
+        elif level == "warn":
+            fmt.setForeground(QColor(tokens.get("warning", "#f59e0b")))
+        elif level == "success":
+            fmt.setForeground(QColor("#22c55e"))
+        elif level == "progress":
+            fmt.setForeground(QColor(tokens.get("accent", "#3b82f6")))
+        elif level == "summary":
+            fmt.setForeground(QColor("#a855f7"))
+            fmt.setFontWeight(QFont.Weight.Bold)
+        else:
+            fmt.setForeground(QColor(tokens.get("text", "#18222C")))
+        return fmt
+
+    def _append_entries(self, entries: list[ActivityEntry]) -> None:
+        tokens = theme_tokens(_active_theme_name())
+        cursor = self._text.textCursor()
+        cursor.movePosition(QTextCursor.MoveOperation.End)
+        for entry in entries:
+            fmt = self._format_for_level(entry.level, tokens)
+            folder_text = f"[{entry.folder}] " if entry.folder else ""
+            cursor.insertText(f"{folder_text}{entry.message}\n", fmt)
+        self._text.setTextCursor(cursor)
+        sb = self._text.verticalScrollBar()
+        if sb:
+            sb.setValue(sb.maximum())
+
     def _flush(self) -> None:
         """Flush pending entries to the text widget (batched for performance)."""
         if not self._pending:
@@ -83,42 +129,20 @@ class ActivityFeed(QFrame):
 
         entries = self._pending
         self._pending = []
+        self._history.extend(entries)
+        self._append_entries(entries)
 
-        cursor = self._text.textCursor()
-        cursor.movePosition(QTextCursor.MoveOperation.End)
-
-        for entry in entries:
-            fmt = QTextCharFormat()
-            fmt.setFontFamily("Consolas")
-
-            if entry.level == "error":
-                fmt.setForeground(QColor("#ef4444"))
-            elif entry.level == "warn":
-                fmt.setForeground(QColor("#f59e0b"))
-            elif entry.level == "success":
-                fmt.setForeground(QColor("#22c55e"))
-            elif entry.level == "progress":
-                fmt.setForeground(QColor("#3b82f6"))
-            elif entry.level == "summary":
-                fmt.setForeground(QColor("#a855f7"))
-                fmt.setFontWeight(QFont.Weight.Bold)
-            else:
-                fmt.setForeground(QColor("#d1d5db"))
-
-            folder_text = f"[{entry.folder}] " if entry.folder else ""
-            line = f"{folder_text}{entry.message}"
-
-            cursor.insertText(line + "\n", fmt)
-
-        # Auto-scroll to bottom
-        self._text.setTextCursor(cursor)
-        sb = self._text.verticalScrollBar()
-        if sb:
-            sb.setValue(sb.maximum())
+    def refresh_theme(self) -> None:
+        """Re-render buffered log entries using the active theme's contrast tokens."""
+        if not self._history:
+            return
+        self._text.clear()
+        self._append_entries(list(self._history))
 
     def clear(self) -> None:
         """Clear all entries."""
         self._pending.clear()
+        self._history.clear()
         self._text.clear()
 
 
@@ -136,30 +160,30 @@ class ProgressCard(QFrame):
         # Status line
         self.status_label = QLabel("Idle")
         self.status_label.setStyleSheet(
-            "font-size: 14px; font-weight: 700; color: #94a3b8;"
+            f"font-size: 14px; font-weight: 700; color: {theme_tokens(_active_theme_name())['text_muted']};"
         )
         layout.addWidget(self.status_label)
 
         # Folders progress
         self.folders_label = QLabel("No active uploads")
-        self.folders_label.setStyleSheet("font-size: 12px; color: #64748b;")
+        self.folders_label.setObjectName("Hint")
         layout.addWidget(self.folders_label)
 
         # Current file
         self.file_label = QLabel("")
-        self.file_label.setStyleSheet("font-size: 11px; color: #475569;")
+        self.file_label.setObjectName("Hint")
         self.file_label.setWordWrap(True)
         layout.addWidget(self.file_label)
 
         # Stats row
         self.stats_label = QLabel("")
-        self.stats_label.setStyleSheet("font-size: 11px; color: #64748b;")
+        self.stats_label.setObjectName("Hint")
         layout.addWidget(self.stats_label)
 
     def set_idle(self) -> None:
         self.status_label.setText("Idle")
         self.status_label.setStyleSheet(
-            "font-size: 14px; font-weight: 700; color: #94a3b8;"
+            f"font-size: 14px; font-weight: 700; color: {theme_tokens(_active_theme_name())['text_muted']};"
         )
         self.folders_label.setText("Waiting for changes or scheduled run...")
         self.file_label.setText("")

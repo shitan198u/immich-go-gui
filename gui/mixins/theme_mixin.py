@@ -31,6 +31,10 @@ class ThemeMixin:
             except TypeError:
                 pass
         self.refresh_sidebar_icons(resolved)
+        if hasattr(self, "activity_feed") and hasattr(
+            self.activity_feed, "refresh_theme"
+        ):
+            self.activity_feed.refresh_theme()
         self.update()
 
     def refresh_sidebar_icons(self, theme: str):

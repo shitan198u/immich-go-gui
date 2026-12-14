@@ -197,6 +197,8 @@ class MenuMixin:
             from core.process_tracker import reset_all_locks
 
             reset_all_locks()
+            if hasattr(self, "active_lock_paths"):
+                self.active_lock_paths.clear()
             self.active_lock_path = None
             self.running_process = False
             if hasattr(self, "check_process_timer"):

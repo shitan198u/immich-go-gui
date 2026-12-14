@@ -246,3 +246,49 @@ def test_inline_field_errors_shown_on_validation(gui):
     lbl = gui._field_error_labels[("upload-folder", "path")]
     assert lbl.text()
     assert "required" in lbl.text().lower()
+
+
+def test_immich_tabs_show_inline_error_for_invalid_date_range(gui):
+    gui.inputs["config"]["server"].setText("http://localhost:2283")
+    gui.inputs["config"]["api_key"].setText("key")
+
+    gui.stacked_widget.setCurrentIndex(1)
+    gui.upload_tabs.setCurrentIndex(4)  # upload-immich
+    gui.inputs["upload-immich"]["from-server"].setText("http://src:2283")
+    gui.inputs["upload-immich"]["from-api-key"].setText("src-key")
+    gui.inputs["upload-immich"]["from-date-range"].setText("not-a-date")
+    gui.update_status()
+    lbl = gui._field_error_labels[("upload-immich", "from-date-range")]
+    assert lbl.text()
+
+    gui.inputs["upload-immich"]["from-date-range"].clear()
+
+    gui.stacked_widget.setCurrentIndex(2)
+    gui.archive_tabs.setCurrentIndex(4)  # archive-immich
+    gui.inputs["archive-immich"]["write-to"].setText("/tmp/out")
+    gui.inputs["archive-immich"]["from-date-range"].setText("not-a-date")
+    gui.update_status()
+    lbl_arch = gui._field_error_labels[("archive-immich", "from-date-range")]
+    assert lbl_arch.text()
+
+    gui.inputs["archive-immich"]["from-date-range"].clear()
+
+
+def test_reset_run_state_clears_active_lock_paths(gui, tmp_path, monkeypatch):
+    from PySide6.QtWidgets import QMessageBox
+
+    fake_lock = tmp_path / "run_123.lock"
+    gui.active_lock_paths = {fake_lock}
+    gui.active_lock_path = fake_lock
+    gui.running_process = True
+
+    monkeypatch.setattr(
+        "PySide6.QtWidgets.QMessageBox.question",
+        lambda *a, **k: QMessageBox.StandardButton.Yes,
+    )
+    monkeypatch.setattr("core.process_tracker.reset_all_locks", lambda: 1)
+
+    gui.on_reset_run_state_clicked()
+    assert gui.active_lock_paths == set()
+    assert gui.active_lock_path is None
+    assert gui.running_process is False

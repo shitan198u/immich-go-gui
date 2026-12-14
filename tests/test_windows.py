@@ -331,3 +331,20 @@ class TestWindowsBatFileCreation:
         assert isinstance(cmd_arg, list)
         assert cmd_arg[0] == "cmd"
         assert not mock_popen.call_args[1].get("shell")
+
+
+def test_build_windows_startup_command_compiled_vs_source(tmp_path):
+    from gui.main_window import build_windows_startup_command
+
+    exe = r"C:\Program Files\Immich-Go GUI\Immich-Go-GUI.exe"
+    compiled_cmd = build_windows_startup_command(executable=exe, is_compiled=True)
+    assert compiled_cmd == f'"{exe}"'
+    assert "app.py" not in compiled_cmd
+
+    script = tmp_path / "app.py"
+    source_cmd = build_windows_startup_command(
+        executable=r"C:\Python313\python.exe",
+        is_compiled=False,
+        app_script=script,
+    )
+    assert source_cmd == f'"C:\\Python313\\python.exe" "{script}"'
