@@ -9,6 +9,7 @@ import os
 import subprocess
 import sys
 from enum import Enum
+from urllib.parse import urlsplit
 
 from .monitor_config import NetworkPolicy
 
@@ -28,9 +29,15 @@ class NetworkStatus(str, Enum):
 class NetworkMonitor:
     """Checks network conditions against the configured policy."""
 
-    def __init__(self, policy: NetworkPolicy, allowed_ssids: list[str] | None = None):
+    def __init__(
+        self,
+        policy: NetworkPolicy,
+        allowed_ssids: list[str] | None = None,
+        server_url: str = "",
+    ):
         self._policy = policy
         self._allowed_ssids = set(allowed_ssids or [])
+        self._server_url = (server_url or "").strip()
 
     def check_status(self) -> NetworkStatus:
         """Check current network state against policy.
@@ -38,8 +45,13 @@ class NetworkMonitor:
         Returns:
             NetworkStatus indicating if uploads should be allowed.
         """
-        # Check if online
-        if not self._is_online():
+        # Check if online (prefer configured Immich server so LAN-only setups work)
+        online = (
+            self._is_server_reachable(self._server_url)
+            if self._server_url
+            else self._is_online()
+        )
+        if not online:
             return NetworkStatus.BLOCKED_OFFLINE
 
         if self._policy == NetworkPolicy.ALWAYS:
@@ -71,6 +83,26 @@ class NetworkMonitor:
             with socket.create_connection(("8.8.8.8", 53), timeout=3):
                 return True
         except OSError:
+            return False
+
+    @staticmethod
+    def _is_server_reachable(server_url: str) -> bool:
+        """Check TCP reachability of the configured Immich server (supports LAN-only setups)."""
+        import socket
+
+        try:
+            parts = urlsplit(
+                server_url
+                if server_url.startswith(("http://", "https://"))
+                else f"http://{server_url}"
+            )
+            host = parts.hostname
+            if not host:
+                return NetworkMonitor._is_online()
+            port = parts.port or (443 if parts.scheme == "https" else 80)
+            with socket.create_connection((host, port), timeout=3):
+                return True
+        except (OSError, ValueError):
             return False
 
     @staticmethod
@@ -126,8 +158,25 @@ def _get_ssid_macos() -> str | None:
         )
         if "Current Wi-Fi Network:" in result.stdout:
             ssid = result.stdout.split("Current Wi-Fi Network:", 1)[1].strip()
-            if ssid:
+            if ssid and ssid != "<redacted>":
                 return ssid
+    except Exception:
+        pass
+
+    try:
+        result = subprocess.run(
+            ["ipconfig", "getsummary", "en0"],
+            capture_output=True,
+            text=True,
+            timeout=5,
+            check=False,
+        )
+        for line in result.stdout.splitlines():
+            line = line.strip()
+            if line.startswith("SSID") and ":" in line:
+                ssid = line.split(":", 1)[1].strip()
+                if ssid and ssid != "<redacted>":
+                    return ssid
     except Exception:
         pass
 

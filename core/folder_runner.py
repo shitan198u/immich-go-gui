@@ -511,13 +511,40 @@ def _build_upload_plan(
         "date-range": date_range,
     }
 
+    effective_advanced = (
+        dict(advanced_state) if isinstance(advanced_state, dict) else {}
+    )
+    folder_filter = config.folder_filters.get(folder)
+    if folder_filter is not None:
+        if folder_filter.include_extensions and not effective_advanced.get(
+            "include-ext", {}
+        ).get("enabled"):
+            effective_advanced["include-ext"] = {
+                "enabled": True,
+                "value": ",".join(folder_filter.include_extensions),
+            }
+        if folder_filter.exclude_extensions and not effective_advanced.get(
+            "exclude-ext", {}
+        ).get("enabled"):
+            effective_advanced["exclude-ext"] = {
+                "enabled": True,
+                "value": ",".join(folder_filter.exclude_extensions),
+            }
+        if folder_filter.exclude_patterns and not effective_advanced.get(
+            "ban-file", {}
+        ).get("enabled"):
+            effective_advanced["ban-file"] = {
+                "enabled": True,
+                "value": "\n".join(folder_filter.exclude_patterns),
+            }
+
     plan = build_plan_from_state(
         tab_key="upload-folder",
         config_state=config_state,
         tab_state=tab_state,
         binary_path=binary_path or "./immich-go",
         dry_run=False,
-        advanced_state=advanced_state,
+        advanced_state=effective_advanced or None,
     )
 
     if plan.errors:

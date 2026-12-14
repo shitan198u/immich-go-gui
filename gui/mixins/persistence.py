@@ -351,6 +351,7 @@ class PersistenceMixin:
             self._network_monitor = NetworkMonitor(
                 config.network_policy,
                 config.allowed_ssids,
+                server_url=getattr(self.app_config, "server_url", ""),
             )
             self.monitor_state = MonitorStateStore.load(profile)
             self._configure_monitor_activation()

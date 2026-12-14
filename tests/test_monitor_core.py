@@ -933,3 +933,62 @@ def test_debounce_queue_stale_callback_after_reset_does_not_drain():
     assert queue.flush() == ["after_reset.jpg"]
     # Only post-reset files should have been included
     assert not any("before_reset" in str(batch) for batch in fired)
+
+
+def test_network_monitor_uses_server_reachability_for_lan_setups(monkeypatch):
+    nm = NetworkMonitor(NetworkPolicy.ALWAYS, server_url="http://192.168.1.50:2283")
+    called = []
+
+    def fake_server_check(url):
+        called.append(url)
+        return True
+
+    monkeypatch.setattr(
+        NetworkMonitor, "_is_server_reachable", staticmethod(fake_server_check)
+    )
+    monkeypatch.setattr(
+        NetworkMonitor,
+        "_is_online",
+        staticmethod(
+            lambda: (_ for _ in ()).throw(AssertionError("should not ping 8.8.8.8"))
+        ),
+    )
+
+    assert nm.check_status() == NetworkStatus.ALLOWED
+    assert called == ["http://192.168.1.50:2283"]
+
+
+def test_build_upload_plan_applies_explicit_folder_filter(tmp_path):
+    from core.folder_runner import _build_upload_plan
+
+    folder_str = str(tmp_path)
+    cfg = MonitorConfig(
+        folders=[folder_str],
+        folder_filters={
+            folder_str: FolderFilter(
+                folder_path=folder_str,
+                include_extensions=["jpg", ".HEIC"],
+                exclude_extensions=[".gif"],
+                exclude_patterns=["**/@eaDir/**"],
+            )
+        },
+    )
+    plan = _build_upload_plan(
+        folder_str,
+        cfg,
+        "http://localhost:2283",
+        "key",
+        datetime.now(UTC),
+    )
+    assert "--include-extensions=.jpg,.heic" in plan.argv
+    assert "--exclude-extensions=.gif" in plan.argv
+    assert "--ban-file=**/@eaDir/**" in plan.argv
+
+
+def test_compute_retry_delay_minutes_respects_backoff_and_limit():
+    cfg = MonitorConfig(max_retries=3, retry_delays_minutes=[1, 5, 15])
+    assert MonitorMixin._compute_retry_delay_minutes(0, cfg) is None
+    assert MonitorMixin._compute_retry_delay_minutes(1, cfg) == 1
+    assert MonitorMixin._compute_retry_delay_minutes(2, cfg) == 5
+    assert MonitorMixin._compute_retry_delay_minutes(3, cfg) == 15
+    assert MonitorMixin._compute_retry_delay_minutes(4, cfg) is None
