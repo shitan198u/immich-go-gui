@@ -933,3 +933,198 @@ def test_debounce_queue_stale_callback_after_reset_does_not_drain():
     assert queue.flush() == ["after_reset.jpg"]
     # Only post-reset files should have been included
     assert not any("before_reset" in str(batch) for batch in fired)
+
+
+def test_network_monitor_uses_server_reachability_for_lan_setups(monkeypatch):
+    nm = NetworkMonitor(NetworkPolicy.ALWAYS, server_url="http://192.168.1.50:2283")
+    called = []
+
+    def fake_server_check(url):
+        called.append(url)
+        return True
+
+    monkeypatch.setattr(
+        NetworkMonitor, "_is_server_reachable", staticmethod(fake_server_check)
+    )
+    monkeypatch.setattr(
+        NetworkMonitor,
+        "_is_online",
+        staticmethod(
+            lambda: (_ for _ in ()).throw(AssertionError("should not ping 8.8.8.8"))
+        ),
+    )
+
+    assert nm.check_status() == NetworkStatus.ALLOWED
+    assert called == ["http://192.168.1.50:2283"]
+
+
+def test_build_upload_plan_applies_explicit_folder_filter(tmp_path):
+    from core.folder_runner import _build_upload_plan
+
+    folder_str = str(tmp_path)
+    cfg = MonitorConfig(
+        folders=[folder_str],
+        folder_filters={
+            folder_str: FolderFilter(
+                folder_path=folder_str,
+                include_extensions=["jpg", ".HEIC"],
+                exclude_extensions=[".gif"],
+                exclude_patterns=["**/@eaDir/**"],
+            )
+        },
+    )
+    plan = _build_upload_plan(
+        folder_str,
+        cfg,
+        "http://localhost:2283",
+        "key",
+        datetime.now(UTC),
+    )
+    assert "--include-extensions=.jpg,.heic" in plan.argv
+    assert "--exclude-extensions=.gif" in plan.argv
+    assert "--ban-file=/@eaDir/" in plan.argv
+
+
+def test_compute_retry_delay_minutes_respects_backoff_and_limit():
+    cfg = MonitorConfig(max_retries=3, retry_delays_minutes=[1, 5, 15])
+    assert MonitorMixin._compute_retry_delay_minutes(0, cfg) is None
+    assert MonitorMixin._compute_retry_delay_minutes(1, cfg) == 1
+    assert MonitorMixin._compute_retry_delay_minutes(2, cfg) == 5
+    assert MonitorMixin._compute_retry_delay_minutes(3, cfg) == 15
+    assert MonitorMixin._compute_retry_delay_minutes(4, cfg) is None
+
+
+def test_glob_to_immich_ban_dir_pattern_boundary_safety(tmp_path):
+    from core.folder_runner import _build_upload_plan, _glob_to_immich_ban_dir_pattern
+
+    assert _glob_to_immich_ban_dir_pattern("**/@eaDir/**") == "/@eaDir/"
+    assert _glob_to_immich_ban_dir_pattern("**/C++/**") == r"/C\+\+/"
+    assert _glob_to_immich_ban_dir_pattern("**/private/*.jpg") is None
+    assert _glob_to_immich_ban_dir_pattern("a.jpg") is None
+
+    folder_str = str(tmp_path)
+    cfg = MonitorConfig(
+        folders=[folder_str],
+        folder_filters={
+            folder_str: FolderFilter(
+                folder_path=folder_str,
+                exclude_patterns=["**/C++/**"],
+            )
+        },
+    )
+    plan = _build_upload_plan(
+        folder_str, cfg, "http://localhost:2283", "key", datetime.now(UTC)
+    )
+    ban_args = [a for a in plan.argv if a.startswith("--ban-file=")]
+    assert ban_args == [r"--ban-file=/C\+\+/"]
+
+    bad_cfg = MonitorConfig(
+        folders=[folder_str],
+        folder_filters={
+            folder_str: FolderFilter(
+                folder_path=folder_str,
+                exclude_patterns=["**/private/*.jpg"],
+            )
+        },
+    )
+    with pytest.raises(ValueError, match="Unsupported folder exclude_patterns"):
+        _build_upload_plan(
+            folder_str, bad_cfg, "http://localhost:2283", "key", datetime.now(UTC)
+        )
+
+
+def test_eligible_retry_folders_excludes_exhausted_folders():
+    cfg = MonitorConfig(max_retries=2)
+    state = MonitorState()
+    fs_a = state.get_folder_state("/photos/a")
+    fs_a.last_error = "failed too many times"
+    fs_a.retry_count = 3
+    fs_b = state.get_folder_state("/photos/b")
+    fs_b.last_error = "transient failure"
+    fs_b.retry_count = 1
+
+    eligible = MonitorMixin._eligible_retry_folders(
+        ["/photos/a", "/photos/b"], state, cfg
+    )
+    assert eligible == [("/photos/b", 1)]
+
+
+def test_retry_deferred_while_auto_paused_resumes_after_pause_clears():
+    class _SignalStub:
+        def emit(self, *_args):
+            pass
+
+    class _SignalsStub:
+        paused_reason = _SignalStub()
+
+    class _RunnerStub:
+        def get_running(self):
+            return False
+
+        def set_paused(self, _v):
+            pass
+
+        def get_current_folder(self):
+            return ""
+
+        def get_completed_folders(self):
+            return 0
+
+        def get_total_folders(self):
+            return 0
+
+        class pause_event:
+            @staticmethod
+            def clear():
+                pass
+
+            @staticmethod
+            def set():
+                pass
+
+    class _Host(MonitorMixin):
+        def __init__(self):
+            self.monitor_config = MonitorConfig(monitor_enabled=True)
+            self._monitor_runner_state = _RunnerStub()
+            self._monitor_signals = _SignalsStub()
+            self._auto_pause_reason = None
+            self._network_pause_reason = None
+            self._activity_pause_reason = None
+            self._pending_retry = False
+            self.started = []
+
+        def _start_run(self, full_rescan=False, trigger="manual"):
+            self.started.append((full_rescan, trigger))
+
+    host = _Host()
+    host._on_activity_changed(True, "Gaming")
+    host._on_network_status_checked(NetworkStatus.BLOCKED_OFFLINE)
+    host._on_retry_timer_fired()
+    assert host._pending_retry is True
+    assert host.started == []
+
+    # Network recovers while activity pause is still active -> must stay paused
+    host._on_network_status_checked(NetworkStatus.ALLOWED)
+    assert host._pending_retry is True
+    assert host._auto_pause_reason == "Activity paused: Gaming"
+    assert host.started == []
+
+    # Activity clears -> deferred retry now starts
+    host._on_activity_changed(False, "")
+    assert host._pending_retry is False
+    assert host._auto_pause_reason is None
+    assert host.started == [(False, "retry")]
+
+
+def test_network_monitor_set_server_url_updates_target(monkeypatch):
+    nm = NetworkMonitor(NetworkPolicy.ALWAYS, server_url="http://old:2283")
+    seen = []
+    monkeypatch.setattr(
+        NetworkMonitor,
+        "_is_server_reachable",
+        staticmethod(lambda url: seen.append(url) or True),
+    )
+    assert nm.check_status() == NetworkStatus.ALLOWED
+    nm.set_server_url("http://new:2283")
+    assert nm.check_status() == NetworkStatus.ALLOWED
+    assert seen == ["http://old:2283", "http://new:2283"]

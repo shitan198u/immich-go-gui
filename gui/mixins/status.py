@@ -55,12 +55,15 @@ class StatusMixin:
         base.errors.extend(adv.errors)
         base.warnings.extend(adv.warnings)
         base.warnings.extend(
-            collect_safety_warnings(tab_key, config_state, advanced_state)
+            collect_safety_warnings(
+                tab_key, config_state, advanced_state, tab_state=tab_state
+            )
         )
         return base
 
     def _reset_conn_test_state(self):
         self._last_conn_test_ok = None
+        self._conn_test_gen = getattr(self, "_conn_test_gen", 0) + 1
         self._schedule_status_update()
 
     def _schedule_status_update(self):

@@ -69,7 +69,7 @@ Examples:
 
 - **App icons:** `immich-go-gui.ico` (Windows) and `immich-go-gui.icns` (macOS) in the repo root. Regenerate from `immich-go-gui.png` with `uv run python scripts/generate_build_icons.py` (requires Pillow; dev-only, not a runtime dependency).
 - **Inno Setup output:** `OutputDir=..\..\` — release workflow moves `.exe` files back to workspace root before artifact upload.
-- **AppImageTool:** Uses continuous release from AppImageKit with `--appimage-extract-and-run`.
+- **AppImageTool:** Uses pinned release `1.9.1` from AppImageKit (`APPIMAGETOOL_VERSION` in `release.yml`) with `--appimage-extract-and-run`.
 
 ## Local Nuitka Builds
 

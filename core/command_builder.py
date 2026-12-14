@@ -571,10 +571,31 @@ _FROM_PAUSE_JOBS_WARNING = (
 )
 
 
+def _resolve_from_admin_api_key(
+    config_state: dict,
+    tab_state: dict | None = None,
+    advanced_state: dict | None = None,
+) -> str:
+    """Return non-empty source admin API key from tab, config, or advanced state."""
+    for state in (tab_state, config_state):
+        if isinstance(state, dict):
+            val = state.get("from_admin_api_key") or state.get("from-admin-api-key")
+            if val and str(val).strip():
+                return str(val).strip()
+    if isinstance(advanced_state, dict):
+        adv_entry = advanced_state.get("from-admin-api-key")
+        if isinstance(adv_entry, dict) and adv_entry.get("enabled"):
+            val = adv_entry.get("value")
+            if val and str(val).strip():
+                return str(val).strip()
+    return ""
+
+
 def collect_safety_warnings(
     tab_key: str,
     config_state: dict,
     advanced_state: dict | None = None,
+    tab_state: dict | None = None,
 ) -> list[str]:
     """Return safety warnings (e.g. forced pause-jobs disable) without building a full plan."""
     warnings = []
@@ -601,11 +622,9 @@ def collect_safety_warnings(
             or advanced_state.get("from-pause-immich-jobs")
             or {}
         )
-        from_admin_key = (
-            config_state.get("from_admin_api_key")
-            or config_state.get("from-admin-api-key")
-            or ""
-        ).strip()
+        from_admin_key = _resolve_from_admin_api_key(
+            config_state, tab_state, advanced_state
+        )
         if (
             isinstance(from_pause_entry, dict)
             and from_pause_entry.get("enabled")
@@ -755,13 +774,14 @@ def build_plan_from_state(
             and not o.endswith("=false")
             for o in emitter.opts
         )
-        from_admin_key = (
-            tab_state.get("from_admin_api_key")
-            or tab_state.get("from-admin-api-key")
-            or config_state.get("from_admin_api_key")
-            or config_state.get("from-admin-api-key")
-            or ""
-        ).strip()
+        from_admin_env_key = ENV_KEY_MAP.get(tab_key, {}).get("from_admin_api_key")
+        from_admin_key = _resolve_from_admin_api_key(
+            config_state, tab_state, advanced_state
+        ) or (
+            (plan.env.get(from_admin_env_key) or "").strip()
+            if from_admin_env_key
+            else ""
+        )
         if from_pause_active and not from_admin_key:
             plan.warnings.append(_FROM_PAUSE_JOBS_WARNING)
 

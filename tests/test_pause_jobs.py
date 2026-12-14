@@ -174,3 +174,48 @@ def test_from_pause_jobs_no_warning_with_from_admin_key():
         binary_path="./immich-go",
     )
     assert not any("Source job pausing enabled" in w for w in plan.warnings)
+
+
+def test_from_pause_jobs_no_warning_with_advanced_from_admin_key():
+    from core.command_builder import collect_safety_warnings
+
+    adv_state = {
+        "from-pause-jobs": {"enabled": True, "value": True},
+        "from-admin-api-key": {"enabled": True, "value": "adv-admin-secret"},
+    }
+    plan = _build_plan(
+        tab_key="upload-immich",
+        config_state={"server": "http://localhost:2283", "api_key": "k"},
+        tab_state={"from-server": "http://source:2283", "from-api-key": "sk"},
+        advanced_state=adv_state,
+        binary_path="./immich-go",
+    )
+    assert "--from-pause-immich-jobs" in plan.argv
+    assert not any("Source job pausing enabled" in w for w in plan.warnings)
+    assert (
+        plan.env.get("IMMICH_GO_UPLOAD_FROM_IMMICH_FROM_ADMIN_API_KEY")
+        == "adv-admin-secret"
+    )
+    light_warnings = collect_safety_warnings(
+        tab_key="upload-immich",
+        config_state={"server": "http://localhost:2283", "api_key": "k"},
+        advanced_state=adv_state,
+    )
+    assert not any("Source job pausing enabled" in w for w in light_warnings)
+
+
+def test_from_pause_jobs_ignores_other_command_admin_env(monkeypatch):
+    monkeypatch.setenv(
+        "IMMICH_GO_ARCHIVE_FROM_IMMICH_FROM_ADMIN_API_KEY", "archive-only-secret"
+    )
+    monkeypatch.delenv("IMMICH_GO_UPLOAD_FROM_IMMICH_FROM_ADMIN_API_KEY", raising=False)
+
+    plan = _build_plan(
+        tab_key="upload-immich",
+        config_state={"server": "http://localhost:2283", "api_key": "k"},
+        tab_state={"from-server": "http://source:2283", "from-api-key": "sk"},
+        advanced_state={"from-pause-jobs": {"enabled": True, "value": True}},
+        binary_path="./immich-go",
+    )
+    assert "--from-pause-immich-jobs" in plan.argv
+    assert any("Source job pausing enabled" in w for w in plan.warnings)

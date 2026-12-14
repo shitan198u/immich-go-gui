@@ -367,3 +367,56 @@ def test_load_binary_metadata_migration_non_dict_record(tmp_path):
 
     # Verify non-dict entry was left as-is (not modified, no crash)
     assert result["versions"]["0.31.0"] == "some-string-value"
+
+
+def test_binary_ui_check_for_updates_async(qapp, monkeypatch):
+    from PySide6.QtCore import QThreadPool
+    from PySide6.QtWidgets import QApplication
+
+    from core.models import BinaryStatus
+    from gui.mixins.binary_ui import BinaryUIMixin
+
+    class _Btn:
+        def __init__(self):
+            self.enabled = True
+            self.text = "Check for Updates"
+
+        def setEnabled(self, v):
+            self.enabled = v
+
+        def setText(self, t):
+            self.text = t
+
+    class _Host(BinaryUIMixin):
+        def __init__(self, manager):
+            self.binary_manager = manager
+            self.btn_check_updates = _Btn()
+            self.current_version = "0.32.0"
+            self.check_calls = 0
+
+        def check_binary_version(self):
+            self.check_calls += 1
+
+    bm = MagicMock()
+    bm.check_binary.return_value = BinaryStatus(
+        state="ok",
+        card_text="Binary: 0.32.0 (tested)",
+        version_text="0.32.0",
+        support=VersionSupport.TESTED,
+    )
+    bm.get_latest_version.return_value = "0.32.0"
+
+    info_mock = MagicMock()
+    monkeypatch.setattr("gui.mixins.binary_ui.QMessageBox.information", info_mock)
+
+    host = _Host(bm)
+    host.check_for_updates()
+    QThreadPool.globalInstance().waitForDone()
+    QApplication.processEvents()
+
+    assert host.btn_check_updates.enabled is True
+    assert host.btn_check_updates.text == "Check for Updates"
+    assert host.check_calls == 1
+    bm.get_latest_version.assert_called_once()
+    bm.get_release_notes.assert_not_called()
+    info_mock.assert_called_once()

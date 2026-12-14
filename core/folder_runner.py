@@ -460,6 +460,34 @@ def run_folder_upload(
     return result
 
 
+def _glob_to_immich_ban_dir_pattern(pattern: str) -> str | None:
+    """Convert a directory-exclusion glob into a boundary-safe immich-go dir ban.
+
+    immich-go's ``--ban-file`` translates globs to unanchored regexes, so file
+    patterns like ``**/private/*.jpg`` would over-match ``a.jpg.heic``. Pure
+    directory segment exclusions (e.g. ``**/@eaDir/**`` or ``@eaDir/``) map cleanly
+    to ``/<segment>/`` (``dirOnly = true`` and anchored at ``(^|/)`` in
+    immich-go). Non-directory globs return ``None`` rather than risking false
+    file exclusions.
+    """
+    norm = pattern.strip().replace("\\", "/")
+    if not norm:
+        return None
+    if norm.endswith("/**"):
+        norm = norm[:-2]
+    if not norm.endswith("/"):
+        return None
+    seg = norm[:-1]
+    if seg.startswith("**/"):
+        seg = seg[3:]
+    elif seg.startswith("/"):
+        seg = seg[1:]
+    if not seg or any(ch in seg for ch in ("/", "*", "?", "[", "]")):
+        return None
+    escaped = "".join("\\" + ch if ch in ("+", "{", "}") else ch for ch in seg)
+    return f"/{escaped}/"
+
+
 def _build_upload_plan(
     folder: str,
     config: MonitorConfig,
@@ -511,13 +539,58 @@ def _build_upload_plan(
         "date-range": date_range,
     }
 
+    effective_advanced = (
+        dict(advanced_state) if isinstance(advanced_state, dict) else {}
+    )
+    folder_filter = config.folder_filters.get(folder)
+    if folder_filter is not None:
+        if folder_filter.include_extensions and not effective_advanced.get(
+            "include-ext", {}
+        ).get("enabled"):
+            effective_advanced["include-ext"] = {
+                "enabled": True,
+                "value": ",".join(folder_filter.include_extensions),
+            }
+        if folder_filter.exclude_extensions and not effective_advanced.get(
+            "exclude-ext", {}
+        ).get("enabled"):
+            effective_advanced["exclude-ext"] = {
+                "enabled": True,
+                "value": ",".join(folder_filter.exclude_extensions),
+            }
+        if folder_filter.exclude_patterns and not effective_advanced.get(
+            "ban-file", {}
+        ).get("enabled"):
+            ban_dirs: list[str] = []
+            unsupported: list[str] = []
+            for p in folder_filter.exclude_patterns:
+                converted = _glob_to_immich_ban_dir_pattern(p)
+                if converted is None:
+                    unsupported.append(p)
+                else:
+                    ban_dirs.append(converted)
+            if unsupported:
+                joined = ", ".join(unsupported)
+                msg = (
+                    "Unsupported folder exclude_patterns for immich-go --ban-file "
+                    f"({joined}); use directory patterns ending in '/' or '/**', "
+                    "exclude_extensions, or Advanced --ban-file."
+                )
+                _log.warning("Command plan errors: [%s]", msg)
+                raise ValueError(msg)
+            if ban_dirs:
+                effective_advanced["ban-file"] = {
+                    "enabled": True,
+                    "value": "\n".join(ban_dirs),
+                }
+
     plan = build_plan_from_state(
         tab_key="upload-folder",
         config_state=config_state,
         tab_state=tab_state,
         binary_path=binary_path or "./immich-go",
         dry_run=False,
-        advanced_state=advanced_state,
+        advanced_state=effective_advanced or None,
     )
 
     if plan.errors:

@@ -226,6 +226,10 @@ class PersistenceMixin:
                 msg,
                 QMessageBox.StandardButton.Ok,
             )
+        if hasattr(self, "_network_monitor") and hasattr(
+            self._network_monitor, "set_server_url"
+        ):
+            self._network_monitor.set_server_url(server_url)
         self._update_secret_status()
         self._mark_server_details_clean()
 
@@ -351,6 +355,7 @@ class PersistenceMixin:
             self._network_monitor = NetworkMonitor(
                 config.network_policy,
                 config.allowed_ssids,
+                server_url=getattr(self.app_config, "server_url", ""),
             )
             self.monitor_state = MonitorStateStore.load(profile)
             self._configure_monitor_activation()

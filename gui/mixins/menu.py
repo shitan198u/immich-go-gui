@@ -194,14 +194,29 @@ class MenuMixin:
             QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
         )
         if reply == QMessageBox.StandardButton.Yes:
-            from core.process_tracker import reset_all_locks
+            from core.process_tracker import reset_all_locks, scan_locks
 
             reset_all_locks()
-            self.active_lock_path = None
-            self.running_process = False
-            if hasattr(self, "check_process_timer"):
-                self.check_process_timer.stop()
-            self.lbl_running_warning.setVisible(False)
+            surviving = scan_locks()
+            if surviving:
+                if hasattr(self, "active_lock_paths"):
+                    self.active_lock_paths = {lk.lock_path for lk in surviving}
+                self.active_lock_path = surviving[0].lock_path
+                if hasattr(self, "_start_process_timer"):
+                    self._start_process_timer()
+                QMessageBox.warning(
+                    self,
+                    "Reset Run State",
+                    "Some active lock files could not be removed and remain tracked.",
+                )
+            else:
+                if hasattr(self, "active_lock_paths"):
+                    self.active_lock_paths.clear()
+                self.active_lock_path = None
+                self.running_process = False
+                if hasattr(self, "check_process_timer"):
+                    self.check_process_timer.stop()
+                self.lbl_running_warning.setVisible(False)
             self.update_status()
 
     def show_about_dialog(self):

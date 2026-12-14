@@ -37,6 +37,7 @@ class MonitorSignals(QObject):
     run_requested = Signal(bool, str)  # full_rescan, trigger
     activity_changed = Signal(bool, str)  # active, reason
     network_status_checked = Signal(object)  # status
+    retry_requested = Signal(int)  # delay_ms
 
 
 class MonitorMixin:
@@ -55,6 +56,9 @@ class MonitorMixin:
         self._monitor_thread: threading.Thread | None = None
         self._state_lock = threading.Lock()
         self._auto_pause_reason: str | None = None
+        self._network_pause_reason: str | None = None
+        self._activity_pause_reason: str | None = None
+        self._pending_retry: bool = False
 
         # Watcher
         self._watcher = FolderWatcher(
@@ -78,10 +82,15 @@ class MonitorMixin:
         self._network_monitor = NetworkMonitor(
             self.monitor_config.network_policy,
             self.monitor_config.allowed_ssids,
+            server_url=getattr(getattr(self, "app_config", None), "server_url", ""),
         )
         self._network_timer = QTimer(self)
         self._network_timer.setInterval(60_000)  # 60 seconds
         self._network_timer.timeout.connect(self._on_network_tick)
+
+        self._retry_timer = QTimer(self)
+        self._retry_timer.setSingleShot(True)
+        self._retry_timer.timeout.connect(self._on_retry_timer_fired)
 
         self._monitor_signals.log_entry.connect(self._on_monitor_log)
         self._monitor_signals.progress_update.connect(self._on_progress_update)
@@ -91,6 +100,7 @@ class MonitorMixin:
         self._monitor_signals.network_status_checked.connect(
             self._on_network_status_checked
         )
+        self._monitor_signals.retry_requested.connect(self._schedule_retry)
         # Watchdog invokes its debounce callback on a worker thread.  Route
         # run orchestration back to the GUI thread before it touches Qt
         # widgets or runner state.
@@ -179,6 +189,9 @@ class MonitorMixin:
         if hasattr(self, "_activity_monitor") and self._activity_monitor:
             self._activity_monitor.stop()
             self._activity_monitor = None
+        if getattr(self, "_activity_pause_reason", None):
+            self._activity_pause_reason = None
+            self._sync_auto_pause_state()
 
         if self.monitor_config.monitor_enabled:
             self._start_watcher()
@@ -197,6 +210,9 @@ class MonitorMixin:
         else:
             self._scheduler_timer.stop()
             self._network_timer.stop()
+            if hasattr(self, "_retry_timer"):
+                self._retry_timer.stop()
+            self._pending_retry = False
             if hasattr(self, "_watcher"):
                 self._watcher.stop()
             self._set_watcher_inactive("Monitor disabled")
@@ -400,12 +416,23 @@ class MonitorMixin:
         t = threading.Thread(target=_check_task, daemon=True)
         t.start()
 
+    def _sync_auto_pause_state(self) -> None:
+        """Keep _auto_pause_reason synchronized across network & activity sources."""
+        reason = getattr(self, "_network_pause_reason", None) or getattr(
+            self, "_activity_pause_reason", None
+        )
+        self._auto_pause_reason = reason
+        if reason:
+            self._pause_uploads(reason)
+        else:
+            self._resume_uploads()
+
     def _on_network_status_checked(self, status: NetworkStatus) -> None:
         """Process network status result on the main GUI thread."""
         if status == NetworkStatus.ALLOWED:
-            if self._auto_pause_reason and "network" in self._auto_pause_reason.lower():
-                self._auto_pause_reason = None
-                self._resume_uploads()
+            if getattr(self, "_network_pause_reason", None):
+                self._network_pause_reason = None
+                self._sync_auto_pause_state()
         elif status in (
             NetworkStatus.BLOCKED_METERED,
             NetworkStatus.BLOCKED_SSID,
@@ -417,21 +444,17 @@ class MonitorMixin:
                 NetworkStatus.BLOCKED_SSID: "Network paused: not on allowed SSID",
                 NetworkStatus.BLOCKED_OFFLINE: "Network paused: offline",
             }.get(status, "Network paused")
-            self._auto_pause_reason = reason
-            self._pause_uploads(reason)
+            self._network_pause_reason = reason
+            self._sync_auto_pause_state()
 
     def _on_activity_changed(self, active: bool, reason: str) -> None:
         """Handle activity monitor pause/resume events on the GUI thread."""
         if active:
-            self._auto_pause_reason = f"Activity paused: {reason}"
-            self._pause_uploads(self._auto_pause_reason)
-        else:
-            if (
-                self._auto_pause_reason
-                and "activity" in self._auto_pause_reason.lower()
-            ):
-                self._auto_pause_reason = None
-                self._resume_uploads()
+            self._activity_pause_reason = f"Activity paused: {reason}"
+            self._sync_auto_pause_state()
+        elif getattr(self, "_activity_pause_reason", None):
+            self._activity_pause_reason = None
+            self._sync_auto_pause_state()
 
     # ── Run Controls ───────────────────────────────────────
 
@@ -481,11 +504,57 @@ class MonitorMixin:
 
     def _on_cancel(self) -> None:
         """Cancel current run."""
+        if hasattr(self, "_retry_timer"):
+            self._retry_timer.stop()
+        self._pending_retry = False
         if not self._monitor_runner_state.get_running():
             return
         self._monitor_runner_state.cancel_event.set()
         self._monitor_runner_state.pause_event.set()  # unblock
         self._monitor_signals.log_entry.emit("", "Cancelling upload run...", "warn")
+
+    @staticmethod
+    def _compute_retry_delay_minutes(
+        retry_count: int, cfg: MonitorConfig
+    ) -> int | None:
+        """Return backoff delay in minutes for retry_count, or None if retries exhausted."""
+        if cfg.max_retries <= 0 or retry_count <= 0 or retry_count > cfg.max_retries:
+            return None
+        delays = cfg.retry_delays_minutes or [1, 5, 15, 30]
+        idx = min(retry_count - 1, len(delays) - 1)
+        return max(1, int(delays[idx]))
+
+    @staticmethod
+    def _eligible_retry_folders(
+        folders: list[str], state: MonitorState, cfg: MonitorConfig
+    ) -> list[tuple[str, int]]:
+        """Return failed folders that still have retry budget along with retry_count."""
+        if cfg.max_retries <= 0:
+            return []
+        eligible: list[tuple[str, int]] = []
+        for folder in folders:
+            fs = state.get_folder_state(folder)
+            if fs.last_error and 0 < fs.retry_count <= cfg.max_retries:
+                eligible.append((folder, fs.retry_count))
+        return eligible
+
+    def _schedule_retry(self, delay_ms: int) -> None:
+        if not self.monitor_config.monitor_enabled:
+            return
+        if hasattr(self, "_retry_timer"):
+            self._retry_timer.start(max(1000, delay_ms))
+
+    def _on_retry_timer_fired(self) -> None:
+        if not self.monitor_config.monitor_enabled:
+            self._pending_retry = False
+            return
+        if self._auto_pause_reason:
+            self._pending_retry = True
+            return
+        if self._monitor_runner_state.get_running():
+            return
+        self._pending_retry = False
+        self._start_run(full_rescan=False, trigger="retry")
 
     def _pause_uploads(self, reason: str) -> None:
         """Pause all upload activity."""
@@ -507,6 +576,14 @@ class MonitorMixin:
                 self._monitor_runner_state.get_completed_folders(),
                 self._monitor_runner_state.get_total_folders(),
             )
+        if (
+            getattr(self, "_pending_retry", False)
+            and not self._auto_pause_reason
+            and self.monitor_config.monitor_enabled
+            and not self._monitor_runner_state.get_running()
+        ):
+            self._pending_retry = False
+            self._start_run(full_rescan=False, trigger="retry")
 
     # ── Run Orchestration ──────────────────────────────────
 
@@ -514,8 +591,19 @@ class MonitorMixin:
         """Start a batch upload run across all folders."""
         if self._monitor_runner_state.get_running():
             return
+        if hasattr(self, "_retry_timer"):
+            self._retry_timer.stop()
+        self._pending_retry = False
 
         folders = [f for f in self.monitor_config.folders if os.path.isdir(f)]
+        if trigger == "retry":
+            with self._state_lock:
+                folders = [
+                    f
+                    for f, _ in self._eligible_retry_folders(
+                        folders, self.monitor_state, self.monitor_config
+                    )
+                ]
         if not folders:
             self._monitor_signals.log_entry.emit(
                 "", f"Run not started: no existing watched folders ({trigger})", "warn"
@@ -718,6 +806,22 @@ class MonitorMixin:
                 f"{total_failed_folders} folders failed",
                 "summary",
             )
+            if (
+                total_failed_folders > 0
+                and not rs.cancel_event.is_set()
+                and cfg.monitor_enabled
+            ):
+                with self._state_lock:
+                    eligible = self._eligible_retry_folders(folders, state, cfg)
+                max_failed_retry = max((rc for _, rc in eligible), default=0)
+                delay_min = self._compute_retry_delay_minutes(max_failed_retry, cfg)
+                if delay_min is not None:
+                    self._monitor_signals.log_entry.emit(
+                        "",
+                        f"Scheduling retry {max_failed_retry}/{cfg.max_retries} in {delay_min} min",
+                        "warn",
+                    )
+                    self._monitor_signals.retry_requested.emit(delay_min * 60 * 1000)
         except Exception as exc:
             # Never leave rs.running stuck True: any worker-thread failure
             # must release the run lock so future runs can start.
@@ -866,6 +970,9 @@ class MonitorMixin:
         self._monitor_runner_state.pause_event.set()
         self._scheduler_timer.stop()
         self._network_timer.stop()
+        if hasattr(self, "_retry_timer"):
+            self._retry_timer.stop()
+        self._pending_retry = False
         if hasattr(self, "_watcher"):
             self._watcher.stop()
         if hasattr(self, "_activity_monitor") and self._activity_monitor:

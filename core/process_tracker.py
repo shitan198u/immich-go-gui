@@ -116,6 +116,17 @@ def read_lock(lock_path: Path) -> RunLock | None:
         return None
 
 
+def _parse_utc_timestamp(value: str) -> datetime | None:
+    """Parse an ISO timestamp string as a timezone-aware UTC datetime."""
+    try:
+        dt = datetime.fromisoformat(value)
+    except ValueError:
+        return None
+    if dt.tzinfo is None:
+        return dt.replace(tzinfo=UTC)
+    return dt
+
+
 def _is_process_alive(pid: int | None) -> bool:
     """Checks if a given process ID is active on current OS."""
     if not pid or pid <= 0:
@@ -173,13 +184,12 @@ def is_lock_active(lock_path: Path) -> bool:
     # would keep the lock alive after the user closes the terminal).
     if had_shell_pid and not sys.platform.startswith("win"):
         if lock.started_at:
-            try:
-                start_dt = datetime.fromisoformat(lock.started_at)
-                now = datetime.now(UTC)
-                if (now - start_dt).total_seconds() < 60:
-                    return True
-            except ValueError:
-                pass
+            start_dt = _parse_utc_timestamp(lock.started_at)
+            if (
+                start_dt is not None
+                and (datetime.now(UTC) - start_dt).total_seconds() < 60
+            ):
+                return True
         return False
 
     # 2. Check terminal_pid
@@ -209,13 +219,9 @@ def is_lock_active(lock_path: Path) -> bool:
 
     # 4. Grace period for freshly created lock (< 60 seconds)
     if lock.started_at:
-        try:
-            start_dt = datetime.fromisoformat(lock.started_at)
-            now = datetime.now(UTC)
-            if (now - start_dt).total_seconds() < 60:
-                return True
-        except ValueError:
-            pass
+        start_dt = _parse_utc_timestamp(lock.started_at)
+        if start_dt is not None and (datetime.now(UTC) - start_dt).total_seconds() < 60:
+            return True
 
     return False
 

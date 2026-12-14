@@ -57,6 +57,28 @@ from theme import (
 )
 
 
+def build_windows_startup_command(
+    executable: str | None = None,
+    is_compiled: bool | None = None,
+    app_script: Path | None = None,
+) -> str:
+    """Return the Windows Run-key command line for source vs. compiled builds."""
+    exe = executable or sys.executable
+    compiled = (
+        is_compiled
+        if is_compiled is not None
+        else (
+            "__compiled__" in globals()
+            or hasattr(sys, "__compiled__")
+            or getattr(sys, "frozen", False)
+        )
+    )
+    if compiled:
+        return f'"{exe}"'
+    script = app_script or (Path(__file__).resolve().parent.parent / "app.py")
+    return f'"{exe}" "{script}"'
+
+
 class ImmichGoGUI(
     QMainWindow,
     FormHelpersMixin,
@@ -281,8 +303,7 @@ class ImmichGoGUI(
             import winreg
 
             run_key_path = r"Software\Microsoft\Windows\CurrentVersion\Run"
-            app_path = Path(__file__).resolve().parent.parent / "app.py"
-            command = f'"{sys.executable}" "{app_path}"'
+            command = build_windows_startup_command()
             with winreg.OpenKey(
                 winreg.HKEY_CURRENT_USER,
                 run_key_path,

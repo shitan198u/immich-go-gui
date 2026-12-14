@@ -80,12 +80,14 @@ def test_status_card_reflects_connection_test_failure(gui):
     gui.stacked_widget.setCurrentIndex(0)
     gui.inputs["config"]["server"].setText("http://localhost:2283")
     gui.inputs["config"]["api_key"].setText("key")
+    assert gui._conn_test_debounce.isActive()
 
     with (
         patch("requests.get", side_effect=requests.exceptions.ConnectionError),
         patch("PySide6.QtWidgets.QMessageBox.warning"),
     ):
         gui.on_test_connection_clicked()
+        assert not gui._conn_test_debounce.isActive()
         assert gui._last_conn_test_ok is False
         assert "Connection Failed" in gui.status_card.txt_s.text()
 
@@ -99,3 +101,27 @@ def test_serverless_tab_run_enabled_after_connection_failure(gui):
     gui.update_status()
     assert gui.btn_run.isEnabled() is True
     assert gui.btn_dry_run.isEnabled() is True
+
+
+def test_auto_test_connection_discards_stale_results(gui):
+    from core.network import ConnectionTestResult
+
+    gui.inputs["config"]["server"].setText("http://localhost:2283")
+    gui.inputs["config"]["api_key"].setText("secret")
+    params = gui._current_conn_params()
+    gui._pending_conn_params = params
+    gui._conn_test_gen = 5
+    gui._last_conn_test_ok = True
+    gui._on_auto_conn_finished(4, ConnectionTestResult(ok=False, message="stale"))
+    assert gui._last_conn_test_ok is True
+
+    # Editing URL invalidates generation immediately before debounce fires
+    gui.inputs["config"]["server"].setText("http://changed:2283")
+    gui._on_auto_conn_finished(5, ConnectionTestResult(ok=True, message="old-url"))
+    assert gui._last_conn_test_ok is None
+
+    cur_gen = gui._next_conn_generation(gui._current_conn_params())
+    gui._on_auto_conn_finished(
+        cur_gen, ConnectionTestResult(ok=False, message="current")
+    )
+    assert gui._last_conn_test_ok is False

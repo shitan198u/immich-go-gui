@@ -7,6 +7,7 @@ class ElidingLabel(QLabel):
         super().__init__(parent)
         self._elide = elide
         self._full = text
+        self._in_change_event = False
         self.setWordWrap(False)
         self._refresh()
 
@@ -20,9 +21,9 @@ class ElidingLabel(QLabel):
     def _refresh(self):
         fm = self.fontMetrics()
         w = self.contentsRect().width() or self.width()
-        super().setText(
-            fm.elidedText(self._full, self._elide, w) if w > 0 else self._full
-        )
+        elided = fm.elidedText(self._full, self._elide, w) if w > 0 else self._full
+        if QLabel.text(self) != elided:
+            super().setText(elided)
 
     def sizeHint(self):
         """
@@ -55,6 +56,12 @@ class ElidingLabel(QLabel):
         self._refresh()
 
     def changeEvent(self, e):
-        super().changeEvent(e)
-        if e.type() in (QEvent.Type.FontChange, QEvent.Type.StyleChange):
-            self._refresh()
+        if self._in_change_event:
+            return
+        self._in_change_event = True
+        try:
+            super().changeEvent(e)
+            if e.type() in (QEvent.Type.FontChange, QEvent.Type.StyleChange):
+                self._refresh()
+        finally:
+            self._in_change_event = False
