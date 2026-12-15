@@ -64,9 +64,21 @@ def _resolve_command_binary(command: list[str]) -> list[str]:
     return command
 
 
+_APPIMAGE_LD_MARKERS = frozenset(
+    {
+        "IMMICH_GO_GUI_UNSET_LD_LIBRARY_PATH",
+        "IMMICH_GO_GUI_ORIG_LD_LIBRARY_PATH",
+    }
+)
+
+
 def _write_posix_env_file(env_dir: Path, env: dict[str, str]) -> Path | None:
     """Write IMMICH_GO_* secrets to a restricted env.sh file for sourcing in run.sh."""
-    immich_vars = {k: v for k, v in env.items() if k.startswith("IMMICH_GO_") and v}
+    immich_vars = {
+        k: v
+        for k, v in env.items()
+        if k.startswith("IMMICH_GO_") and k not in _APPIMAGE_LD_MARKERS and v
+    }
     if not immich_vars:
         return None
 
@@ -150,12 +162,12 @@ def launch_external_terminal(
         posix_env.update(env)
         # Restore the pre-AppImage LD_LIBRARY_PATH after merging caller env so
         # host terminal emulators do not load AppDir-bundled shared libraries.
-        if posix_env.pop("IMMICH_GO_GUI_UNSET_LD_LIBRARY_PATH", None):
+        unset_ld = posix_env.pop("IMMICH_GO_GUI_UNSET_LD_LIBRARY_PATH", None)
+        orig_ld = posix_env.pop("IMMICH_GO_GUI_ORIG_LD_LIBRARY_PATH", None)
+        if unset_ld:
             posix_env.pop("LD_LIBRARY_PATH", None)
-        elif "IMMICH_GO_GUI_ORIG_LD_LIBRARY_PATH" in posix_env:
-            posix_env["LD_LIBRARY_PATH"] = posix_env.pop(
-                "IMMICH_GO_GUI_ORIG_LD_LIBRARY_PATH"
-            )
+        elif orig_ld is not None:
+            posix_env["LD_LIBRARY_PATH"] = orig_ld
 
         temp_dir = Path(tempfile.mkdtemp(prefix="immich-go-run-"))
         if os.name == "posix":
@@ -165,7 +177,8 @@ def launch_external_terminal(
                 pass
 
         run_sh_path = temp_dir / "run.sh"
-        env_sh_path = _write_posix_env_file(temp_dir, env)
+        env_for_file = {k: v for k, v in env.items() if k not in _APPIMAGE_LD_MARKERS}
+        env_sh_path = _write_posix_env_file(temp_dir, env_for_file)
 
         pid_file_path = l_path.with_suffix(".pid")
         hb_file_path = l_path.with_suffix(".heartbeat")

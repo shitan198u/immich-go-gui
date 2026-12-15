@@ -143,13 +143,19 @@ def test_posix_terminal_restores_pre_appimage_ld_library_path(tmp_path, monkeypa
     with patch("subprocess.Popen") as mock_popen, patch("shutil.which") as mock_which:
         mock_which.return_value = "/usr/bin/xterm"
         mock_popen.return_value.pid = 6001
+        caller_env = os.environ.copy()
+        caller_env["IMMICH_GO_UPLOAD_API_KEY"] = "secret_key_123"
         res = launch_external_terminal(
-            cmd, os.environ.copy(), lock_path, preferred_terminal="xterm"
+            cmd, caller_env, lock_path, preferred_terminal="xterm"
         )
         assert res.ok is True
         spawn_env = mock_popen.call_args.kwargs["env"]
         assert "LD_LIBRARY_PATH" not in spawn_env
         assert "IMMICH_GO_GUI_UNSET_LD_LIBRARY_PATH" not in spawn_env
+        run_sh = Path(mock_popen.call_args[0][0][-1])
+        env_content = (run_sh.parent / "env.sh").read_text(encoding="utf-8")
+        assert "IMMICH_GO_UPLOAD_API_KEY='secret_key_123'" in env_content
+        assert "IMMICH_GO_GUI_UNSET_LD_LIBRARY_PATH" not in env_content
 
     # Case 2: LD_LIBRARY_PATH had an original user value before AppRun
     monkeypatch.delenv("IMMICH_GO_GUI_UNSET_LD_LIBRARY_PATH", raising=False)
@@ -159,10 +165,16 @@ def test_posix_terminal_restores_pre_appimage_ld_library_path(tmp_path, monkeypa
     with patch("subprocess.Popen") as mock_popen, patch("shutil.which") as mock_which:
         mock_which.return_value = "/usr/bin/xterm"
         mock_popen.return_value.pid = 6002
+        caller_env = os.environ.copy()
+        caller_env["IMMICH_GO_UPLOAD_API_KEY"] = "secret_key_456"
         res = launch_external_terminal(
-            cmd, os.environ.copy(), lock_path, preferred_terminal="xterm"
+            cmd, caller_env, lock_path, preferred_terminal="xterm"
         )
         assert res.ok is True
         spawn_env = mock_popen.call_args.kwargs["env"]
         assert spawn_env["LD_LIBRARY_PATH"] == "/custom/lib"
         assert "IMMICH_GO_GUI_ORIG_LD_LIBRARY_PATH" not in spawn_env
+        run_sh = Path(mock_popen.call_args[0][0][-1])
+        env_content = (run_sh.parent / "env.sh").read_text(encoding="utf-8")
+        assert "IMMICH_GO_UPLOAD_API_KEY='secret_key_456'" in env_content
+        assert "IMMICH_GO_GUI_ORIG_LD_LIBRARY_PATH" not in env_content
