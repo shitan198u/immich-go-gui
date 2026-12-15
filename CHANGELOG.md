@@ -5,6 +5,21 @@ All notable changes to the Immich-Go GUI project will be documented in this file
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.5.0](https://github.com/shitan198u/immich-go-gui/compare/v1.4.4...v1.5.0) (2026-12-15)
+
+
+### 🚀 Features & UI Completeness
+
+* **ci:** add cross-platform standalone terminal smoke test ([#160](https://github.com/shitan198u/immich-go-gui/issues/160)) ([b5cd0db](https://github.com/shitan198u/immich-go-gui/commit/b5cd0db7ac4abecec77982775e6d891767210abf))
+* **ci:** verify compiled GUI and packaged deliverables across containers ([#180](https://github.com/shitan198u/immich-go-gui/issues/180)) ([40742ea](https://github.com/shitan198u/immich-go-gui/commit/40742ea8862fa357d088c6ce6becb45d10900618))
+
+
+### 🐛 Bug Fixes & Discrepancy Resolution
+
+* **deps:** migrate dependabot to uv and resolve pip-audit vulnerabilities ([#156](https://github.com/shitan198u/immich-go-gui/issues/156)) ([1aa672e](https://github.com/shitan198u/immich-go-gui/commit/1aa672e2da43aa652c8358f99a2082724c32cc9f))
+* **packaging:** resolve AppImageHub startup, metadata, and naming issues ([#181](https://github.com/shitan198u/immich-go-gui/issues/181)) ([8c4436d](https://github.com/shitan198u/immich-go-gui/commit/8c4436d654629ed02d28d1e384a18b8ad950f0cf))
+* resolve PySide6 6.12 regression, UI/monitor bugs, and sync CI/docs ([#179](https://github.com/shitan198u/immich-go-gui/issues/179)) ([da3db83](https://github.com/shitan198u/immich-go-gui/commit/da3db831a4dfac989a681799ce3f74fc5f5a0410))
+
 ## [1.4.4](https://github.com/shitan198u/immich-go-gui/compare/v1.4.3...v1.4.4) (2026-08-26)
 
 
