@@ -2,11 +2,13 @@
 
 Immich-Go GUI passes server URLs and API keys to immich-go through environment variables rather than command-line arguments. This prevents secrets from appearing in process listings and shell history.
 
-## GUI Configuration Override
+## GUI Configuration & Smoke Overrides
 
 | Variable | Purpose |
 |----------|---------|
 | `IMMICH_GO_GUI_CONFIG` | Absolute path to a specific `config.toml` file, overriding the default config location |
+| `IMMICH_GO_GUI_HEADLESS` | When non-empty, skips the startup modal keyring warning dialog and logs a warning instead; also tells generated POSIX `run.sh` scripts not to wait for interactive keypresses (automatically set during `--smoke-test-gui` / `--smoke-test-terminal`) |
+| `IMMICH_GO_GUI_SMOKE_SCREENSHOT` | Optional output file path for the PNG captured during `--smoke-test-gui` when `--smoke-screenshot` is not passed on argv |
 
 ## immich-go Secret Variables
 

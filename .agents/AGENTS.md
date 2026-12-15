@@ -21,8 +21,8 @@ Authoritative context for AI agents working in this repository. When user-provid
 |------|------|
 | **uv** | Always `uv run …`, `uv sync --dev`. Never system `pip` or bare `python`. |
 | **gh** | Use normal user auth locally. Do not pass `GITHUB_TOKEN` / `GH_TOKEN` overrides unless CI context requires it. |
-| **pytest** | `uv run pytest` (Linux headless requires `libegl1 libgl1 libxkbcommon-x11-0`: `QT_QPA_PLATFORM=offscreen xvfb-run uv run pytest`) |
-| **Self-test** | `uv run python app.py --self-test` — loads registry, builds a plan, checks config dir |
+| **pytest** | `uv run pytest` (`-n auto --dist loadscope` for parallel full-suite runs; Linux headless requires `libegl1 libgl1 libxkbcommon-x11-0`: `QT_QPA_PLATFORM=offscreen xvfb-run uv run pytest`) |
+| **Self-test** | `uv run python app.py --self-test` — loads registry, builds a plan, checks config dir (`--smoke-test-gui` and `--smoke-test-terminal` exercise compiled/GUI runtime) |
 | **pre-commit** | `uv run pre-commit run --all-files` — mandatory check before committing or creating PRs |
 | **githooks** | Native git hooks in `.githooks/` configured via `git config core.hooksPath .githooks` |
 | **subshell/env** | On first command, initialize a persistent terminal (`RunPersistent: true`) with `export PATH="$HOME/.local/bin:$HOME/.cargo/bin:$PATH"; unset GITHUB_TOKEN GH_TOKEN; export GH_PROMPT_DISABLED=1 NO_COLOR=1` and reuse `TerminalID` across commands to avoid repetitive prefixes and token bloat. |
@@ -53,7 +53,7 @@ app.py (Qt UI)  →  core/* (Qt-free business logic)  →  immich-go (external b
 
 | Module | Role |
 |--------|------|
-| `app.py` (~150 lines) | Thin entry point, exception hook, `--self-test`, Nuitka pragmas |
+| `app.py` (~600 lines) | Entrypoint, exception hook, `--self-test` / `--smoke-test-*`, Nuitka pragmas |
 | `gui/main_window.py` | `ImmichGoGUI` `QMainWindow` composition (`gui/mixins/`, `gui/tabs/`, `gui/widgets/`) |
 | `theme.py` | Palettes, QSS, DPR-aware SVG icons (`load_themed_icon`) |
 | `core/flags.toml` (~2600 lines) | All tabs + flags (simple/advanced, secrets, defaults) |
@@ -131,9 +131,9 @@ Nuitka directives live at the top of `app.py`. All release workflow invocations 
 | Workflow | Trigger | Purpose |
 |----------|---------|---------|
 | `ci.yml` | Push to `master` | `ty` type checker (`core/`), pre-commit, multi-OS pytest + coverage, `--self-test` |
-| `pr-fast-feedback.yml` | PR | Multi-OS tests, `ty` type checker, pre-commit, version sync check, pip-audit, CodeQL |
+| `pr-fast-feedback.yml` | PR | Multi-OS tests, `ty` type checker, pre-commit, version/test-count sync, pip-audit, CodeQL, conditional `compiled-smoke` (or `verify-build` label) |
 | `docs.yml` | Tag `v*` / manual | Test count sync, MkDocs build, lychee link check, GitHub Pages deploy |
-| `release.yml` | Tag `v*` | **pytest gate** → Nuitka builds → SHA256SUMS → GitHub Release |
+| `release.yml` | Tag `v*` / manual | **pytest gate** → `.github/actions/build-and-verify` (Nuitka + OS packages + container/installer runtime checks) → SHA256SUMS → GitHub Release |
 | `release-please.yml` | Push to `master` | Version bump PR (updates pyproject.toml, manifest, docs via `extra-files`) |
 
 ### Packaging & Version Rules

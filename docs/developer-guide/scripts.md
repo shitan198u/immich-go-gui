@@ -76,6 +76,21 @@ uv run scripts/generate_diff_bundle.py
 
 Useful for sharing changes with reviewers or AI assistants without exposing the full repository.
 
+## verify_packaged_linux.sh
+
+Verifies compiled Linux binaries and packaged deliverables in clean containers after Nuitka and `nfpm` builds complete.
+
+**Usage:**
+
+```bash
+scripts/verify_packaged_linux.sh <version> [screenshot_dir]
+```
+
+**What it does:**
+
+1. Runs `--self-test`, `--smoke-test-gui --smoke-screenshot`, and `--smoke-test-terminal` under `xvfb-run` on `app.dist/Immich-Go-GUI`, extracted `.tar.gz`, and `.AppImage` (`--appimage-extract-and-run`).
+2. Starts `ubuntu:24.04` (`.deb`) and `fedora:41` (`.rpm`) Docker containers concurrently, installs the package, launches Xvfb on `:99`, and runs `--self-test` plus `--smoke-test-gui --smoke-screenshot` inside each container.
+
 ## Related Documentation
 
 - [Testing](testing.md) — Fixture regeneration workflow
