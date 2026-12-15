@@ -119,7 +119,7 @@ docker run --rm \
     dpkg -i "/dist/$DEB_FILE"
     test -x /opt/immich-go-gui/Immich-Go-GUI
     test -f /usr/share/applications/immich-go-gui.desktop
-    test -f /usr/share/metainfo/immich-go-gui.metainfo.xml
+    test -f /usr/share/metainfo/io.github.shitan198u.immich-go-gui.metainfo.xml
     export XDG_RUNTIME_DIR=/tmp/runtime-root
     mkdir -p "$XDG_RUNTIME_DIR" && chmod 700 "$XDG_RUNTIME_DIR"
     unset WAYLAND_DISPLAY
@@ -145,7 +145,7 @@ docker run --rm \
     dnf install -y -q "/dist/$RPM_FILE"
     test -x /opt/immich-go-gui/Immich-Go-GUI
     test -f /usr/share/applications/immich-go-gui.desktop
-    test -f /usr/share/metainfo/immich-go-gui.metainfo.xml
+    test -f /usr/share/metainfo/io.github.shitan198u.immich-go-gui.metainfo.xml
     export XDG_RUNTIME_DIR=/tmp/runtime-root
     mkdir -p "$XDG_RUNTIME_DIR" && chmod 700 "$XDG_RUNTIME_DIR"
     unset WAYLAND_DISPLAY

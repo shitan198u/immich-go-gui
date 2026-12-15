@@ -147,15 +147,15 @@ def launch_external_terminal(
     # Linux / macOS POSIX execution
     try:
         posix_env = os.environ.copy()
-        # Restore the pre-AppImage LD_LIBRARY_PATH so host terminal emulators
-        # do not load AppDir-bundled shared libraries.
+        posix_env.update(env)
+        # Restore the pre-AppImage LD_LIBRARY_PATH after merging caller env so
+        # host terminal emulators do not load AppDir-bundled shared libraries.
         if posix_env.pop("IMMICH_GO_GUI_UNSET_LD_LIBRARY_PATH", None):
             posix_env.pop("LD_LIBRARY_PATH", None)
         elif "IMMICH_GO_GUI_ORIG_LD_LIBRARY_PATH" in posix_env:
             posix_env["LD_LIBRARY_PATH"] = posix_env.pop(
                 "IMMICH_GO_GUI_ORIG_LD_LIBRARY_PATH"
             )
-        posix_env.update(env)
 
         temp_dir = Path(tempfile.mkdtemp(prefix="immich-go-run-"))
         if os.name == "posix":

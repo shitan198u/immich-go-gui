@@ -17,7 +17,7 @@ import shutil
 import subprocess
 import sys
 from collections import deque
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
 # Official AppImage excludelist (https://github.com/AppImage/AppImages/blob/master/excludelist)
 APPIMAGE_EXCLUDELIST: frozenset[str] = frozenset(
@@ -161,7 +161,12 @@ def parse_ldd_mapping(output: str) -> dict[str, str]:
         left, right = line.split("=>", 1)
         soname = left.strip()
         target = right.strip().split(" ", 1)[0].strip()
-        if soname and target and target != "not" and Path(target).is_absolute():
+        if (
+            soname
+            and target
+            and target != "not"
+            and PurePosixPath(target).is_absolute()
+        ):
             mapping[soname] = target
     return mapping
 
@@ -270,6 +275,7 @@ def collect_appimage_libs(
             dest = lib_dir / soname
             if dest.exists():
                 copied.add(soname)
+                queue.append(dest)
                 continue
 
             if ldd_map is None:

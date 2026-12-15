@@ -116,7 +116,54 @@ def test_collect_appimage_libs_bundles_only_non_excluded_transitive_libs(
     assert copied == ["libxkbcommon-x11.so.0", "libxkbcommon.so.0"]
     assert (lib_dir / "libxkbcommon-x11.so.0").is_file()
     assert (lib_dir / "libxkbcommon.so.0").is_file()
-    for excluded in ("libc.so.6", "libglib-2.0.so.0", "libgtk-3.so.0", "libQt6Core.so.6"):
+    for excluded in (
+        "libc.so.6",
+        "libglib-2.0.so.0",
+        "libgtk-3.so.0",
+        "libQt6Core.so.6",
+    ):
         assert not (lib_dir / excluded).exists()
     assert "libc.so.6" in APPIMAGE_EXCLUDELIST
     assert "libglib-2.0.so.0" in HOST_DESKTOP_EXCLUDELIST
+
+
+def test_collect_appimage_libs_scans_preexisting_dest_libraries(tmp_path: Path):
+    bin_dir = tmp_path / "AppDir" / "usr" / "bin"
+    lib_dir = tmp_path / "AppDir" / "usr" / "lib"
+    bin_dir.mkdir(parents=True)
+    lib_dir.mkdir(parents=True)
+
+    app_bin = bin_dir / "Immich-Go-GUI"
+    app_bin.write_bytes(b"\x7fELFmain")
+    app_bin.chmod(0o755)
+
+    # Pre-existing library in lib_dir that depends on libB
+    preexisting_a = lib_dir / "libA.so.1"
+    preexisting_a.write_bytes(b"\x7fELFpreA")
+
+    host_dir = tmp_path / "host_libs"
+    host_dir.mkdir()
+    host_b = host_dir / "libB.so.2"
+    host_b.write_bytes(b"\x7fELFB")
+
+    needed_by_path = {
+        app_bin: ["libA.so.1"],
+        preexisting_a: ["libB.so.2"],
+        lib_dir / "libB.so.2": [],
+    }
+    ldd_map = {"libB.so.2": str(host_b)}
+
+    with (
+        patch(
+            "scripts.collect_appimage_libs._get_direct_needed",
+            side_effect=lambda p: needed_by_path.get(p, []),
+        ),
+        patch(
+            "scripts.collect_appimage_libs._get_ldd_map",
+            return_value=ldd_map,
+        ),
+    ):
+        copied = collect_appimage_libs(bin_dir=bin_dir, lib_dir=lib_dir)
+
+    assert copied == ["libA.so.1", "libB.so.2"]
+    assert (lib_dir / "libB.so.2").is_file()

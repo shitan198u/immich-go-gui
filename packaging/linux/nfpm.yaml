@@ -23,7 +23,7 @@ contents:
   - src: ./immich-go-gui.desktop
     dst: /usr/share/applications/immich-go-gui.desktop
   - src: ./immich-go-gui.metainfo.xml
-    dst: /usr/share/metainfo/immich-go-gui.metainfo.xml
+    dst: /usr/share/metainfo/io.github.shitan198u.immich-go-gui.metainfo.xml
   - src: ../../LICENSE.txt
     dst: /usr/share/doc/immich-go-gui/copyright
   - src: ../../LICENSE.txt

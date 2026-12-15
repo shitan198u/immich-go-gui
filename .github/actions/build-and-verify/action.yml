@@ -389,7 +389,7 @@ runs:
         dpkg-deb -c "$DEB_FILE" | grep -E 'opt/immich-go-gui/PySide6/QtCore' || { echo "ERROR: DEB package is missing PySide6/ subdirectory (directory flattening regression)"; exit 1; }
         dpkg-deb -c "$DEB_FILE" | grep -E 'opt/immich-go-gui/core/flags.toml' || { echo "ERROR: DEB package is missing core/flags.toml"; exit 1; }
         dpkg-deb -c "$DEB_FILE" | grep -E 'opt/immich-go-gui/assets/icons/' || { echo "ERROR: DEB package is missing assets/icons/"; exit 1; }
-        dpkg-deb -c "$DEB_FILE" | grep -E 'usr/share/metainfo/immich-go-gui.metainfo.xml' || { echo "ERROR: DEB package is missing metainfo.xml"; exit 1; }
+        dpkg-deb -c "$DEB_FILE" | grep -E 'usr/share/metainfo/io\.github\.shitan198u\.immich-go-gui\.metainfo\.xml' || { echo "ERROR: DEB package is missing metainfo.xml"; exit 1; }
         if [[ "$VERSION" == *"-"* ]]; then
           BASE_VER="${VERSION%%-*}"
           PRERELEASE_VER="${VERSION#*-}"
@@ -413,7 +413,7 @@ runs:
         rpm -qlp "$RPM_FILE" | grep -E 'opt/immich-go-gui/PySide6/QtCore' || { echo "ERROR: RPM package is missing PySide6/ subdirectory (directory flattening regression)"; exit 1; }
         rpm -qlp "$RPM_FILE" | grep -E 'opt/immich-go-gui/core/flags.toml' || { echo "ERROR: RPM package is missing core/flags.toml"; exit 1; }
         rpm -qlp "$RPM_FILE" | grep -E 'opt/immich-go-gui/assets/icons/' || { echo "ERROR: RPM package is missing assets/icons/"; exit 1; }
-        rpm -qlp "$RPM_FILE" | grep -E 'usr/share/metainfo/immich-go-gui.metainfo.xml' || { echo "ERROR: RPM package is missing metainfo.xml"; exit 1; }
+        rpm -qlp "$RPM_FILE" | grep -E 'usr/share/metainfo/io\.github\.shitan198u\.immich-go-gui\.metainfo\.xml' || { echo "ERROR: RPM package is missing metainfo.xml"; exit 1; }
 
         RPM_VER=$(rpm -qip "$RPM_FILE" | grep -E "^Version\s*:\s*" | awk '{print $3}')
         echo "RPM Version: $RPM_VER (expected: $EXPECTED_RPM_VER)"

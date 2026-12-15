@@ -175,7 +175,7 @@ def test_nfpm_yaml_contents_include_metainfo_and_licenses():
         "/usr/share/pixmaps/immich-go-gui.png",
         "/usr/share/icons/hicolor/512x512/apps/immich-go-gui.png",
         "/usr/share/applications/immich-go-gui.desktop",
-        "/usr/share/metainfo/immich-go-gui.metainfo.xml",
+        "/usr/share/metainfo/io.github.shitan198u.immich-go-gui.metainfo.xml",
         "/usr/share/doc/immich-go-gui/copyright",
         "/usr/share/licenses/immich-go-gui/LICENSE",
     ]
