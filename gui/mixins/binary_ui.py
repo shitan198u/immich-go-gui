@@ -24,6 +24,25 @@ class _BinaryCheckSignals(QObject):
     finished = Signal(str, object, str)
 
 
+class _BinaryVersionSignals(QObject):
+    finished = Signal(object, str)
+
+
+class _BinaryVersionTask(QRunnable):
+    def __init__(self, manager, signals: _BinaryVersionSignals) -> None:
+        super().__init__()
+        self._manager = manager
+        self._signals = signals
+
+    def run(self) -> None:
+        status = self._manager.check_binary()
+        binary_path = self._manager.resolve_binary_path()
+        try:
+            self._signals.finished.emit(status, binary_path)
+        except RuntimeError:
+            pass
+
+
 class _BinaryCheckTask(QRunnable):
     def __init__(
         self, manager, signals: _BinaryCheckSignals, current_version: str = ""
@@ -77,6 +96,29 @@ class BinaryUIMixin:
     def check_binary_version(self):
         status = self.binary_manager.check_binary()
         self.binary_path = self.binary_manager.resolve_binary_path()
+        self._apply_binary_version_result(status, self.binary_path)
+
+    def check_binary_version_async(self) -> None:
+        self.binary_path = self.binary_manager.resolve_binary_path()
+        self.current_version = "Checking version…"
+        if hasattr(self, "lbl_binary_path"):
+            self.lbl_binary_path.setText(self.binary_path)
+        if not hasattr(self, "_binary_version_signals"):
+            self._binary_version_signals = _BinaryVersionSignals(self)
+            self._binary_version_signals.finished.connect(
+                self._on_binary_version_checked
+            )
+        QThreadPool.globalInstance().start(
+            _BinaryVersionTask(self.binary_manager, self._binary_version_signals)
+        )
+
+    def _on_binary_version_checked(self, status, binary_path: str) -> None:
+        if getattr(self, "_is_closing", False):
+            return
+        self._apply_binary_version_result(status, binary_path)
+
+    def _apply_binary_version_result(self, status, binary_path: str) -> None:
+        self.binary_path = binary_path
         self.current_version = status.version_text
 
         self._set_binary_status(

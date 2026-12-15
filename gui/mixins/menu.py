@@ -252,10 +252,19 @@ class MenuMixin:
 
     def reset_advanced_flags(self, tab_key: str | None = None):
         """Resets advanced flag enable checkboxes to False and values to defaults."""
-        tabs = [tab_key] if tab_key else list(getattr(self, "adv_rows", {}).keys())
+        adv_container = getattr(self, "adv_rows", {})
+        is_mat = getattr(adv_container, "is_materialized", None)
+        if tab_key is not None:
+            if is_mat is not None and not is_mat(tab_key):
+                return
+            tabs = [tab_key]
+        elif hasattr(adv_container, "materialized_keys"):
+            tabs = adv_container.materialized_keys()
+        else:
+            tabs = list(adv_container.keys())
 
         for t in tabs:
-            for row in getattr(self, "adv_rows", {}).get(t, {}).values():
+            for row in adv_container.get(t, {}).values():
                 row.set_state(
                     {
                         "enabled": False,

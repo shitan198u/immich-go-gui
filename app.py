@@ -1,5 +1,7 @@
 # nuitka-project: --assume-yes-for-downloads
 # nuitka-project: --enable-plugin=pyside6
+# nuitka-project: --include-package=core
+# nuitka-project: --include-package=gui
 # nuitka-project: --include-data-files=immich-go-gui.png=immich-go-gui.png
 # nuitka-project: --include-data-files=core/flags.toml=core/flags.toml
 # nuitka-project: --include-data-dir=assets=assets

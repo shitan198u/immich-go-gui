@@ -19,6 +19,11 @@ class TrayManager:
         self._fallback_icon_path = fallback_icon_path
         self._icon_style = "colorful"
         self._app_icon = self._resolve_icon(app_icon_path, fallback_icon_path)
+        self._applied_tray_icon_key: tuple[str, str | None] | None = (
+            ("colorful", None)
+            if self._app_icon is not None and not self._app_icon.isNull()
+            else None
+        )
 
         self.tray_available = bool(
             QSystemTrayIcon.isSystemTrayAvailable()
@@ -112,6 +117,9 @@ class TrayManager:
         if hasattr(self, "_style_actions") and style in self._style_actions:
             self._style_actions[style].setChecked(True)
         if style == "colorful":
+            key: tuple[str, str | None] = ("colorful", None)
+            if getattr(self, "_applied_tray_icon_key", None) == key:
+                return
             icon = self._resolve_icon(self._app_icon_path, self._fallback_icon_path)
         else:
             from theme import detect_system_theme, load_themed_icon
@@ -122,10 +130,14 @@ class TrayManager:
                 theme = "dark"
             else:
                 theme = active_theme or detect_system_theme()
+            key = (style, theme)
+            if getattr(self, "_applied_tray_icon_key", None) == key:
+                return
             icon = load_themed_icon("app-monochrome", theme)
             if not icon or icon.isNull():
                 icon = self._resolve_icon(self._app_icon_path, self._fallback_icon_path)
 
+        self._applied_tray_icon_key = key
         if icon and not icon.isNull():
             self._app_icon = icon
             self._tray.setIcon(icon)

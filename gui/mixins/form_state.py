@@ -17,7 +17,12 @@ class FormStateMixin:
             "target-server",
         }
         fields = {}
-        for tab_key, widgets in self.inputs.items():
+        input_items = (
+            self.inputs.materialized_items()
+            if hasattr(self.inputs, "materialized_items")
+            else self.inputs.items()
+        )
+        for tab_key, widgets in input_items:
             tab_dict = {}
             for k, widget in widgets.items():
                 if k in secret_keys:
@@ -36,7 +41,13 @@ class FormStateMixin:
                 fields[tab_key] = tab_dict
 
         adv_state = {}
-        for tab_key, rows in getattr(self, "adv_rows", {}).items():
+        adv_container = getattr(self, "adv_rows", {})
+        adv_items = (
+            adv_container.materialized_items()
+            if hasattr(adv_container, "materialized_items")
+            else adv_container.items()
+        )
+        for tab_key, rows in adv_items:
             tab_adv = {}
             for k, row in rows.items():
                 if k == "from-dry-run":
@@ -74,7 +85,7 @@ class FormStateMixin:
             "target-server",
         }
         for tab_key, tab_dict in fields_state.items():
-            if tab_key in self.inputs and isinstance(tab_dict, dict):
+            if tab_dict and tab_key in self.inputs and isinstance(tab_dict, dict):
                 for k, val in tab_dict.items():
                     if k in secret_keys:
                         continue
@@ -101,13 +112,15 @@ class FormStateMixin:
                         widget.blockSignals(False)
 
         if isinstance(advanced_state, dict):
+            adv_container = getattr(self, "adv_rows", {})
             for tab_key, tab_adv in advanced_state.items():
-                rows = getattr(self, "adv_rows", {}).get(tab_key, {})
-                if isinstance(tab_adv, dict):
-                    for k, row_state in tab_adv.items():
-                        row = rows.get(k)
-                        if row is not None and isinstance(row_state, dict):
-                            row.set_state(row_state)
+                if not isinstance(tab_adv, dict) or not tab_adv:
+                    continue
+                rows = adv_container.get(tab_key, {})
+                for k, row_state in tab_adv.items():
+                    row = rows.get(k)
+                    if row is not None and isinstance(row_state, dict):
+                        row.set_state(row_state)
 
     def _collect_config_state(self) -> dict:
         c = self.inputs.get("config", {})
@@ -254,10 +267,19 @@ class FormStateMixin:
     def _collect_advanced_state(self, tab_key: str | None = None) -> dict | None:
         if not getattr(self, "is_advanced", False):
             return None
+        adv_container = getattr(self, "adv_rows", {})
+        is_mat = getattr(adv_container, "is_materialized", None)
         if tab_key is not None:
-            rows = getattr(self, "adv_rows", {}).get(tab_key, {})
+            if is_mat is not None and not is_mat(tab_key):
+                return {}
+            rows = adv_container.get(tab_key, {})
             return {key: row.state() for key, row in rows.items()}
+        adv_items = (
+            adv_container.materialized_items()
+            if hasattr(adv_container, "materialized_items")
+            else adv_container.items()
+        )
         return {
             tab: {key: row.state() for key, row in rows.items()}
-            for tab, rows in getattr(self, "adv_rows", {}).items()
+            for tab, rows in adv_items
         }
