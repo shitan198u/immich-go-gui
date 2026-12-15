@@ -1,12 +1,18 @@
 # Testing
 
-The test suite lives in `tests/` (515 tests across 30 modules) using `pytest` and `pytest-qt`.
+The test suite lives in `tests/` (519 tests across 30 modules) using `pytest` and `pytest-qt`.
 
 ## Running Tests
 
 ```bash
 uv sync --dev
 uv run pytest
+```
+
+For faster full-suite runs using `pytest-xdist` (matching CI):
+
+```bash
+uv run pytest -n auto --dist loadscope
 ```
 
 ### Headless Linux
@@ -72,7 +78,20 @@ with patch("sys.platform", "linux"):
 
 This prevents CI failures when no terminal emulator is installed.
 
-### CLI Contract Tests
+### GUI & Compiled Smoke Tests
+
+`app.py` provides built-in smoke entrypoints used locally and against compiled/packaged builds in CI (see `.github/actions/build-and-verify/action.yml` and `scripts/verify_packaged_linux.sh`):
+
+| Flag | Behavior |
+|------|----------|
+| `--self-test` | Loads `core/flags.toml`, builds a `CommandPlan`, and validates config/binary helpers without opening a window |
+| `--smoke-test-gui` | Opens `ImmichGoGUI` against an isolated temp config (`IMMICH_GO_GUI_HEADLESS=1`), walks sidebar pages, sub-tabs, and Light/Dark themes, and fails on any `QtCriticalMsg`, `QtFatalMsg`, or uncaught exception |
+| `--smoke-screenshot PATH` | Optional screenshot output path (also configurable via `IMMICH_GO_GUI_SMOKE_SCREENSHOT`) |
+| `--smoke-test-terminal` | Exercises external terminal launch (`launch_external_terminal`) until sentinel completion |
+
+```bash
+QT_QPA_PLATFORM=offscreen xvfb-run -a uv run python app.py --smoke-test-gui --smoke-screenshot /tmp/smoke.png
+```### CLI Contract Tests
 
 `core/cli_contract.py` compares:
 
@@ -124,9 +143,10 @@ Configured in `.pre-commit-config.yaml`: trailing whitespace, YAML check, Ruff l
 
 ## CI Matrix
 
-| Workflow | Trigger | Platforms |
-|----------|---------|-----------|
-| `ci.yml` | Push to `master` | ubuntu-22.04, macos-latest, windows-latest |
-| `pr-fast-feedback.yml` | PR to `master` | Same + Nuitka smoke build, CodeQL |
+| Workflow | Trigger | Platforms / Checks |
+|----------|---------|--------------------|
+| `ci.yml` | Push to `master` | `ubuntu-22.04`, `macos-latest`, `windows-latest` (`pytest -n auto --dist loadscope --cov=core --cov-fail-under=75`, `ty`, pre-commit, `--self-test`) |
+| `pr-fast-feedback.yml` | PR to `master` | Same + security audit, CodeQL, conditional compiled Nuitka & packaged container smoke (`compiled-smoke`, forced via `verify-build` label) |
+| `release.yml` | Tag `v[0-9]*` / manual | `pytest` gate + full multi-OS Nuitka build, packaging, and runtime verification |
 
 See [CI/CD and Releases](ci-cd-and-releases.md).

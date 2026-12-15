@@ -58,7 +58,7 @@ flowchart TB
 
 ```text
 immich-go-gui/
-├── app.py                 # Thin entry point (~130 lines) + --self-test CLI handler
+├── app.py                 # Entrypoint (~600 lines) + --self-test / --smoke-test-* CLI handlers
 ├── theme.py               # Theming: Fusion style, palettes, SVG icons
 ├── gui/                   # PySide6 desktop GUI package
 │   ├── main_window.py     # ImmichGoGUI QMainWindow composition
@@ -115,8 +115,8 @@ immich-go-gui/
 │   ├── activity_monitor.py# Activity-based auto-pause detection
 │   ├── network_awareness.py # Metered/SSID/offline detection & policy
 │   └── __init__.py        # Public re-exports
-├── tests/                 # Focused Pytest modules (30 modules, ~515 tests)
-├── scripts/               # CLI help capture, review bundles, icon generator
+├── tests/                 # Focused Pytest modules (30 modules, ~519 tests)
+├── scripts/               # CLI help capture, sync checks, packaged Linux verifier, review bundles
 ├── docs/                  # User + developer + reference docs
 ├── packaging/             # Linux nfpm + Windows Inno Setup
 └── assets/icons/          # Sidebar SVG icons
@@ -126,7 +126,7 @@ immich-go-gui/
 
 | Layer | Files | Responsibility |
 |-------|-------|----------------|
-| **Entrypoint** | `app.py` | App startup, exception hook, CLI flags (`--self-test`) |
+| **Entrypoint** | `app.py` | App startup, exception hook, CLI smoke flags (`--self-test`, `--smoke-test-gui`, `--smoke-test-terminal`) |
 | **UI** | `gui/`, `theme.py` | Window management, tab builders, mixins, widgets, visual feedback |
 | **Core** | `core/*.py` | CLI schema, command building, config, binary mgmt, process locks, monitor logic |
 | **External** | immich-go CLI, Immich API, GitHub Releases | Runtime dependencies |

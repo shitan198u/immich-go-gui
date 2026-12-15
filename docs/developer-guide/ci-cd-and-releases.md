@@ -13,11 +13,11 @@ Pull requests go directly to `master`. Use **squash merge** when appropriate to 
 
 | Workflow | File | Trigger | Purpose |
 |----------|------|---------|---------|
-| CI Checks | `.github/workflows/ci.yml` | Push to `master` | `ty` type check, pre-commit, multi-OS pytest |
-| PR Fast Feedback | `.github/workflows/pr-fast-feedback.yml` | PR to `master` | Tests, version sync, security audit, PR comments |
+| CI Checks | `.github/workflows/ci.yml` | Push to `master` | `ty` type check, pre-commit, parallel multi-OS pytest, `--self-test` |
+| PR Fast Feedback | `.github/workflows/pr-fast-feedback.yml` | PR to `master` | Parallel multi-OS tests, version/test-count sync, security audit, conditional compiled/packaged smoke |
 | CodeQL | `.github/workflows/codeql.yml` | Push/PR/schedule | Python security scanning |
 | Release Please | `.github/workflows/release-please.yml` | Push to `master` | Automated version bump PR |
-| Release Build | `.github/workflows/release.yml` | Tag `v[0-9]*` or manual | Build and publish release artifacts |
+| Release Build | `.github/workflows/release.yml` | Tag `v[0-9]*` or manual | Pytest gate, compile, package, runtime-verify, and publish release/test assets |
 | Manual Prerelease | `.github/workflows/manual-prerelease.yml` | Manual dispatch | Pre-release builds |
 | Docs | `.github/workflows/docs.yml` | Tag `v[0-9]*` or manual | MkDocs build, link check, GitHub Pages deploy |
 
@@ -65,11 +65,26 @@ Examples:
 | Linux DEB/RPM | `packaging/linux/nfpm.yaml` |
 | Linux desktop entry | `packaging/linux/immich-go-gui.desktop` |
 
+| Linux verification | `scripts/verify_packaged_linux.sh` |
+| Reusable build/verify action | `.github/actions/build-and-verify/action.yml` |
+
 ### Build Rules
 
 - **App icons:** `immich-go-gui.ico` (Windows) and `immich-go-gui.icns` (macOS) in the repo root. Regenerate from `immich-go-gui.png` with `uv run python scripts/generate_build_icons.py` (requires Pillow; dev-only, not a runtime dependency).
-- **Inno Setup output:** `OutputDir=..\..\` — release workflow moves `.exe` files back to workspace root before artifact upload.
-- **AppImageTool:** Uses pinned release `1.9.1` from AppImageKit (`APPIMAGETOOL_VERSION` in `release.yml`) with `--appimage-extract-and-run`.
+- **Inno Setup output:** `OutputDir=..\..\` — build action moves `.exe` files back to workspace root before packaging/artifact upload.
+- **Pinned packaging tools:** Versions in `release.yml` (and defaults in `.github/actions/build-and-verify/action.yml`): `APPIMAGETOOL_VERSION` (`1.9.1`, run with `--appimage-extract-and-run`), `CREATE_DMG_VERSION` (`8.1.0`), and `NFPM_VERSION` (`2.47.0`).
+
+## Compiled & Packaged Runtime Verification
+
+`.github/actions/build-and-verify/action.yml` compiles the Nuitka desktop binary, builds each OS deliverable, and executes end-to-end runtime smoke checks before any release artifact is published:
+
+| Platform | Deliverables verified | Container / Installer checks |
+|----------|-----------------------|------------------------------|
+| **Linux** | Standalone `app.dist`, portable `.tar.gz`, `.AppImage`, `.deb`, `.rpm` | `scripts/verify_packaged_linux.sh` runs `--self-test`, `--smoke-test-gui --smoke-screenshot`, and `--smoke-test-terminal` on standalone, portable, and AppImage builds under `xvfb-run`, then installs and launches `.deb` in `ubuntu:24.04` and `.rpm` in `fedora:41` Docker containers concurrently under `Xvfb`. |
+| **Windows** | Standalone `.exe`, portable `.zip`, Inno Setup installer | Runs `--self-test`, `--smoke-test-gui` (with `IMMICH_GO_GUI_SMOKE_SCREENSHOT`), and `--smoke-test-terminal` on standalone and portable builds; silently installs (`/VERYSILENT`), launches the installed binary, and verifies silent uninstall (`unins000.exe`). |
+| **macOS** | `.app` bundle, `.dmg` disk image | Validates `Info.plist` with `plutil`, runs `--self-test` and `--smoke-test-gui --smoke-screenshot` with `IMMICH_GO_GUI_HEADLESS=1`, mounts the `.dmg` via `hdiutil attach`, copies the `.app` out, and launches the copied bundle. |
+
+In `pr-fast-feedback.yml`, the `compiled-smoke` job runs automatically on PRs touching packaging, entrypoint, UI shell, `core/flags.toml`, or build/release workflow files, or whenever the `verify-build` PR label is applied. Rendered screenshots are uploaded as `pr-smoke-screenshots-{os}` (and `release-smoke-screenshots-{os}` in `release.yml`). See [Testing](testing.md) for the GUI smoke test flags.
 
 ## Local Nuitka Builds
 

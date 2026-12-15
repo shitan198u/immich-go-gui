@@ -1,4 +1,3 @@
-import tempfile
 from pathlib import Path, PureWindowsPath
 from unittest.mock import patch
 
@@ -59,21 +58,14 @@ def test_terminal_launcher_working_directory_isolation(tmp_path, monkeypatch):
     env = {"IMMICH_GO_UPLOAD_SERVER": "http://localhost:2283"}
     cmd = ["./immich-go", "upload", "from-folder", "/photos"]
 
-    with patch("subprocess.Popen"), patch("shutil.which") as mock_which:
+    with patch("subprocess.Popen") as mock_popen, patch("shutil.which") as mock_which:
         mock_which.return_value = "/usr/bin/gnome-terminal"
+        mock_popen.return_value.pid = 4242
         res = launch_external_terminal(cmd, env, lock_path, preferred_terminal="auto")
         assert res.ok is True
+        run_sh = Path(mock_popen.call_args[0][0][-1])
 
-    temp_dirs = list(
-        set(
-            list(Path(tempfile.gettempdir()).glob("immich-go-run-*"))
-            + list(Path("/tmp").glob("immich-go-run-*"))
-        )
-    )
-    assert temp_dirs, "Expected POSIX launcher to create a temp run directory"
-
-    latest_temp = max(temp_dirs, key=lambda d: d.stat().st_mtime)
-    run_sh = latest_temp / "run.sh"
+    run_dir = run_sh.parent
     assert run_sh.exists()
 
     content = run_sh.read_text(encoding="utf-8")
@@ -81,8 +73,8 @@ def test_terminal_launcher_working_directory_isolation(tmp_path, monkeypatch):
     assert 'SAFE_DIR="$HOME"' in content
     assert 'cd "$SAFE_DIR"' in content
     assert "trap cleanup EXIT INT TERM HUP" in content
-    assert f"cd '{latest_temp}'" not in content
-    assert f"rm -rf '{latest_temp}'" not in content
+    assert f"cd '{run_dir}'" not in content
+    assert f"rm -rf '{run_dir}'" not in content
 
 
 def test_windows_stale_lock_on_closed_terminal(tmp_path, monkeypatch):

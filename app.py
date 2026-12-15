@@ -29,7 +29,13 @@ import logging
 import sys
 from pathlib import Path
 
-from PySide6.QtCore import QTimer
+from PySide6.QtCore import (
+    QCoreApplication,
+    QEvent,
+    QTimer,
+    QtMsgType,
+    qInstallMessageHandler,
+)
 from PySide6.QtGui import QFont, QIcon
 from PySide6.QtWidgets import QApplication, QMessageBox
 
@@ -331,13 +337,132 @@ def run_terminal_smoke_test(timeout_seconds: float = 30.0) -> int:
             shutil.rmtree(temp_dir, ignore_errors=True)
 
 
-def run_gui_smoke_test(duration_ms: int = 800) -> int:
+def _configure_qt_app(app: QApplication) -> None:
+    """Apply shared application icon, Fusion style, and cross-platform fonts."""
+    icon_path = Path(__file__).resolve().parent / "immich-go-gui.ico"
+    if icon_path.is_file():
+        app.setWindowIcon(QIcon(str(icon_path)))
+    set_fusion_style()
+    base_font = QFont()
+    base_font.setFamilies(
+        [
+            "Segoe UI",
+            "Segoe UI Emoji",
+            "Helvetica Neue",
+            "Apple Color Emoji",
+            "Noto Sans",
+            "Noto Color Emoji",
+            "DejaVu Sans",
+            "Ubuntu",
+            "sans-serif",
+        ]
+    )
+    base_font.setPointSize(10)
+    app.setFont(base_font)
+
+
+def _parse_smoke_screenshot_arg(argv: list[str]) -> str | None:
+    """Return optional screenshot output path from CLI args or env."""
+    import os
+
+    for idx, arg in enumerate(argv):
+        if arg.startswith("--smoke-screenshot="):
+            val = arg.split("=", 1)[1].strip()
+            return val or None
+        if arg == "--smoke-screenshot" and idx + 1 < len(argv):
+            val = argv[idx + 1].strip()
+            return val or None
+    val = os.environ.get("IMMICH_GO_GUI_SMOKE_SCREENSHOT", "").strip()
+    return val or None
+
+
+def _exercise_gui_smoke(
+    window: ImmichGoGUI,
+    app: QApplication,
+    screenshot_path: Path | None = None,
+) -> None:
+    """Exercise tabs, theme switching, and advanced toggle on a live window."""
+    if window.width() <= 0 or window.height() <= 0:
+        raise RuntimeError(
+            f"Unexpected window dimensions: {window.width()}x{window.height()}"
+        )
+
+    orig_theme = getattr(window, "theme_mode", "Dark")
+    orig_advanced = getattr(window, "is_advanced", False)
+
+    try:
+        # Traverse every primary sidebar page and sub-tab
+        nav_sequence = [
+            (1, "upload", getattr(window, "btn_upload", None)),
+            (2, "archive", getattr(window, "btn_archive", None)),
+            (3, "stack", getattr(window, "btn_stack", None)),
+            (4, "monitor", getattr(window, "btn_monitor", None)),
+            (0, "configuration", getattr(window, "btn_config", None)),
+        ]
+        for idx, crumb, btn in nav_sequence:
+            if btn is not None and hasattr(window, "switch_tab"):
+                window.switch_tab(idx, crumb, btn)
+                app.processEvents()
+                if idx == 1 and hasattr(window, "upload_tabs"):
+                    for sub_i in range(window.upload_tabs.count()):
+                        window.upload_tabs.setCurrentIndex(sub_i)
+                        app.processEvents()
+                elif idx == 2 and hasattr(window, "archive_tabs"):
+                    for sub_i in range(window.archive_tabs.count()):
+                        window.archive_tabs.setCurrentIndex(sub_i)
+                        app.processEvents()
+
+        # Stress theme stylesheet & SVG sidebar icon reloading across Light and Dark
+        if hasattr(window, "apply_theme"):
+            window.apply_theme("Light")
+            app.processEvents()
+            window.apply_theme("Dark")
+            app.processEvents()
+
+        # Toggle Advanced options visibility and trigger status validation
+        if hasattr(window, "toggle_advanced"):
+            window.toggle_advanced(True)
+            app.processEvents()
+            window.toggle_advanced(False)
+            app.processEvents()
+
+        if hasattr(window, "update_status"):
+            window.update_status()
+            app.processEvents()
+
+        # Land on Upload -> From Folder (shows sidebar, header, dropzone, and footer actions)
+        if hasattr(window, "btn_upload") and hasattr(window, "switch_tab"):
+            window.switch_tab(1, "upload", window.btn_upload)
+            if hasattr(window, "upload_tabs") and window.upload_tabs.count() > 0:
+                window.upload_tabs.setCurrentIndex(0)
+            app.processEvents()
+
+        if screenshot_path is not None:
+            screenshot_path.parent.mkdir(parents=True, exist_ok=True)
+            pixmap = window.grab()
+            if pixmap.isNull() or not pixmap.save(str(screenshot_path), "PNG"):
+                raise RuntimeError(
+                    f"Failed to save GUI smoke screenshot to {screenshot_path}"
+                )
+    finally:
+        if hasattr(window, "toggle_advanced"):
+            window.toggle_advanced(orig_advanced)
+        if hasattr(window, "apply_theme"):
+            window.apply_theme(orig_theme)
+        app.processEvents()
+
+
+def run_gui_smoke_test(
+    duration_ms: int = 400,
+    screenshot_path: str | Path | None = None,
+) -> int:
     """
     Launch ImmichGoGUI with an isolated temporary config directory,
-    process Qt events briefly, and close cleanly.
+    exercise navigation, sub-tabs, Light/Dark themes, and close cleanly.
 
     Verifies that the compiled binary loads all Qt plugins, themes,
-    SVG icons, widgets, and startup paths without crashing.
+    SVG icons, widgets, fonts, and startup paths without crashing or
+    emitting Qt critical/fatal errors.
     """
     import os
     import shutil
@@ -346,13 +471,43 @@ def run_gui_smoke_test(duration_ms: int = 800) -> int:
     temp_cfg_dir: Path | None = None
     prev_cfg_env = os.environ.get("IMMICH_GO_GUI_CONFIG")
     prev_headless_env = os.environ.get("IMMICH_GO_GUI_HEADLESS")
+    resolved_screenshot = (
+        Path(screenshot_path)
+        if screenshot_path is not None
+        else (
+            Path(p)
+            if (p := _parse_smoke_screenshot_arg(sys.argv)) is not None
+            else None
+        )
+    )
     window = None
+    prev_msg_handler = None
+    msg_handler_installed = False
+    prev_excepthook = sys.excepthook
+    excepthook_installed = False
+    smoke_errors: list[str] = []
+
+    def _qt_msg_handler(msg_type, _context, message):
+        if msg_type in (QtMsgType.QtCriticalMsg, QtMsgType.QtFatalMsg):
+            smoke_errors.append(f"Qt error ({msg_type.name}): {message}")
+            print(f"smoke-test-gui qt error: {message}", file=sys.stderr)
+
+    def _smoke_excepthook(exc_type, exc_value, exc_tb):
+        if not issubclass(exc_type, KeyboardInterrupt):
+            smoke_errors.append(f"Uncaught exception: {exc_type.__name__}: {exc_value}")
+        prev_excepthook(exc_type, exc_value, exc_tb)
 
     try:
         if prev_cfg_env is None:
             temp_cfg_dir = Path(tempfile.mkdtemp(prefix="immich-gui-smoke-"))
             os.environ["IMMICH_GO_GUI_CONFIG"] = str(temp_cfg_dir / "config.toml")
         os.environ["IMMICH_GO_GUI_HEADLESS"] = "1"
+
+        setup_logging()
+        sys.excepthook = _smoke_excepthook
+        excepthook_installed = True
+        prev_msg_handler = qInstallMessageHandler(_qt_msg_handler)
+        msg_handler_installed = True
 
         app = QApplication.instance()
         own_app = app is None
@@ -365,23 +520,41 @@ def run_gui_smoke_test(duration_ms: int = 800) -> int:
                 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
             app = QApplication(sys.argv)
 
-        set_fusion_style()
+        if own_app:
+            _configure_qt_app(app)
+        else:
+            set_fusion_style()
+
         window = ImmichGoGUI()
         window._force_close = True
         window.show()
 
         def _finish() -> None:
-            if window is not None:
-                window.close()
-            if own_app and app is not None:
-                app.quit()
+            try:
+                _exercise_gui_smoke(
+                    window,
+                    app,
+                    screenshot_path=resolved_screenshot,
+                )
+            except Exception as exc:
+                smoke_errors.append(f"smoke-test-gui failed: {exc}")
+                print(f"smoke-test-gui failed: {exc}", file=sys.stderr)
+            finally:
+                if window is not None:
+                    window._force_close = True
+                    window.close()
+                if own_app and app is not None:
+                    app.quit()
 
-        QTimer.singleShot(duration_ms, _finish)
         if own_app:
+            QTimer.singleShot(duration_ms, _finish)
             app.exec()
         else:
             app.processEvents()
             _finish()
+
+        if smoke_errors:
+            return 1
 
         print("smoke-test-gui: ok")
         return 0
@@ -389,11 +562,18 @@ def run_gui_smoke_test(duration_ms: int = 800) -> int:
         print(f"smoke-test-gui failed: {exc}", file=sys.stderr)
         return 1
     finally:
+        if msg_handler_installed:
+            qInstallMessageHandler(prev_msg_handler)
+        if excepthook_installed:
+            sys.excepthook = prev_excepthook
         if window is not None:
             try:
                 window._force_close = True
                 window.close()
                 window.deleteLater()
+                if not own_app and app is not None:
+                    QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+                    app.processEvents()
             except Exception:
                 pass
         if prev_cfg_env is None:
@@ -418,26 +598,7 @@ if __name__ == "__main__":
     _install_exception_hook(log)
 
     app = QApplication(sys.argv)
-    icon_path = Path(__file__).resolve().parent / "immich-go-gui.ico"
-    if icon_path.is_file():
-        app.setWindowIcon(QIcon(str(icon_path)))
-    set_fusion_style()
-    base_font = QFont()
-    base_font.setFamilies(
-        [
-            "Segoe UI",
-            "Segoe UI Emoji",
-            "Helvetica Neue",
-            "Apple Color Emoji",
-            "Noto Sans",
-            "Noto Color Emoji",
-            "DejaVu Sans",
-            "Ubuntu",
-            "sans-serif",
-        ]
-    )
-    base_font.setPointSize(10)
-    app.setFont(base_font)
+    _configure_qt_app(app)
     window = ImmichGoGUI()
     window.show()
     sys.exit(app.exec())

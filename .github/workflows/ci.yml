@@ -76,11 +76,11 @@ jobs:
         if: runner.os == 'Linux'
         env:
           QT_QPA_PLATFORM: offscreen
-        run: xvfb-run uv run pytest --cov=core --cov-fail-under=75
+        run: xvfb-run uv run pytest -n auto --dist loadscope --cov=core --cov-fail-under=75
 
       - name: Run Tests with Coverage (macOS / Windows)
         if: runner.os != 'Linux'
-        run: uv run pytest --cov=core --cov-fail-under=75
+        run: uv run pytest -n auto --dist loadscope --cov=core --cov-fail-under=75
 
   self-test:
     needs: quality
@@ -102,7 +102,10 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y libxkbcommon-x11-0 libxcb-cursor0 xvfb libegl1 libgl1 libxcb-xinerama0 libxcb-icccm4 libxcb-image0 libxcb-keysyms1 libxcb-render-util0 libxcb-shape0
 
-      - name: Run packaged self-test entrypoint
+      - name: Run packaged self-test and GUI smoke entrypoints
         env:
           QT_QPA_PLATFORM: offscreen
-        run: xvfb-run uv run python app.py --self-test
+          IMMICH_GO_GUI_HEADLESS: "1"
+        run: |
+          xvfb-run uv run python app.py --self-test
+          xvfb-run uv run python app.py --smoke-test-gui
