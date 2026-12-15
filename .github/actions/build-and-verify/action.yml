@@ -281,7 +281,9 @@ runs:
         }
         trap cleanup_dmg EXIT
 
-        hdiutil attach "$DMG_FILE" -mountpoint "$MOUNT_DIR" -nobrowse -readonly
+        set +o pipefail
+        PAGER=cat yes | hdiutil attach "$DMG_FILE" -mountpoint "$MOUNT_DIR" -nobrowse -readonly
+        set -o pipefail
         MOUNTED_APP=""
         for candidate in "$MOUNT_DIR/Immich-Go GUI.app" "$MOUNT_DIR/app.app"; do
           if [ -d "$candidate" ]; then
