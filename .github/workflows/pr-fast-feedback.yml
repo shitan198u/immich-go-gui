@@ -117,11 +117,11 @@ jobs:
         if: runner.os == 'Linux'
         env:
           QT_QPA_PLATFORM: offscreen
-        run: xvfb-run uv run pytest
+        run: xvfb-run uv run pytest -n auto --dist loadscope
 
       - name: Run Pytest (macOS / Windows)
         if: runner.os != 'Linux'
-        run: uv run pytest
+        run: uv run pytest -n auto --dist loadscope
 
   # 3. Version sync and doc consistency
   quality:

@@ -13,6 +13,8 @@ apper.py
 
 # Testing
 .pytest_cache/
+.coverage
+.coverage.*
 
 # Nuitka and Packaging artifacts
 *.build/

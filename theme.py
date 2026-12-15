@@ -1,4 +1,5 @@
 import os
+import weakref
 from functools import lru_cache
 
 from PySide6.QtCore import QByteArray, Qt
@@ -176,11 +177,33 @@ def apply_application_theme(mode: str, *, force: bool = False) -> str:
     return resolved
 
 
+def _weak_slot(callback):
+    """Wrap *callback* in a weak reference so app/screen signals do not pin closed windows."""
+    if hasattr(callback, "__self__") and hasattr(callback, "__func__"):
+        ref = weakref.WeakMethod(callback)
+    else:
+        try:
+            ref = weakref.ref(callback)
+        except TypeError:
+            return lambda *_: callback()
+
+    def _invoke(*_args):
+        cb = ref()
+        if cb is None:
+            return
+        try:
+            cb()
+        except RuntimeError:
+            pass
+
+    return _invoke
+
+
 def connect_system_theme_changes(callback):
     try:
         hints = QGuiApplication.styleHints()
         if hasattr(hints, "colorSchemeChanged"):
-            hints.colorSchemeChanged.connect(lambda *_: callback())
+            hints.colorSchemeChanged.connect(_weak_slot(callback))
             return True
     except Exception:
         pass
@@ -253,7 +276,7 @@ def connect_screen_changes(callback) -> bool:
         if app is None:
             return False
         for screen in app.screens():
-            screen.devicePixelRatioChanged.connect(lambda *_: callback())
+            screen.devicePixelRatioChanged.connect(_weak_slot(callback))
         return True
     except Exception:
         return False

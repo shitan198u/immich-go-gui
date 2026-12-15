@@ -337,3 +337,27 @@ def test_reset_run_state_preserves_surviving_locks(gui, tmp_path, monkeypatch):
     assert gui.active_lock_path == surviving_path
     assert timer_calls == [True]
     assert warn_calls
+
+
+def test_weak_slot_releases_deleted_receiver():
+    import gc
+    import weakref
+
+    from theme import _weak_slot
+
+    calls = []
+
+    class Receiver:
+        def on_changed(self):
+            calls.append(True)
+
+    obj = Receiver()
+    obj_ref = weakref.ref(obj)
+    slot = _weak_slot(obj.on_changed)
+    slot()
+    assert calls == [True]
+    del obj
+    gc.collect()
+    assert obj_ref() is None
+    slot()
+    assert calls == [True]

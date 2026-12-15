@@ -231,13 +231,28 @@ def test_run_gui_smoke_test_failure(qapp, monkeypatch, capsys):
     assert "IMMICH_GO_GUI_CONFIG" not in os.environ
 
 
+class _DummySmokeWindow:
+    """Lightweight window stub for testing smoke error/excepthook handling quickly."""
+
+    def __init__(self) -> None:
+        self._force_close = False
+
+    def show(self) -> None:
+        pass
+
+    def close(self) -> None:
+        pass
+
+    def deleteLater(self) -> None:
+        pass
+
+
 def test_run_gui_smoke_test_fails_on_qt_critical_msg(qapp, monkeypatch, capsys):
     from PySide6.QtCore import qCritical
 
-    orig_exercise = app_module._exercise_gui_smoke
+    monkeypatch.setattr(app_module, "ImmichGoGUI", _DummySmokeWindow)
 
-    def fake_exercise(window, app, screenshot_path=None):
-        orig_exercise(window, app, screenshot_path=screenshot_path)
+    def fake_exercise(_window, _app, screenshot_path=None):
         qCritical("synthetic critical qt failure")
 
     monkeypatch.setattr(app_module, "_exercise_gui_smoke", fake_exercise)
@@ -252,6 +267,7 @@ def test_run_gui_smoke_test_fails_on_uncaught_excepthook(qapp, monkeypatch):
 
     prev_hook = sys.excepthook
     seen_forwarded: list[str] = []
+    monkeypatch.setattr(app_module, "ImmichGoGUI", _DummySmokeWindow)
     monkeypatch.setattr(
         sys,
         "excepthook",

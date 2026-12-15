@@ -29,7 +29,13 @@ import logging
 import sys
 from pathlib import Path
 
-from PySide6.QtCore import QTimer, QtMsgType, qInstallMessageHandler
+from PySide6.QtCore import (
+    QCoreApplication,
+    QEvent,
+    QTimer,
+    QtMsgType,
+    qInstallMessageHandler,
+)
 from PySide6.QtGui import QFont, QIcon
 from PySide6.QtWidgets import QApplication, QMessageBox
 
@@ -565,6 +571,9 @@ def run_gui_smoke_test(
                 window._force_close = True
                 window.close()
                 window.deleteLater()
+                if not own_app and app is not None:
+                    QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+                    app.processEvents()
             except Exception:
                 pass
         if prev_cfg_env is None:

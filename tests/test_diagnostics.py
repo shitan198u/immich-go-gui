@@ -13,10 +13,15 @@ def test_keyring_probe_warning(qapp, monkeypatch):
     monkeypatch.setattr(ImmichGoGUI, "load_configuration", lambda self: None)
     monkeypatch.setattr(ImmichGoGUI, "_probe_keyring", lambda self: False)
 
+    from PySide6.QtCore import QCoreApplication, QEvent
+
     gui = ImmichGoGUI()
     gui._conn_test_debounce.stop()
     gui._force_close = True
     gui.close()
+    gui.deleteLater()
+    QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+    qapp.processEvents()
     assert warn.called
     assert "keyring" in warn.call_args[0][2].lower()
 

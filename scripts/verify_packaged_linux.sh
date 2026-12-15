@@ -49,12 +49,29 @@ fi
 
 DEB_FILE="Immich-Go-GUI-$VERSION-Linux-x86_64.deb"
 RPM_FILE="Immich-Go-GUI-$VERSION-Linux-x86_64.rpm"
+CONTAINER_LOG_DIR="$(mktemp -d /tmp/immich-container-logs-XXXXXX)"
+trap 'rm -rf "$CONTAINER_LOG_DIR"' EXIT
 
-echo "=== 4. Clean Ubuntu 24.04 container: install & run $DEB_FILE ==="
+start_xvfb='
+  Xvfb :99 -screen 0 1280x900x24 >/tmp/xvfb.log 2>&1 &
+  XVFB_PID=$!
+  trap "kill $XVFB_PID 2>/dev/null || true" EXIT
+  for _ in $(seq 1 50); do
+    if [ -S /tmp/.X11-unix/X99 ]; then break; fi
+    if ! kill -0 "$XVFB_PID" 2>/dev/null; then
+      cat /tmp/xvfb.log >&2 || true
+      exit 1
+    fi
+    sleep 0.1
+  done
+'
+
+echo "=== 4 & 5. Launching clean Ubuntu 24.04 (.deb) & Fedora 41 (.rpm) containers in parallel ==="
 docker run --rm \
   -v "$PWD:/dist:ro" \
   -v "$SHOT_ABS_DIR:/shots" \
   -e DEB_FILE="$DEB_FILE" \
+  -e START_XVFB="$start_xvfb" \
   ubuntu:24.04 \
   bash -euo pipefail -c '
     export DEBIAN_FRONTEND=noninteractive
@@ -72,21 +89,18 @@ docker run --rm \
     mkdir -p "$XDG_RUNTIME_DIR" && chmod 700 "$XDG_RUNTIME_DIR"
     unset WAYLAND_DISPLAY
     QT_QPA_PLATFORM=offscreen /opt/immich-go-gui/Immich-Go-GUI --self-test
-    Xvfb :99 -screen 0 1280x900x24 >/tmp/xvfb.log 2>&1 &
-    XVFB_PID=$!
-    trap "kill $XVFB_PID 2>/dev/null || true" EXIT
-    sleep 1
+    eval "$START_XVFB"
     DISPLAY=:99 IMMICH_GO_GUI_HEADLESS=1 /opt/immich-go-gui/Immich-Go-GUI \
       --smoke-test-gui --smoke-screenshot /shots/linux-deb-ubuntu24.png
     chmod a+r /shots/linux-deb-ubuntu24.png
-  '
-test -s "$SHOT_ABS_DIR/linux-deb-ubuntu24.png"
+  ' >"$CONTAINER_LOG_DIR/ubuntu.log" 2>&1 &
+UBUNTU_PID=$!
 
-echo "=== 5. Clean Fedora 41 container: install & run $RPM_FILE ==="
 docker run --rm \
   -v "$PWD:/dist:ro" \
   -v "$SHOT_ABS_DIR:/shots" \
   -e RPM_FILE="$RPM_FILE" \
+  -e START_XVFB="$start_xvfb" \
   fedora:41 \
   bash -euo pipefail -c '
     dnf install -y -q \
@@ -101,14 +115,28 @@ docker run --rm \
     mkdir -p "$XDG_RUNTIME_DIR" && chmod 700 "$XDG_RUNTIME_DIR"
     unset WAYLAND_DISPLAY
     QT_QPA_PLATFORM=offscreen /opt/immich-go-gui/Immich-Go-GUI --self-test
-    Xvfb :99 -screen 0 1280x900x24 >/tmp/xvfb.log 2>&1 &
-    XVFB_PID=$!
-    trap "kill $XVFB_PID 2>/dev/null || true" EXIT
-    sleep 1
+    eval "$START_XVFB"
     DISPLAY=:99 IMMICH_GO_GUI_HEADLESS=1 /opt/immich-go-gui/Immich-Go-GUI \
       --smoke-test-gui --smoke-screenshot /shots/linux-rpm-fedora41.png
     chmod a+r /shots/linux-rpm-fedora41.png
-  '
+  ' >"$CONTAINER_LOG_DIR/fedora.log" 2>&1 &
+FEDORA_PID=$!
+
+set +e
+wait "$UBUNTU_PID"
+UBUNTU_RC=$?
+wait "$FEDORA_PID"
+FEDORA_RC=$?
+set -e
+
+echo "--- Ubuntu 24.04 (.deb) container log ---"
+cat "$CONTAINER_LOG_DIR/ubuntu.log"
+echo "--- Fedora 41 (.rpm) container log ---"
+cat "$CONTAINER_LOG_DIR/fedora.log"
+
+[ "$UBUNTU_RC" -eq 0 ] || { echo "ERROR: Ubuntu 24.04 .deb container test failed (exit $UBUNTU_RC)" >&2; exit "$UBUNTU_RC"; }
+[ "$FEDORA_RC" -eq 0 ] || { echo "ERROR: Fedora 41 .rpm container test failed (exit $FEDORA_RC)" >&2; exit "$FEDORA_RC"; }
+test -s "$SHOT_ABS_DIR/linux-deb-ubuntu24.png"
 test -s "$SHOT_ABS_DIR/linux-rpm-fedora41.png"
 
 echo "All Linux standalone & packaged deliverable checks passed!"

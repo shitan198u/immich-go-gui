@@ -39,7 +39,7 @@ jobs:
       - name: Run pytest
         env:
           QT_QPA_PLATFORM: offscreen
-        run: xvfb-run uv run pytest
+        run: xvfb-run uv run pytest -n auto --dist loadscope
 
       - name: Self-test entrypoint
         run: uv run python app.py --self-test
