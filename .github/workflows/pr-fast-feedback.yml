@@ -279,11 +279,15 @@ jobs:
           script: |
             const isDocOnly = '${{ steps.doc-check.outputs.is_doc_only }}' === 'true';
             const unitResult = '${{ needs.unit-tests.result }}';
+            const qualityResult = '${{ needs.quality.result }}';
             const secResult = '${{ needs.security-scan.result }}';
             const compiledResult = '${{ needs.compiled-smoke.result }}';
             const unitLine = unitResult === 'success'
               ? '- ✅ **Multi-OS Unit Tests** (Linux Xvfb, macOS, Windows)'
               : `- ⏭️ **Multi-OS Unit Tests** (${unitResult})`;
+            const qualityLine = qualityResult === 'success'
+              ? '- ✅ **Version & Test Count Sync** (`sync_version.py` / `sync_test_count.py --check`)'
+              : `- ⏭️ **Version & Test Count Sync** (${qualityResult})`;
             const secLine = secResult === 'success'
               ? '- ✅ **Security & Vulnerability Audit** (`pip-audit` / Dependency Review)'
               : `- ⏭️ **Security & Vulnerability Audit** (${secResult})`;
@@ -293,7 +297,7 @@ jobs:
 
             const commentBody = isDocOnly
               ? `## ✅ Fast Feedback Passed (Documentation)\n\nThis PR contains documentation/non-code changes — code verification was skipped.\n\n**Status:** Ready for review.`
-              : `## ✅ Fast Feedback Passed\n\nAll automated code quality checks passed successfully:\n${unitLine}\n- ✅ **Version & Test Count Sync** (\`sync_version.py\` / \`sync_test_count.py --check\`)\n${secLine}\n${compiledLine}\n\n**Status:** Ready to merge once approved!`;
+              : `## ✅ Fast Feedback Passed\n\nAll automated code quality checks passed successfully:\n${unitLine}\n${qualityLine}\n${secLine}\n${compiledLine}\n\n**Status:** Ready to merge once approved!`;
 
             const { data: comments } = await github.rest.issues.listComments({
               owner: context.repo.owner,
