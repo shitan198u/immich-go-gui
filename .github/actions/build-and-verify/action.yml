@@ -182,12 +182,22 @@ runs:
           Write-Host "Silently installing $setupExe to $installDir..."
           $inst = Start-Process -FilePath $setupExe -ArgumentList "/VERYSILENT /NORESTART /SUPPRESSMSGBOXES /DIR=`"$installDir`"" -Wait -PassThru
           if ($inst.ExitCode -ne 0) { throw "Windows Setup installer failed with exit code $($inst.ExitCode)" }
-          Invoke-GuiVerify -ExePath (Join-Path $installDir "Immich-Go-GUI.exe") -Label "setup-installed" -ShotName "windows-setup-installed.png"
-        } finally {
+          $installedExe = Join-Path $installDir "Immich-Go-GUI.exe"
+          Invoke-GuiVerify -ExePath $installedExe -Label "setup-installed" -ShotName "windows-setup-installed.png"
+
           $uninstaller = Join-Path $installDir "unins000.exe"
-          if (Test-Path $uninstaller) {
-            Start-Process -FilePath $uninstaller -ArgumentList "/VERYSILENT /NORESTART" -Wait | Out-Null
+          if (-not (Test-Path $uninstaller)) {
+            throw "Windows Setup uninstaller missing at $uninstaller"
           }
+          Write-Host "Running Windows Setup uninstaller $uninstaller..."
+          $uninst = Start-Process -FilePath $uninstaller -ArgumentList "/VERYSILENT", "/NORESTART" -Wait -PassThru
+          if ($uninst.ExitCode -ne 0) {
+            throw "Windows Setup uninstaller failed with exit code $($uninst.ExitCode)"
+          }
+          if (Test-Path $installedExe) {
+            throw "Windows Setup uninstaller left installed binary behind at $installedExe"
+          }
+        } finally {
           if (Test-Path $installDir) { Remove-Item -Recurse -Force $installDir }
         }
 

@@ -140,14 +140,27 @@ def test_nfpm_yaml_metadata_complete():
 
 
 def test_nfpm_yaml_deb_fields_metadata():
-    """Verify deb.fields contains explicit Author, Maintainer, License, and Homepage."""
+    """Verify deb metadata is defined without duplicating top-level Debian control fields."""
     nfpm_path = LINUX_PKG_ROOT / "nfpm.yaml"
     content = nfpm_path.read_text(encoding="utf-8")
+    assert re.search(r'^maintainer:\s*"[^"]+"', content, re.MULTILINE)
+    assert re.search(r'^homepage:\s*"[^"]+"', content, re.MULTILINE)
     assert "deb:" in content
-    assert re.search(r"^\s+Maintainer:\s*.+$", content, re.MULTILINE)
-    assert re.search(r"^\s+Author:\s*.+$", content, re.MULTILINE)
-    assert re.search(r"^\s+License:\s*.+$", content, re.MULTILINE)
-    assert re.search(r"^\s+Homepage:\s*.+$", content, re.MULTILINE)
+    deb_section = content.split("deb:", 1)[1].split("\nrpm:", 1)[0]
+    assert re.search(r"^\s+Author:\s*.+$", deb_section, re.MULTILINE)
+    assert re.search(r"^\s+License:\s*.+$", deb_section, re.MULTILINE)
+    for forbidden_dup in (
+        "Maintainer",
+        "Homepage",
+        "Section",
+        "Priority",
+        "Version",
+        "Architecture",
+        "Package",
+    ):
+        assert not re.search(rf"^\s+{forbidden_dup}\s*:", deb_section, re.MULTILINE), (
+            f"deb.fields must not duplicate top-level field '{forbidden_dup}'"
+        )
 
 
 def test_nfpm_yaml_contents_include_metainfo_and_licenses():

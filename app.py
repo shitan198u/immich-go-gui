@@ -477,12 +477,19 @@ def run_gui_smoke_test(
     window = None
     prev_msg_handler = None
     msg_handler_installed = False
+    prev_excepthook = sys.excepthook
+    excepthook_installed = False
     smoke_errors: list[str] = []
 
     def _qt_msg_handler(msg_type, _context, message):
         if msg_type in (QtMsgType.QtCriticalMsg, QtMsgType.QtFatalMsg):
             smoke_errors.append(f"Qt error ({msg_type.name}): {message}")
             print(f"smoke-test-gui qt error: {message}", file=sys.stderr)
+
+    def _smoke_excepthook(exc_type, exc_value, exc_tb):
+        if not issubclass(exc_type, KeyboardInterrupt):
+            smoke_errors.append(f"Uncaught exception: {exc_type.__name__}: {exc_value}")
+        prev_excepthook(exc_type, exc_value, exc_tb)
 
     try:
         if prev_cfg_env is None:
@@ -491,6 +498,8 @@ def run_gui_smoke_test(
         os.environ["IMMICH_GO_GUI_HEADLESS"] = "1"
 
         setup_logging()
+        sys.excepthook = _smoke_excepthook
+        excepthook_installed = True
         prev_msg_handler = qInstallMessageHandler(_qt_msg_handler)
         msg_handler_installed = True
 
@@ -549,6 +558,8 @@ def run_gui_smoke_test(
     finally:
         if msg_handler_installed:
             qInstallMessageHandler(prev_msg_handler)
+        if excepthook_installed:
+            sys.excepthook = prev_excepthook
         if window is not None:
             try:
                 window._force_close = True

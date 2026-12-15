@@ -247,6 +247,30 @@ def test_run_gui_smoke_test_fails_on_qt_critical_msg(qapp, monkeypatch, capsys):
     assert "synthetic critical qt failure" in captured.err
 
 
+def test_run_gui_smoke_test_fails_on_uncaught_excepthook(qapp, monkeypatch):
+    import sys
+
+    prev_hook = sys.excepthook
+    seen_forwarded: list[str] = []
+    monkeypatch.setattr(
+        sys,
+        "excepthook",
+        lambda exc_type, exc_val, _tb: seen_forwarded.append(str(exc_val)),
+    )
+
+    def fake_exercise(_window, _app, screenshot_path=None):
+        try:
+            raise ValueError("slot boom")
+        except ValueError as exc:
+            sys.excepthook(type(exc), exc, exc.__traceback__)
+
+    monkeypatch.setattr(app_module, "_exercise_gui_smoke", fake_exercise)
+    code = app_module.run_gui_smoke_test(duration_ms=10)
+    assert code == 1
+    assert seen_forwarded == ["slot boom"]
+    monkeypatch.setattr(sys, "excepthook", prev_hook)
+
+
 def test_parse_smoke_screenshot_arg(monkeypatch):
     monkeypatch.delenv("IMMICH_GO_GUI_SMOKE_SCREENSHOT", raising=False)
     assert (
