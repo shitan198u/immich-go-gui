@@ -662,6 +662,8 @@ def test_clear_api_key_uses_default_profile_path(tmp_path, monkeypatch):
 def test_ensure_default_profile_cache_not_poisoned_on_save_failure(
     tmp_path, monkeypatch
 ):
+    import tomllib
+
     from core import profile_manager as pm
 
     monkeypatch.setenv("IMMICH_GO_GUI_CONFIG", str(tmp_path / "config.toml"))
@@ -683,6 +685,64 @@ def test_ensure_default_profile_cache_not_poisoned_on_save_failure(
     monkeypatch.setattr(pm, "_save_profiles_index", orig_save)
     pm.ensure_default_profile()
     assert "default" in [p.name for p in pm.list_profiles()]
-    disk_data = pm._load_profiles_index()
+    disk_data = tomllib.loads(idx_path.read_text(encoding="utf-8"))
     assert disk_data.get("schema_version") == 1
     assert any(p.get("name") == "default" for p in disk_data.get("profiles", []))
+
+
+def test_reset_unmaterialized_monitor_advanced_flags_persists_empty(
+    gui, tmp_path, monkeypatch
+):
+    from core.monitor_config import MonitorConfig, MonitorConfigStore
+
+    monkeypatch.setenv("IMMICH_GO_GUI_CONFIG", str(tmp_path / "config.toml"))
+    cfg = MonitorConfig(advanced_state={"pause-jobs": {"enabled": True, "value": 1}})
+    MonitorConfigStore.save(cfg, "default")
+
+    gui.adv_rows.pop("monitor", None)
+    gui.adv_rows.register_factory("monitor", lambda: {})
+    gui._pending_monitor_advanced_state = dict(cfg.advanced_state)
+
+    gui.reset_advanced_flags("monitor")
+    assert gui._pending_monitor_advanced_state == {}
+
+    gui._save_monitor_state()
+    reloaded = MonitorConfigStore.load("default")
+    assert reloaded.advanced_state == {}
+
+
+def test_secret_store_legacy_migration_thread_safe(monkeypatch):
+    import concurrent.futures
+
+    store: dict[str, str] = {"immich_api_key": "LEGACY_KEY"}
+    lock = __import__("threading").Lock()
+
+    class _MockKeyring:
+        def get_password(self, _svc, user):
+            with lock:
+                return store.get(user, "")
+
+        def set_password(self, _svc, user, val):
+            with lock:
+                store[user] = val
+
+        def delete_password(self, _svc, user):
+            with lock:
+                store.pop(user, None)
+
+    monkeypatch.setattr("core.config_manager._get_keyring", lambda: _MockKeyring())
+
+    def _writer():
+        return SecretStore.set_secret("default", "api_key", "NEW_KEY")
+
+    def _reader():
+        return SecretStore.get_secret("default", "api_key")
+
+    with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
+        f_r = pool.submit(_reader)
+        f_w = pool.submit(_writer)
+        r_val = f_r.result()
+        w_ok = f_w.result()
+
+    assert w_ok is True
+    assert r_val in ("LEGACY_KEY", "NEW_KEY")

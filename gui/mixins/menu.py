@@ -252,10 +252,13 @@ class MenuMixin:
 
     def reset_advanced_flags(self, tab_key: str | None = None):
         """Resets advanced flag enable checkboxes to False and values to defaults."""
-        if tab_key is None or tab_key == "monitor":
-            self._pending_monitor_advanced_state = None
         adv_container = getattr(self, "adv_rows", {})
         is_mat = getattr(adv_container, "is_materialized", None)
+        if tab_key is None or tab_key == "monitor":
+            if is_mat is not None and not is_mat("monitor"):
+                self._pending_monitor_advanced_state = {}
+            else:
+                self._pending_monitor_advanced_state = None
         if tab_key is not None:
             if is_mat is not None and not is_mat(tab_key):
                 return

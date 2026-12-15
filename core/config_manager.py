@@ -51,55 +51,58 @@ class SecretStore:
     @staticmethod
     def set_secret(profile_name: str, key: str, value: str) -> bool:
         user = SecretStore._make_keyring_user(profile_name, key)
-        try:
-            _get_keyring().set_password(SecretStore.SERVICE_NAME, user, value)
-            return True
-        except Exception:
-            return False
+        with _secret_store_lock:
+            try:
+                _get_keyring().set_password(SecretStore.SERVICE_NAME, user, value)
+                return True
+            except Exception:
+                return False
 
     @staticmethod
     def get_secret(profile_name: str, key: str) -> str:
         user = SecretStore._make_keyring_user(profile_name, key)
-        try:
-            val = _get_keyring().get_password(SecretStore.SERVICE_NAME, user)
-            if val:
-                return val
-        except Exception:
-            pass
-
-        # Legacy compatibility for default profile api_key
-        if profile_name == "default" and key == "api_key":
+        with _secret_store_lock:
             try:
-                legacy_val = _get_keyring().get_password(
-                    SecretStore.SERVICE_NAME, "immich_api_key"
-                )
-                if legacy_val:
-                    # Non-destructive migration
-                    if SecretStore.set_secret("default", "api_key", legacy_val):
-                        # Verify read back before deleting old key
-                        verified = _get_keyring().get_password(
-                            SecretStore.SERVICE_NAME, user
-                        )
-                        if verified == legacy_val:
-                            try:
-                                _get_keyring().delete_password(
-                                    SecretStore.SERVICE_NAME, "immich_api_key"
-                                )
-                            except Exception:
-                                pass
-                    return legacy_val
+                val = _get_keyring().get_password(SecretStore.SERVICE_NAME, user)
+                if val:
+                    return val
             except Exception:
                 pass
 
-        return ""
+            # Legacy compatibility for default profile api_key
+            if profile_name == "default" and key == "api_key":
+                try:
+                    legacy_val = _get_keyring().get_password(
+                        SecretStore.SERVICE_NAME, "immich_api_key"
+                    )
+                    if legacy_val:
+                        # Non-destructive migration
+                        if SecretStore.set_secret("default", "api_key", legacy_val):
+                            # Verify read back before deleting old key
+                            verified = _get_keyring().get_password(
+                                SecretStore.SERVICE_NAME, user
+                            )
+                            if verified == legacy_val:
+                                try:
+                                    _get_keyring().delete_password(
+                                        SecretStore.SERVICE_NAME, "immich_api_key"
+                                    )
+                                except Exception:
+                                    pass
+                        return legacy_val
+                except Exception:
+                    pass
+
+            return ""
 
     @staticmethod
     def clear_secret(profile_name: str, key: str) -> None:
         user = SecretStore._make_keyring_user(profile_name, key)
-        try:
-            _get_keyring().delete_password(SecretStore.SERVICE_NAME, user)
-        except Exception:
-            pass
+        with _secret_store_lock:
+            try:
+                _get_keyring().delete_password(SecretStore.SERVICE_NAME, user)
+            except Exception:
+                pass
 
     @staticmethod
     def copy_secrets(src_profile: str, dst_profile: str) -> bool:
@@ -196,6 +199,7 @@ def default_secrets_path(profile_name: str | None = None) -> Path:
 
 
 _atomic_write_lock = threading.Lock()
+_secret_store_lock = threading.RLock()
 
 
 def _atomic_write_text(path: Path, text: str, mode: int | None = None) -> None:

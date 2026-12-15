@@ -377,6 +377,7 @@ class PersistenceMixin:
         api_widget = self.inputs["config"]["api_key"]
         api_key = api_widget.text().strip()
         pending_keys = getattr(self, "_pending_secret_keys", set())
+        restored_api = False
         if "api_key" in pending_keys and not api_widget.isModified() and not api_key:
             existing_api, _ = _get_secret_with_source(
                 profile_name=prof_name,
@@ -389,6 +390,7 @@ class PersistenceMixin:
                 api_widget.blockSignals(True)
                 try:
                     api_widget.setText(existing_api)
+                    restored_api = True
                 finally:
                     api_widget.blockSignals(False)
         else:
@@ -424,6 +426,8 @@ class PersistenceMixin:
             self._network_monitor.set_server_url(server_url)
         self._update_secret_status()
         self._mark_server_details_clean()
+        if restored_api and hasattr(self, "update_status"):
+            self.update_status()
 
     def _save_pending_configuration(self, show_popup: bool = False) -> None:
         """Persist whichever configuration tracks are dirty."""
@@ -496,6 +500,7 @@ class PersistenceMixin:
         admin_widget = self.inputs["config"].get("admin_api_key")
         admin_key = admin_widget.text().strip() if admin_widget is not None else ""
         pending_keys = getattr(self, "_pending_secret_keys", set())
+        restored_admin = False
         if (
             admin_widget is not None
             and "admin_api_key" in pending_keys
@@ -513,6 +518,7 @@ class PersistenceMixin:
                 admin_widget.blockSignals(True)
                 try:
                     admin_widget.setText(existing_admin)
+                    restored_admin = True
                 finally:
                     admin_widget.blockSignals(False)
         else:
@@ -547,6 +553,8 @@ class PersistenceMixin:
         self._update_secret_status()
         self._mark_configuration_clean()
         self._mark_server_details_clean()
+        if restored_admin and hasattr(self, "update_status"):
+            self.update_status()
 
         # Also save monitor tab state
         self._save_monitor_state()
