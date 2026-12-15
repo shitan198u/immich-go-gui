@@ -694,14 +694,18 @@ def test_reset_unmaterialized_monitor_advanced_flags_persists_empty(
     gui, tmp_path, monkeypatch
 ):
     from core.monitor_config import MonitorConfig, MonitorConfigStore
+    from gui.mixins.layout import _LazyTabDict
 
     monkeypatch.setenv("IMMICH_GO_GUI_CONFIG", str(tmp_path / "config.toml"))
     cfg = MonitorConfig(advanced_state={"pause-jobs": {"enabled": True, "value": 1}})
     MonitorConfigStore.save(cfg, "default")
 
-    gui.adv_rows.pop("monitor", None)
-    gui.adv_rows.register_factory("monitor", lambda: {})
-    gui._pending_monitor_advanced_state = dict(cfg.advanced_state)
+    lazy_adv = _LazyTabDict()
+    lazy_adv.register_factory("monitor", lambda: {})
+    monkeypatch.setattr(gui, "adv_rows", lazy_adv)
+    monkeypatch.setattr(
+        gui, "_pending_monitor_advanced_state", dict(cfg.advanced_state)
+    )
 
     gui.reset_advanced_flags("monitor")
     assert gui._pending_monitor_advanced_state == {}
@@ -746,3 +750,24 @@ def test_secret_store_legacy_migration_thread_safe(monkeypatch):
 
     assert w_ok is True
     assert r_val in ("LEGACY_KEY", "NEW_KEY")
+    assert store["default:api_key"] == "NEW_KEY"
+    assert "immich_api_key" not in store
+
+
+def test_explicit_empty_api_key_save_prevents_legacy_resurrection(monkeypatch):
+    store: dict[str, str] = {"immich_api_key": "OLD_LEGACY"}
+
+    class _MockKeyring:
+        def get_password(self, _svc, user):
+            return store.get(user, "")
+
+        def set_password(self, _svc, user, val):
+            store[user] = val
+
+        def delete_password(self, _svc, user):
+            store.pop(user, None)
+
+    monkeypatch.setattr("core.config_manager._get_keyring", lambda: _MockKeyring())
+    assert SecretStore.set_secret("default", "api_key", "") is True
+    assert SecretStore.get_secret("default", "api_key") == ""
+    assert "immich_api_key" not in store

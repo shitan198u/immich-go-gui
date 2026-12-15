@@ -49,14 +49,29 @@ class SecretStore:
         return f"{profile_name}:{key}"
 
     @staticmethod
-    def set_secret(profile_name: str, key: str, value: str) -> bool:
+    def _set_secret_unlocked(
+        profile_name: str, key: str, value: str, *, clear_legacy: bool = True
+    ) -> bool:
         user = SecretStore._make_keyring_user(profile_name, key)
-        with _secret_store_lock:
+        try:
+            _get_keyring().set_password(SecretStore.SERVICE_NAME, user, value)
+        except Exception:
+            return False
+        if clear_legacy and profile_name == "default" and key == "api_key":
             try:
-                _get_keyring().set_password(SecretStore.SERVICE_NAME, user, value)
-                return True
+                _get_keyring().delete_password(
+                    SecretStore.SERVICE_NAME, "immich_api_key"
+                )
             except Exception:
-                return False
+                pass
+        return True
+
+    @staticmethod
+    def set_secret(profile_name: str, key: str, value: str) -> bool:
+        with _secret_store_lock:
+            return SecretStore._set_secret_unlocked(
+                profile_name, key, value, clear_legacy=True
+            )
 
     @staticmethod
     def get_secret(profile_name: str, key: str) -> str:
@@ -77,7 +92,9 @@ class SecretStore:
                     )
                     if legacy_val:
                         # Non-destructive migration
-                        if SecretStore.set_secret("default", "api_key", legacy_val):
+                        if SecretStore._set_secret_unlocked(
+                            "default", "api_key", legacy_val, clear_legacy=False
+                        ):
                             # Verify read back before deleting old key
                             verified = _get_keyring().get_password(
                                 SecretStore.SERVICE_NAME, user
@@ -103,6 +120,13 @@ class SecretStore:
                 _get_keyring().delete_password(SecretStore.SERVICE_NAME, user)
             except Exception:
                 pass
+            if profile_name == "default" and key == "api_key":
+                try:
+                    _get_keyring().delete_password(
+                        SecretStore.SERVICE_NAME, "immich_api_key"
+                    )
+                except Exception:
+                    pass
 
     @staticmethod
     def copy_secrets(src_profile: str, dst_profile: str) -> bool:

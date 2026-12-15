@@ -279,7 +279,8 @@ class PersistenceMixin:
         if applied_admin and hasattr(self, "_config_clean_snapshot"):
             self._config_clean_snapshot["admin_api_key"] = admin_api_key
 
-        self._update_secret_status(api_val=keyring_api_val)
+        if getattr(self, "_api_key_saved_in_gen", None) != gen:
+            self._update_secret_status(api_val=keyring_api_val)
         if hasattr(self, "update_status"):
             self.update_status()
 
@@ -424,6 +425,7 @@ class PersistenceMixin:
             self._network_monitor, "set_server_url"
         ):
             self._network_monitor.set_server_url(server_url)
+        self._api_key_saved_in_gen = getattr(self, "_secrets_load_gen", 0)
         self._update_secret_status()
         self._mark_server_details_clean()
         if restored_api and hasattr(self, "update_status"):
@@ -550,6 +552,7 @@ class PersistenceMixin:
                 msg,
                 QMessageBox.StandardButton.Ok,
             )
+        self._api_key_saved_in_gen = getattr(self, "_secrets_load_gen", 0)
         self._update_secret_status()
         self._mark_configuration_clean()
         self._mark_server_details_clean()
