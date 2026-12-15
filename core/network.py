@@ -5,8 +5,6 @@ Pure Python module, Qt-free.
 
 from dataclasses import dataclass
 
-import requests
-
 
 @dataclass
 class ConnectionTestResult:
@@ -36,6 +34,8 @@ def test_immich_connection(
 
     Does not leak or log the API key.
     """
+    import requests
+
     clean_url = normalize_server_url(server_url)
     if not clean_url:
         return ConnectionTestResult(ok=False, message="Server URL is empty")

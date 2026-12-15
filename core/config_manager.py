@@ -12,16 +12,22 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 
-import keyring
-import tomli_w
-
 from .models import AppConfig
 
 _log = logging.getLogger(__name__)
 
 
+def __getattr__(name: str):
+    if name == "keyring":
+        import keyring as _keyring
+
+        globals()["keyring"] = _keyring
+        return _keyring
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+
+
 def _get_keyring():
-    return keyring
+    return sys.modules[__name__].keyring
 
 
 @dataclass
@@ -351,6 +357,8 @@ def save_config(
         },
     }
 
+    import tomli_w
+
     text = tomli_w.dumps(data)
     _atomic_write_text(path, text, mode=0o644)
 
@@ -382,6 +390,8 @@ def save_server_url(
     data["server"] = server
     data["schema_version"] = 3
 
+    import tomli_w
+
     text = tomli_w.dumps(data)
     _atomic_write_text(path, text, mode=0o644)
 
@@ -407,6 +417,8 @@ def save_secrets(secrets: dict, path: Path | None = None) -> None:
     """Saves plaintext secrets to secrets.toml with 0600 permissions."""
     if path is None:
         path = default_secrets_path()
+
+    import tomli_w
 
     text = tomli_w.dumps(secrets)
     _atomic_write_text(path, text, mode=0o600)

@@ -11,14 +11,9 @@ import platform
 import re
 import subprocess
 import sys
-import tarfile
-import zipfile
 from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import Path
-
-import requests
-from packaging.version import InvalidVersion, Version
 
 from .models import (
     BinaryStatus,
@@ -93,6 +88,8 @@ def parse_version_output(text: str) -> str:
 
 def get_version_support(version: str) -> VersionSupport:
     """Return support classification for a given version string."""
+    from packaging.version import InvalidVersion, Version
+
     cleaned = clean_version(version)
     if not cleaned:
         return VersionSupport.UNKNOWN
@@ -337,6 +334,8 @@ class BinaryManager:
 
     def get_latest_version(self) -> str | None:
         """Fetch latest release tag from GitHub."""
+        import requests
+
         try:
             url = "https://api.github.com/repos/simulot/immich-go/releases/latest"
             res = requests.get(url, timeout=15)
@@ -349,6 +348,8 @@ class BinaryManager:
 
     def get_release_notes(self, version: str) -> str:
         """Fetch release notes for a given version tag."""
+        import requests
+
         try:
             url = f"https://api.github.com/repos/simulot/immich-go/releases/tags/v{clean_version(version)}"
             res = requests.get(url, timeout=15)
@@ -403,6 +404,8 @@ class BinaryManager:
         release_notes: str = "",
     ) -> UpdateDecision:
         """Evaluates whether an update to latest_version should be allowed."""
+        from packaging.version import InvalidVersion, Version
+
         latest_clean = clean_version(latest_version)
         current_clean = clean_version(current_version)
 
@@ -475,6 +478,8 @@ class BinaryManager:
 
     def _fetch_release_json(self, version: str) -> dict | None:
         """Fetch GitHub release metadata JSON for a version tag."""
+        import requests
+
         clean_v = clean_version(version)
         if not clean_v:
             return None
@@ -505,6 +510,8 @@ class BinaryManager:
 
     def fetch_checksums(self, version: str) -> dict[str, str]:
         """Fetch and parse checksums.txt for a release version."""
+        import requests
+
         url = self.get_checksums_url(version)
         if not url:
             return {}
@@ -610,6 +617,11 @@ class BinaryManager:
         Uses temporary files for download and extraction, running verify_extracted_binary()
         before performing an atomic replacement. Returns (success, message).
         """
+        import tarfile
+        import zipfile
+
+        import requests
+
         clean_v = clean_version(version)
         if not clean_v:
             return False, "Invalid version tag"
