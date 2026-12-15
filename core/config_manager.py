@@ -7,6 +7,8 @@ and plaintext secrets.toml) without PySide6 or Qt dependencies.
 import logging
 import os
 import sys
+import threading
+import time
 import tomllib
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -193,34 +195,45 @@ def default_secrets_path(profile_name: str | None = None) -> Path:
     return profile_secrets_path(target_profile)
 
 
+_atomic_write_lock = threading.Lock()
+
+
 def _atomic_write_text(path: Path, text: str, mode: int | None = None) -> None:
     """Atomically writes text to path and optionally sets POSIX permissions."""
     import tempfile
 
-    path.parent.mkdir(parents=True, exist_ok=True)
-    fd, tmp_name = tempfile.mkstemp(
-        dir=path.parent,
-        prefix=f".{path.name}.",
-        suffix=".tmp",
-    )
-    tmp = Path(tmp_name)
-    try:
-        with os.fdopen(fd, "w", encoding="utf-8") as handle:
-            handle.write(text)
+    with _atomic_write_lock:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        fd, tmp_name = tempfile.mkstemp(
+            dir=path.parent,
+            prefix=f".{path.name}.",
+            suffix=".tmp",
+        )
+        tmp = Path(tmp_name)
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8") as handle:
+                handle.write(text)
 
-        if mode is not None and os.name == "posix":
+            if mode is not None and os.name == "posix":
+                try:
+                    os.chmod(tmp, mode)
+                except OSError:
+                    pass
+
+            for attempt in range(5):
+                try:
+                    os.replace(tmp, path)
+                    break
+                except PermissionError:
+                    if sys.platform != "win32" or attempt == 4:
+                        raise
+                    time.sleep(0.015 * (attempt + 1))
+        except BaseException:
             try:
-                os.chmod(tmp, mode)
+                tmp.unlink(missing_ok=True)
             except OSError:
                 pass
-
-        os.replace(tmp, path)
-    except BaseException:
-        try:
-            tmp.unlink(missing_ok=True)
-        except OSError:
-            pass
-        raise
+            raise
 
 
 def _quarantine_corrupt_file(path: Path) -> None:
@@ -439,19 +452,19 @@ def save_secrets(secrets: dict, path: Path | None = None) -> None:
     _atomic_write_text(path, text, mode=0o600)
 
 
-def get_secret_with_fallback(
+def _get_secret_with_source(
     profile_name: str = "default",
     key: str = "api_key",
     provider: str = "keyring",
     secrets_path: Path | None = None,
-) -> str:
-    """Resolves secret using environment overrides and provider settings."""
+) -> tuple[str, str]:
+    """Resolves secret value along with its provenance ('env', 'keyring', 'config', 'none')."""
     env_var = (
         "IMMICH_GO_GUI_API_KEY" if key == "api_key" else "IMMICH_GO_GUI_ADMIN_API_KEY"
     )
     env_val = os.environ.get(env_var, "").strip()
     if env_val:
-        return env_val
+        return env_val, "env"
 
     target_secrets_path = (
         secrets_path if secrets_path is not None else default_secrets_path(profile_name)
@@ -460,14 +473,32 @@ def get_secret_with_fallback(
         secrets = load_secrets(target_secrets_path)
         val = str(secrets.get(key, "")).strip()
         if val:
-            return val
-        return SecretStore.get_secret(profile_name, key)
-    else:  # keyring provider
-        val = SecretStore.get_secret(profile_name, key)
-        if val:
-            return val
-        secrets = load_secrets(target_secrets_path)
-        return str(secrets.get(key, "")).strip()
+            return val, "config"
+        kr_val = SecretStore.get_secret(profile_name, key)
+        return (kr_val, "keyring") if kr_val else ("", "none")
+
+    val = SecretStore.get_secret(profile_name, key)
+    if val:
+        return val, "keyring"
+    secrets = load_secrets(target_secrets_path)
+    file_val = str(secrets.get(key, "")).strip()
+    return (file_val, "config") if file_val else ("", "none")
+
+
+def get_secret_with_fallback(
+    profile_name: str = "default",
+    key: str = "api_key",
+    provider: str = "keyring",
+    secrets_path: Path | None = None,
+) -> str:
+    """Resolves secret using environment overrides and provider settings."""
+    val, _source = _get_secret_with_source(
+        profile_name=profile_name,
+        key=key,
+        provider=provider,
+        secrets_path=secrets_path,
+    )
+    return val
 
 
 def save_secret_with_fallback(
@@ -523,10 +554,11 @@ def get_api_key(config: AppConfig | None = None) -> str:
 def clear_api_key(config: AppConfig | None = None) -> None:
     """Clears API key (backwards-compatible wrapper)."""
     SecretStore.clear_secret("default", "api_key")
-    secrets = load_secrets()
+    secrets_path = default_secrets_path("default")
+    secrets = load_secrets(secrets_path)
     if "api_key" in secrets:
         secrets.pop("api_key", None)
-        save_secrets(secrets)
+        save_secrets(secrets, secrets_path)
 
 
 def set_api_key(value: str, config: AppConfig) -> SecretSaveResult:

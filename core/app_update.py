@@ -67,13 +67,13 @@ class GuiReleaseInfo:
 
 def get_latest_gui_release() -> GuiReleaseInfo | None:
     """Fetch the latest stable GUI release from GitHub (/releases/latest)."""
-    req = globals().get("requests")
-    if req is None:
-        import requests as req
-
-        globals()["requests"] = req
-
     try:
+        req = globals().get("requests")
+        if req is None:
+            import requests as req
+
+            globals()["requests"] = req
+
         res = req.get(LATEST_RELEASE_URL, timeout=15)
         res.raise_for_status()
         data = res.json()

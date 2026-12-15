@@ -542,11 +542,11 @@ def test_concurrent_atomic_write_text_and_ensure_default_profile(tmp_path, monke
     from core.config_manager import _atomic_write_text
     from core.profile_manager import clear_profiles_cache, ensure_default_profile
 
-    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "xdg"))
-    monkeypatch.delenv("IMMICH_GO_GUI_CONFIG", raising=False)
+    cfg_dir = tmp_path / "cfg"
+    monkeypatch.setenv("IMMICH_GO_GUI_CONFIG", str(cfg_dir / "config.toml"))
     clear_profiles_cache()
 
-    target = tmp_path / "xdg" / "immich-go-gui" / "profiles.toml"
+    target = cfg_dir / "profiles.toml"
 
     def _worker(worker_id: int) -> None:
         for idx in range(25):
@@ -564,3 +564,125 @@ def test_concurrent_atomic_write_text_and_ensure_default_profile(tmp_path, monke
 
     assert target.is_file()
     assert not list((tmp_path).rglob("*.tmp"))
+
+
+def test_async_secrets_completion_preserves_intervening_edits_and_pending_creds(
+    gui, tmp_path, monkeypatch
+):
+    from unittest.mock import MagicMock
+
+    from core.models import AppConfig
+
+    cfg = AppConfig(secrets_provider="keyring")
+    saved: list[tuple[str, str]] = []
+
+    monkeypatch.setattr("gui.mixins.persistence.load_config", lambda **_: cfg)
+    monkeypatch.setattr(
+        "gui.mixins.persistence.default_config_path",
+        lambda *_: tmp_path / "config.toml",
+    )
+    monkeypatch.setattr("gui.mixins.persistence.save_config", lambda *_, **__: None)
+    monkeypatch.setattr("gui.mixins.persistence.save_server_url", lambda *_, **__: None)
+    monkeypatch.setattr(
+        "gui.mixins.persistence.QThreadPool.globalInstance",
+        lambda: MagicMock(),
+    )
+    monkeypatch.setattr(
+        "gui.mixins.persistence._get_secret_with_source",
+        lambda **kw: (
+            ("stored-api", "keyring")
+            if kw.get("key") == "api_key"
+            else ("stored-admin", "keyring")
+        ),
+    )
+    monkeypatch.setattr(
+        "gui.mixins.persistence.save_secret_with_fallback",
+        lambda **kw: (
+            saved.append((kw["key"], kw["value"])),
+            MagicMock(message=""),
+        )[1],
+    )
+
+    gui.inputs["config"]["api_key"].setText("")
+    gui.inputs["config"]["api_key"].setModified(False)
+    gui.inputs["config"]["admin_api_key"].setText("")
+    gui.inputs["config"]["admin_api_key"].setModified(False)
+
+    gui.load_configuration(async_secrets=True)
+    # User edits server URL while startup secrets are still pending.
+    gui.inputs["config"]["server"].setText("https://edited.example.com")
+    # Late async arrival populates credentials without marking server edit clean.
+    gui._on_startup_secrets_loaded(
+        gui._secrets_load_gen,
+        "default",
+        "stored-api",
+        "stored-admin",
+        "stored-api",
+        True,
+    )
+    assert gui.has_unsaved_server_details() is True
+
+    # Also verify saving while pending does not clobber stored secrets with empty strings.
+    gui.inputs["config"]["api_key"].setText("")
+    gui.inputs["config"]["api_key"].setModified(False)
+    gui.inputs["config"]["admin_api_key"].setText("")
+    gui.inputs["config"]["admin_api_key"].setModified(False)
+    gui.load_configuration(async_secrets=True)
+    gui.save_server_details(show_popup=False)
+    gui.save_configuration(show_popup=False)
+    assert ("api_key", "stored-api") in saved
+    assert ("admin_api_key", "stored-admin") in saved
+
+
+def test_clear_api_key_uses_default_profile_path(tmp_path, monkeypatch):
+    from core.config_manager import clear_api_key, get_api_key, set_api_key
+    from core.models import AppConfig
+    from core.profile_manager import (
+        clear_profiles_cache,
+        create_profile,
+        set_active_profile_name,
+    )
+
+    monkeypatch.setenv("IMMICH_GO_GUI_CONFIG", str(tmp_path / "config.toml"))
+    clear_profiles_cache()
+    create_profile("work")
+    set_active_profile_name("work")
+
+    monkeypatch.setattr(SecretStore, "set_secret", staticmethod(lambda *_: False))
+    monkeypatch.setattr(SecretStore, "get_secret", staticmethod(lambda *_: ""))
+    monkeypatch.setattr(SecretStore, "clear_secret", staticmethod(lambda *_: None))
+
+    cfg = AppConfig(secrets_provider="config")
+    set_api_key("my-default-key", cfg)
+    assert get_api_key(cfg) == "my-default-key"
+    clear_api_key(cfg)
+    assert get_api_key(cfg) == ""
+
+
+def test_ensure_default_profile_cache_not_poisoned_on_save_failure(
+    tmp_path, monkeypatch
+):
+    from core import profile_manager as pm
+
+    monkeypatch.setenv("IMMICH_GO_GUI_CONFIG", str(tmp_path / "config.toml"))
+    pm.clear_profiles_cache()
+    idx_path = pm.global_profiles_path()
+    idx_path.parent.mkdir(parents=True, exist_ok=True)
+    # Existing incomplete index lacking default profile and schema_version.
+    idx_path.write_text('active_profile = "work"\n', encoding="utf-8")
+
+    orig_save = pm._save_profiles_index
+
+    def fail_once(data):
+        raise OSError("disk full")
+
+    monkeypatch.setattr(pm, "_save_profiles_index", fail_once)
+    with pytest.raises(OSError, match="disk full"):
+        pm.ensure_default_profile()
+
+    monkeypatch.setattr(pm, "_save_profiles_index", orig_save)
+    pm.ensure_default_profile()
+    assert "default" in [p.name for p in pm.list_profiles()]
+    disk_data = pm._load_profiles_index()
+    assert disk_data.get("schema_version") == 1
+    assert any(p.get("name") == "default" for p in disk_data.get("profiles", []))

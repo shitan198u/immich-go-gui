@@ -109,6 +109,13 @@ class TrayManager:
         if hasattr(self._window, "_save_monitor_state"):
             self._window._save_monitor_state()
 
+    def _refresh_tray_availability(self) -> None:
+        self.tray_available = bool(
+            QSystemTrayIcon.isSystemTrayAvailable()
+            and self._app_icon is not None
+            and not self._app_icon.isNull()
+        )
+
     def update_icon_style(
         self, style: str = "colorful", active_theme: str | None = None
     ) -> None:
@@ -119,6 +126,7 @@ class TrayManager:
         if style == "colorful":
             key: tuple[str, str | None] = ("colorful", None)
             if getattr(self, "_applied_tray_icon_key", None) == key:
+                self._refresh_tray_availability()
                 return
             icon = self._resolve_icon(self._app_icon_path, self._fallback_icon_path)
         else:
@@ -132,6 +140,7 @@ class TrayManager:
                 theme = active_theme or detect_system_theme()
             key = (style, theme)
             if getattr(self, "_applied_tray_icon_key", None) == key:
+                self._refresh_tray_availability()
                 return
             icon = load_themed_icon("app-monochrome", theme)
             if not icon or icon.isNull():
@@ -142,11 +151,7 @@ class TrayManager:
             self._app_icon = icon
             self._tray.setIcon(icon)
 
-        self.tray_available = bool(
-            QSystemTrayIcon.isSystemTrayAvailable()
-            and self._app_icon is not None
-            and not self._app_icon.isNull()
-        )
+        self._refresh_tray_availability()
 
     @staticmethod
     def _resolve_icon(app_icon_path: str, fallback_icon_path: str) -> QIcon | None:

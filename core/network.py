@@ -34,14 +34,19 @@ def test_immich_connection(
 
     Does not leak or log the API key.
     """
-    import requests
-
     clean_url = normalize_server_url(server_url)
     if not clean_url:
         return ConnectionTestResult(ok=False, message="Server URL is empty")
 
     if not api_key:
         return ConnectionTestResult(ok=False, message="API key is empty")
+
+    try:
+        import requests
+    except Exception as exc:
+        return ConnectionTestResult(
+            ok=False, message=f"Failed to load HTTP client: {exc}"
+        )
 
     target_endpoint = f"{clean_url}/api/server/about"
     headers = {

@@ -253,12 +253,14 @@ def migrate_single_config_to_default() -> None:
 
 def ensure_default_profile() -> None:
     """Ensures at least the default profile directory and profiles.toml index exist."""
+    import copy
+
     with _profiles_lock:
         migrate_single_config_to_default()
 
         idx_path = global_profiles_path()
         dirty = not idx_path.exists()
-        idx_data = _load_profiles_index()
+        idx_data = copy.deepcopy(_load_profiles_index())
         p_list = idx_data.get("profiles", [])
 
         has_default = any(

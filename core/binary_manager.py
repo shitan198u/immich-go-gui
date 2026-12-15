@@ -334,9 +334,9 @@ class BinaryManager:
 
     def get_latest_version(self) -> str | None:
         """Fetch latest release tag from GitHub."""
-        import requests
-
         try:
+            import requests
+
             url = "https://api.github.com/repos/simulot/immich-go/releases/latest"
             res = requests.get(url, timeout=15)
             res.raise_for_status()
@@ -348,9 +348,9 @@ class BinaryManager:
 
     def get_release_notes(self, version: str) -> str:
         """Fetch release notes for a given version tag."""
-        import requests
-
         try:
+            import requests
+
             url = f"https://api.github.com/repos/simulot/immich-go/releases/tags/v{clean_version(version)}"
             res = requests.get(url, timeout=15)
             if res.status_code == 404:
@@ -478,7 +478,10 @@ class BinaryManager:
 
     def _fetch_release_json(self, version: str) -> dict | None:
         """Fetch GitHub release metadata JSON for a version tag."""
-        import requests
+        try:
+            import requests
+        except Exception:
+            return None
 
         clean_v = clean_version(version)
         if not clean_v:
@@ -510,12 +513,12 @@ class BinaryManager:
 
     def fetch_checksums(self, version: str) -> dict[str, str]:
         """Fetch and parse checksums.txt for a release version."""
-        import requests
-
         url = self.get_checksums_url(version)
         if not url:
             return {}
         try:
+            import requests
+
             res = requests.get(url, timeout=15)
             res.raise_for_status()
             checksums: dict[str, str] = {}
@@ -617,11 +620,6 @@ class BinaryManager:
         Uses temporary files for download and extraction, running verify_extracted_binary()
         before performing an atomic replacement. Returns (success, message).
         """
-        import tarfile
-        import zipfile
-
-        import requests
-
         clean_v = clean_version(version)
         if not clean_v:
             return False, "Invalid version tag"
@@ -637,6 +635,11 @@ class BinaryManager:
         temp_bin = binary_path + ".tmp"
 
         try:
+            import tarfile
+            import zipfile
+
+            import requests
+
             url = self.get_release_asset_url(clean_v)
             if not url:
                 return False, f"Could not determine download URL for v{clean_v}"
