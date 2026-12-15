@@ -195,17 +195,32 @@ def default_secrets_path(profile_name: str | None = None) -> Path:
 
 def _atomic_write_text(path: Path, text: str, mode: int | None = None) -> None:
     """Atomically writes text to path and optionally sets POSIX permissions."""
-    path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_suffix(path.suffix + ".tmp")
-    tmp.write_text(text, encoding="utf-8")
+    import tempfile
 
-    if mode is not None and os.name == "posix":
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp_name = tempfile.mkstemp(
+        dir=path.parent,
+        prefix=f".{path.name}.",
+        suffix=".tmp",
+    )
+    tmp = Path(tmp_name)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as handle:
+            handle.write(text)
+
+        if mode is not None and os.name == "posix":
+            try:
+                os.chmod(tmp, mode)
+            except OSError:
+                pass
+
+        os.replace(tmp, path)
+    except BaseException:
         try:
-            os.chmod(tmp, mode)
+            tmp.unlink(missing_ok=True)
         except OSError:
             pass
-
-    os.replace(tmp, path)
+        raise
 
 
 def _quarantine_corrupt_file(path: Path) -> None:
@@ -438,8 +453,11 @@ def get_secret_with_fallback(
     if env_val:
         return env_val
 
+    target_secrets_path = (
+        secrets_path if secrets_path is not None else default_secrets_path(profile_name)
+    )
     if provider == "config":
-        secrets = load_secrets(secrets_path)
+        secrets = load_secrets(target_secrets_path)
         val = str(secrets.get(key, "")).strip()
         if val:
             return val
@@ -448,7 +466,7 @@ def get_secret_with_fallback(
         val = SecretStore.get_secret(profile_name, key)
         if val:
             return val
-        secrets = load_secrets(secrets_path)
+        secrets = load_secrets(target_secrets_path)
         return str(secrets.get(key, "")).strip()
 
 
@@ -461,6 +479,9 @@ def save_secret_with_fallback(
 ) -> SecretSaveResult:
     """Saves secret according to provider preference with keyring write failure fallback."""
     value = value.strip()
+    target_secrets_path = (
+        secrets_path if secrets_path is not None else default_secrets_path(profile_name)
+    )
 
     if provider == "keyring":
         if SecretStore.set_secret(profile_name, key, value):
@@ -468,25 +489,25 @@ def save_secret_with_fallback(
             read_back = SecretStore.get_secret(profile_name, key)
             if read_back == value:
                 # Clear local file secret if present
-                secrets = load_secrets(secrets_path)
+                secrets = load_secrets(target_secrets_path)
                 if key in secrets:
                     secrets.pop(key, None)
-                    save_secrets(secrets, secrets_path)
+                    save_secrets(secrets, target_secrets_path)
                 return SecretSaveResult(ok=True, provider_used="keyring")
 
         # Keyring write failed or failed verification -> Fallback to file
-        secrets = load_secrets(secrets_path)
+        secrets = load_secrets(target_secrets_path)
         secrets[key] = value
-        save_secrets(secrets, secrets_path)
+        save_secrets(secrets, target_secrets_path)
         return SecretSaveResult(
             ok=True,
             provider_used="config",
             message="OS keyring is unavailable. Secret was saved to local secrets file instead.",
         )
     else:  # provider == "config"
-        secrets = load_secrets(secrets_path)
+        secrets = load_secrets(target_secrets_path)
         secrets[key] = value
-        save_secrets(secrets, secrets_path)
+        save_secrets(secrets, target_secrets_path)
         SecretStore.clear_secret(profile_name, key)
         return SecretSaveResult(ok=True, provider_used="config")
 

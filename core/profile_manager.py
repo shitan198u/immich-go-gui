@@ -7,6 +7,7 @@ import logging
 import os
 import re
 import shutil
+import threading
 import tomllib
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -93,55 +94,61 @@ def validate_profile_name(
     return True, None
 
 
+_profiles_lock = threading.RLock()
 _profiles_cache: dict | None = None
 _profiles_cache_path: Path | None = None
 
 
 def _load_profiles_index() -> dict:
     global _profiles_cache, _profiles_cache_path
-    idx_path = global_profiles_path()
-    if _profiles_cache is not None and _profiles_cache_path == idx_path:
-        return _profiles_cache
-    if not idx_path.exists():
-        _profiles_cache = {}
+    with _profiles_lock:
+        idx_path = global_profiles_path()
+        if _profiles_cache is not None and _profiles_cache_path == idx_path:
+            return _profiles_cache
+        if not idx_path.exists():
+            _profiles_cache = {}
+            _profiles_cache_path = idx_path
+            return _profiles_cache
+        try:
+            content = idx_path.read_text(encoding="utf-8")
+            _profiles_cache = tomllib.loads(content)
+        except Exception as exc:
+            import logging
+
+            logging.getLogger(__name__).warning(
+                "Failed to parse profiles index %s: %s",
+                idx_path,
+                exc,
+            )
+            stamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ")
+            try:
+                corrupt_path = idx_path.with_suffix(
+                    idx_path.suffix + f".corrupt-{stamp}"
+                )
+                idx_path.rename(corrupt_path)
+            except OSError:
+                pass
+            _profiles_cache = {}
         _profiles_cache_path = idx_path
         return _profiles_cache
-    try:
-        content = idx_path.read_text(encoding="utf-8")
-        _profiles_cache = tomllib.loads(content)
-    except Exception as exc:
-        import logging
-
-        logging.getLogger(__name__).warning(
-            "Failed to parse profiles index %s: %s",
-            idx_path,
-            exc,
-        )
-        stamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ")
-        try:
-            corrupt_path = idx_path.with_suffix(idx_path.suffix + f".corrupt-{stamp}")
-            idx_path.rename(corrupt_path)
-        except OSError:
-            pass
-        _profiles_cache = {}
-    _profiles_cache_path = idx_path
-    return _profiles_cache
 
 
 def _save_profiles_index(data: dict) -> None:
     global _profiles_cache, _profiles_cache_path
-    text = tomli_w.dumps(data)
-    idx_path = global_profiles_path()
-    _atomic_write_text(idx_path, text, mode=0o644)
-    _profiles_cache = data
-    _profiles_cache_path = idx_path
+    with _profiles_lock:
+        text = tomli_w.dumps(data)
+        idx_path = global_profiles_path()
+        _atomic_write_text(idx_path, text, mode=0o644)
+        _profiles_cache = data
+        _profiles_cache_path = idx_path
 
 
 def clear_profiles_cache() -> None:
     """Test helper / forced reload."""
     global _profiles_cache, _profiles_cache_path
-    _profiles_cache = None
-    _profiles_cache_path = None
+    with _profiles_lock:
+        _profiles_cache = None
+        _profiles_cache_path = None
 
 
 def _migrate_legacy_config_file(
@@ -246,26 +253,35 @@ def migrate_single_config_to_default() -> None:
 
 def ensure_default_profile() -> None:
     """Ensures at least the default profile directory and profiles.toml index exist."""
-    migrate_single_config_to_default()
+    with _profiles_lock:
+        migrate_single_config_to_default()
 
-    idx_data = _load_profiles_index()
-    p_list = idx_data.get("profiles", [])
+        idx_path = global_profiles_path()
+        dirty = not idx_path.exists()
+        idx_data = _load_profiles_index()
+        p_list = idx_data.get("profiles", [])
 
-    has_default = any(p.get("name") == "default" for p in p_list if isinstance(p, dict))
-    if not has_default:
-        now_iso = datetime.now(UTC).isoformat()
-        p_list.append({"name": "default", "created_at": now_iso})
-        idx_data["profiles"] = p_list
+        has_default = any(
+            p.get("name") == "default" for p in p_list if isinstance(p, dict)
+        )
+        if not has_default:
+            now_iso = datetime.now(UTC).isoformat()
+            p_list.append({"name": "default", "created_at": now_iso})
+            idx_data["profiles"] = p_list
+            dirty = True
 
-    if not idx_data.get("active_profile"):
-        idx_data["active_profile"] = "default"
-    if "schema_version" not in idx_data:
-        idx_data["schema_version"] = 1
+        if not idx_data.get("active_profile"):
+            idx_data["active_profile"] = "default"
+            dirty = True
+        if "schema_version" not in idx_data:
+            idx_data["schema_version"] = 1
+            dirty = True
 
-    _save_profiles_index(idx_data)
+        if dirty:
+            _save_profiles_index(idx_data)
 
-    def_dir = profile_dir("default")
-    def_dir.mkdir(parents=True, exist_ok=True)
+        def_dir = profile_dir("default")
+        def_dir.mkdir(parents=True, exist_ok=True)
 
 
 def active_profile_name() -> str:

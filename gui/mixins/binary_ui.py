@@ -29,14 +29,26 @@ class _BinaryVersionSignals(QObject):
 
 
 class _BinaryVersionTask(QRunnable):
-    def __init__(self, manager, signals: _BinaryVersionSignals) -> None:
+    def __init__(
+        self, manager, signals: _BinaryVersionSignals, is_closing_fn=None
+    ) -> None:
         super().__init__()
         self._manager = manager
         self._signals = signals
+        self._is_closing_fn = is_closing_fn
+
+    def _is_closing(self) -> bool:
+        return bool(self._is_closing_fn is not None and self._is_closing_fn())
 
     def run(self) -> None:
+        if self._is_closing():
+            return
         status = self._manager.check_binary()
+        if self._is_closing():
+            return
         binary_path = self._manager.resolve_binary_path()
+        if self._is_closing():
+            return
         try:
             self._signals.finished.emit(status, binary_path)
         except RuntimeError:
@@ -109,7 +121,11 @@ class BinaryUIMixin:
                 self._on_binary_version_checked
             )
         QThreadPool.globalInstance().start(
-            _BinaryVersionTask(self.binary_manager, self._binary_version_signals)
+            _BinaryVersionTask(
+                self.binary_manager,
+                self._binary_version_signals,
+                is_closing_fn=lambda: getattr(self, "_is_closing", False),
+            )
         )
 
     def _on_binary_version_checked(self, status, binary_path: str) -> None:

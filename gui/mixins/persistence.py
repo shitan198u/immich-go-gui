@@ -1,3 +1,4 @@
+from pathlib import Path
 from typing import cast
 
 from PySide6.QtCore import QObject, QRunnable, QThreadPool, Signal
@@ -8,6 +9,7 @@ from core import (
     SecretStore,
     default_config_dir,
     default_config_path,
+    default_secrets_path,
     get_config_load_warning,
     get_secret_with_fallback,
     load_config,
@@ -30,25 +32,42 @@ class _StartupSecretsTask(QRunnable):
         profile_name: str,
         probe_fn,
         signals: _StartupSecretsSignals,
+        secrets_path: Path | None = None,
+        is_closing_fn=None,
     ) -> None:
         super().__init__()
         self._gen = gen
         self._profile_name = profile_name
         self._probe_fn = probe_fn
         self._signals = signals
+        self._secrets_path = secrets_path
+        self._is_closing_fn = is_closing_fn
+
+    def _is_closing(self) -> bool:
+        return bool(self._is_closing_fn is not None and self._is_closing_fn())
 
     def run(self) -> None:
+        if self._is_closing():
+            return
         api_key = get_secret_with_fallback(
             profile_name=self._profile_name,
             key="api_key",
             provider="keyring",
+            secrets_path=self._secrets_path,
         )
+        if self._is_closing():
+            return
         admin_api_key = get_secret_with_fallback(
             profile_name=self._profile_name,
             key="admin_api_key",
             provider="keyring",
+            secrets_path=self._secrets_path,
         )
+        if self._is_closing():
+            return
         keyring_ok = bool(api_key or admin_api_key) or bool(self._probe_fn())
+        if self._is_closing():
+            return
         try:
             self._signals.finished.emit(
                 self._gen,
@@ -101,12 +120,15 @@ class PersistenceMixin:
                 self._startup_secrets_signals.finished.connect(
                     self._on_startup_secrets_loaded
                 )
+            secrets_path = default_secrets_path(prof_name)
             QThreadPool.globalInstance().start(
                 _StartupSecretsTask(
                     self._secrets_load_gen,
                     prof_name,
                     self._probe_keyring,
                     self._startup_secrets_signals,
+                    secrets_path=secrets_path,
+                    is_closing_fn=lambda: getattr(self, "_is_closing", False),
                 )
             )
             loaded_api_key = ""

@@ -534,3 +534,33 @@ def test_linux_xdg_save_configuration_roundtrip(qapp, tmp_path, monkeypatch):
 
     cfg_path = profile_config_path("default")
     assert load_config(cfg_path).server_url == "http://linux-save-config:2283"
+
+
+def test_concurrent_atomic_write_text_and_ensure_default_profile(tmp_path, monkeypatch):
+    import concurrent.futures
+
+    from core.config_manager import _atomic_write_text
+    from core.profile_manager import clear_profiles_cache, ensure_default_profile
+
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "xdg"))
+    monkeypatch.delenv("IMMICH_GO_GUI_CONFIG", raising=False)
+    clear_profiles_cache()
+
+    target = tmp_path / "xdg" / "immich-go-gui" / "profiles.toml"
+
+    def _worker(worker_id: int) -> None:
+        for idx in range(25):
+            ensure_default_profile()
+            if idx % 2 == 0:
+                _atomic_write_text(
+                    tmp_path / "shared.txt",
+                    f"worker={worker_id} iter={idx}\n",
+                )
+
+    with concurrent.futures.ThreadPoolExecutor(max_workers=4) as pool:
+        futures = [pool.submit(_worker, i) for i in range(4)]
+        for fut in futures:
+            fut.result()
+
+    assert target.is_file()
+    assert not list((tmp_path).rglob("*.tmp"))
