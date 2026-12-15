@@ -68,7 +68,7 @@ Pre-built desktop apps are available for all platforms — no Python or dependen
 |----------|---------|
 | 🪟 Windows | `Immich-Go-GUI-{VERSION}-Windows-x86_64-Setup.exe` (or Portable `.zip`) |
 | 🍎 macOS | `Immich-Go-GUI-{VERSION}-macOS-arm64.dmg` (Apple Silicon) |
-| 🐧 Linux | `Immich-Go-GUI-{VERSION}-Linux-x86_64.AppImage` · `.deb` · `.rpm` · `.tar.gz` |
+| 🐧 Linux | `Immich-Go-GUI-{VERSION}-x86_64.AppImage` · `Linux-x86_64` `.deb` / `.rpm` / `.tar.gz` |
 
 > **Windows antivirus note:** Defender or VirusTotal may flag the unsigned Nuitka build (`Trojan:Win32/Wacatac.B!ml`). This is a common **false positive**. Always download from [official GitHub Releases](https://github.com/shitan198u/immich-go-gui/releases/latest).
 

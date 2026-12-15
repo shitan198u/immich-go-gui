@@ -98,7 +98,7 @@ def test_linux_desktop_file_validity():
 
 
 def test_linux_appdata_xml_validity():
-    """Verify packaging/linux/immich-go-gui.appdata.xml is well-formed XML with valid ID."""
+    """Verify packaging/linux/immich-go-gui.appdata.xml is well-formed XML with reverse-DNS ID."""
     appdata_path = LINUX_PKG_ROOT / "immich-go-gui.appdata.xml"
     assert appdata_path.is_file(), f"Missing {appdata_path}"
 
@@ -107,7 +107,9 @@ def test_linux_appdata_xml_validity():
     root = tree.getroot()
     assert root.tag == "component"
     id_elem = root.find("id")
-    assert id_elem is not None and id_elem.text, "Missing or empty <id> in appdata.xml"
+    assert id_elem is not None and id_elem.text == "io.github.shitan198u.immich-go-gui"
+    dev_elem = root.find("developer")
+    assert dev_elem is not None and dev_elem.get("id") == "io.github.shitan198u"
 
 
 def test_nfpm_yaml_version_variable():
@@ -173,7 +175,7 @@ def test_nfpm_yaml_contents_include_metainfo_and_licenses():
         "/usr/share/pixmaps/immich-go-gui.png",
         "/usr/share/icons/hicolor/512x512/apps/immich-go-gui.png",
         "/usr/share/applications/immich-go-gui.desktop",
-        "/usr/share/metainfo/immich-go-gui.metainfo.xml",
+        "/usr/share/metainfo/io.github.shitan198u.immich-go-gui.metainfo.xml",
         "/usr/share/doc/immich-go-gui/copyright",
         "/usr/share/licenses/immich-go-gui/LICENSE",
     ]
@@ -191,7 +193,7 @@ def test_linux_metainfo_xml_validity_and_completeness():
     assert root.tag == "component"
 
     id_elem = root.find("id")
-    assert id_elem is not None and id_elem.text == "immich-go-gui"
+    assert id_elem is not None and id_elem.text == "io.github.shitan198u.immich-go-gui"
 
     name_elem = root.find("name")
     assert name_elem is not None and name_elem.text == "Immich-Go GUI"
@@ -207,11 +209,70 @@ def test_linux_metainfo_xml_validity_and_completeness():
 
     dev_elem = root.find("developer")
     assert dev_elem is not None, "Missing <developer> element in metainfo.xml"
+    assert dev_elem.get("id") == "io.github.shitan198u"
     dev_name = dev_elem.find("name")
     assert dev_name is not None and dev_name.text, "Missing developer <name>"
 
     launchable = root.find("launchable")
     assert launchable is not None and launchable.text == "immich-go-gui.desktop"
+
+
+def test_linux_desktop_single_main_category():
+    """Ensure .desktop file specifies a single FreeDesktop main category."""
+    desktop_path = LINUX_PKG_ROOT / "immich-go-gui.desktop"
+    content = desktop_path.read_text(encoding="utf-8")
+    match = re.search(r"^Categories\s*=\s*(.+)$", content, re.MULTILINE)
+    assert match is not None, "Missing Categories key in .desktop file"
+    cats = [c for c in match.group(1).strip().split(";") if c]
+    main_categories = {
+        "AudioVideo",
+        "Audio",
+        "Video",
+        "Development",
+        "Education",
+        "Game",
+        "Graphics",
+        "Network",
+        "Office",
+        "Science",
+        "Settings",
+        "System",
+        "Utility",
+    }
+    present_main = [c for c in cats if c in main_categories]
+    assert len(present_main) == 1, (
+        f"Expected exactly 1 main category in .desktop Categories, found {present_main}"
+    )
+
+
+def test_license_file_is_regular_mit_copy():
+    """Ensure LICENSE is a regular file (not a symlink) matching LICENSE.txt."""
+    license_path = REPO_ROOT / "LICENSE"
+    license_txt_path = REPO_ROOT / "LICENSE.txt"
+    assert license_path.is_file()
+    assert not license_path.is_symlink(), (
+        "LICENSE must be a regular file so GitHub Licensee detects MIT instead of NOASSERTION"
+    )
+    assert license_path.read_text(encoding="utf-8") == license_txt_path.read_text(
+        encoding="utf-8"
+    )
+
+
+def test_appimage_build_conventions():
+    """Verify AppImage build uses AppImageHub-compliant naming, appdata, and lib bundling."""
+    action_yml = (
+        REPO_ROOT / ".github" / "actions" / "build-and-verify" / "action.yml"
+    ).read_text(encoding="utf-8")
+    assert "Immich-Go-GUI-$BUILD_VERSION-x86_64.AppImage" in action_yml
+    assert "-Linux-x86_64.AppImage" not in action_yml
+    assert "scripts/collect_appimage_libs.py" in action_yml
+    assert "io.github.shitan198u.immich-go-gui.appdata.xml" in action_yml
+
+    verify_sh = (REPO_ROOT / "scripts" / "verify_packaged_linux.sh").read_text(
+        encoding="utf-8"
+    )
+    assert "Immich-Go-GUI-$VERSION-x86_64.AppImage" in verify_sh
+    assert "-Linux-x86_64.AppImage" not in verify_sh
 
 
 def test_windows_installer_iss_preserves_subdirectories():

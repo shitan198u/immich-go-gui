@@ -89,7 +89,11 @@ scripts/verify_packaged_linux.sh <version> [screenshot_dir]
 **What it does:**
 
 1. Runs `--self-test`, `--smoke-test-gui --smoke-screenshot`, and `--smoke-test-terminal` under `xvfb-run` on `app.dist/Immich-Go-GUI`, extracted `.tar.gz`, and `.AppImage` (`--appimage-extract-and-run`).
-2. Starts `ubuntu:24.04` (`.deb`) and `fedora:41` (`.rpm`) Docker containers concurrently, installs the package, launches Xvfb on `:99`, and runs `--self-test` plus `--smoke-test-gui --smoke-screenshot` inside each container.
+2. Starts minimal `ubuntu:22.04` (AppImage), `ubuntu:24.04` (`.deb`), and `fedora:41` (`.rpm`) Docker containers concurrently, launches Xvfb on `:99`, and runs `--self-test` plus `--smoke-test-gui --smoke-screenshot` inside each container.
+
+## collect_appimage_libs.py
+
+Collects non-excluded system shared libraries (such as `libxkbcommon-x11.so.0` and `libxcb-*`) into `AppDir/usr/lib` by walking direct `DT_NEEDED` ELF dependencies while skipping the AppImage excludelist and ABI-sensitive host desktop libraries.
 
 ## Related Documentation
 

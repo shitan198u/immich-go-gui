@@ -117,3 +117,64 @@ def test_posix_terminal_discovery_includes_alacritty_and_kitty(tmp_path, monkeyp
         assert len(call_args) == 2
         assert call_args[1].endswith("run.sh")
         assert "-e" not in call_args
+
+
+@pytest.mark.skipif(
+    __import__("sys").platform.startswith("win"),
+    reason="POSIX terminal launcher tests",
+)
+def test_posix_terminal_restores_pre_appimage_ld_library_path(tmp_path, monkeypatch):
+    """AppRun sets helper markers; launcher must strip/restore LD_LIBRARY_PATH."""
+    import os
+    import sys
+    from unittest.mock import patch
+
+    monkeypatch.setattr(sys, "platform", "linux")
+    monkeypatch.setenv("IMMICH_GO_GUI_CONFIG", str(tmp_path / "config.toml"))
+    lock_path = create_lock("upload-folder", "upload", "./immich-go")
+    cmd = ["./immich-go", "upload", "from-folder", "/photos"]
+
+    # Case 1: LD_LIBRARY_PATH was originally unset before AppRun
+    # Pass os.environ.copy() to match real GUI callers (plan.env).
+    monkeypatch.setenv("LD_LIBRARY_PATH", "/tmp/.mount/usr/lib")
+    monkeypatch.setenv("IMMICH_GO_GUI_UNSET_LD_LIBRARY_PATH", "1")
+    monkeypatch.delenv("IMMICH_GO_GUI_ORIG_LD_LIBRARY_PATH", raising=False)
+
+    with patch("subprocess.Popen") as mock_popen, patch("shutil.which") as mock_which:
+        mock_which.return_value = "/usr/bin/xterm"
+        mock_popen.return_value.pid = 6001
+        caller_env = os.environ.copy()
+        caller_env["IMMICH_GO_UPLOAD_API_KEY"] = "secret_key_123"
+        res = launch_external_terminal(
+            cmd, caller_env, lock_path, preferred_terminal="xterm"
+        )
+        assert res.ok is True
+        spawn_env = mock_popen.call_args.kwargs["env"]
+        assert "LD_LIBRARY_PATH" not in spawn_env
+        assert "IMMICH_GO_GUI_UNSET_LD_LIBRARY_PATH" not in spawn_env
+        run_sh = Path(mock_popen.call_args[0][0][-1])
+        env_content = (run_sh.parent / "env.sh").read_text(encoding="utf-8")
+        assert "IMMICH_GO_UPLOAD_API_KEY='secret_key_123'" in env_content
+        assert "IMMICH_GO_GUI_UNSET_LD_LIBRARY_PATH" not in env_content
+
+    # Case 2: LD_LIBRARY_PATH had an original user value before AppRun
+    monkeypatch.delenv("IMMICH_GO_GUI_UNSET_LD_LIBRARY_PATH", raising=False)
+    monkeypatch.setenv("LD_LIBRARY_PATH", "/tmp/.mount/usr/lib:/custom/lib")
+    monkeypatch.setenv("IMMICH_GO_GUI_ORIG_LD_LIBRARY_PATH", "/custom/lib")
+
+    with patch("subprocess.Popen") as mock_popen, patch("shutil.which") as mock_which:
+        mock_which.return_value = "/usr/bin/xterm"
+        mock_popen.return_value.pid = 6002
+        caller_env = os.environ.copy()
+        caller_env["IMMICH_GO_UPLOAD_API_KEY"] = "secret_key_456"
+        res = launch_external_terminal(
+            cmd, caller_env, lock_path, preferred_terminal="xterm"
+        )
+        assert res.ok is True
+        spawn_env = mock_popen.call_args.kwargs["env"]
+        assert spawn_env["LD_LIBRARY_PATH"] == "/custom/lib"
+        assert "IMMICH_GO_GUI_ORIG_LD_LIBRARY_PATH" not in spawn_env
+        run_sh = Path(mock_popen.call_args[0][0][-1])
+        env_content = (run_sh.parent / "env.sh").read_text(encoding="utf-8")
+        assert "IMMICH_GO_UPLOAD_API_KEY='secret_key_456'" in env_content
+        assert "IMMICH_GO_GUI_ORIG_LD_LIBRARY_PATH" not in env_content
