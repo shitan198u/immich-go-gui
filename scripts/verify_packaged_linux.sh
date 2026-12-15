@@ -34,7 +34,7 @@ rm -rf "$PORTABLE_DIR"
 trap - EXIT
 
 echo "=== 3. AppImage extraction & runtime smoke tests ==="
-APPIMAGE="Immich-Go-GUI-$VERSION-Linux-x86_64.AppImage"
+APPIMAGE="Immich-Go-GUI-$VERSION-x86_64.AppImage"
 test -x "$APPIMAGE"
 QT_QPA_PLATFORM=offscreen xvfb-run -a "./$APPIMAGE" --appimage-extract-and-run --self-test
 IMMICH_GO_GUI_HEADLESS=1 xvfb-run -a "./$APPIMAGE" --appimage-extract-and-run \
@@ -66,7 +66,42 @@ start_xvfb='
   done
 '
 
-echo "=== 4 & 5. Launching clean Ubuntu 24.04 (.deb) & Fedora 41 (.rpm) containers in parallel ==="
+echo "=== 4, 5 & 6. Launching clean Ubuntu 22.04 (AppImage), Ubuntu 24.04 (.deb) & Fedora 41 (.rpm) containers in parallel ==="
+docker run --rm \
+  -v "$PWD:/dist:ro" \
+  -v "$SHOT_ABS_DIR:/shots" \
+  -e APPIMAGE="$APPIMAGE" \
+  -e START_XVFB="$start_xvfb" \
+  ubuntu:22.04 \
+  bash -euo pipefail -c '
+    export DEBIAN_FRONTEND=noninteractive
+    apt-get update -qq
+    # Intentionally omit libxkbcommon-x11-0, libxcb-cursor0, and extra xcb-* packages
+    # so the AppImage must supply them from AppDir/usr/lib (matching AppImageHub).
+    apt-get install -y -qq --no-install-recommends \
+      xvfb libgl1 libegl1 libglib2.0-0 libdbus-1-3 libfontconfig1 libfreetype6 \
+      libx11-6 libxcb1 libx11-xcb1 libxi6 libxrender1 libxext6 desktop-file-utils
+    APPIMAGE_WORKDIR="$(mktemp -d /tmp/immich-appimage-XXXXXX)"
+    trap "rm -rf $APPIMAGE_WORKDIR" EXIT
+    cd "$APPIMAGE_WORKDIR"
+    "/dist/$APPIMAGE" --appimage-extract >/dev/null
+    test -x squashfs-root/AppRun
+    test -e squashfs-root/.DirIcon
+    test -f squashfs-root/usr/share/metainfo/io.github.shitan198u.immich-go-gui.appdata.xml
+    test -f squashfs-root/usr/lib/libxkbcommon-x11.so.0
+    test -f squashfs-root/usr/lib/libxcb-cursor.so.0
+    desktop-file-validate squashfs-root/immich-go-gui.desktop
+    export XDG_RUNTIME_DIR=/tmp/runtime-root
+    mkdir -p "$XDG_RUNTIME_DIR" && chmod 700 "$XDG_RUNTIME_DIR"
+    unset WAYLAND_DISPLAY
+    QT_QPA_PLATFORM=offscreen ./squashfs-root/AppRun --self-test
+    eval "$START_XVFB"
+    DISPLAY=:99 IMMICH_GO_GUI_HEADLESS=1 ./squashfs-root/AppRun \
+      --smoke-test-gui --smoke-screenshot /shots/linux-appimage-ubuntu22.png
+    chmod a+r /shots/linux-appimage-ubuntu22.png
+  ' >"$CONTAINER_LOG_DIR/appimage-ubuntu22.log" 2>&1 &
+APPIMAGE_PID=$!
+
 docker run --rm \
   -v "$PWD:/dist:ro" \
   -v "$SHOT_ABS_DIR:/shots" \
@@ -123,19 +158,25 @@ docker run --rm \
 FEDORA_PID=$!
 
 set +e
+wait "$APPIMAGE_PID"
+APPIMAGE_RC=$?
 wait "$UBUNTU_PID"
 UBUNTU_RC=$?
 wait "$FEDORA_PID"
 FEDORA_RC=$?
 set -e
 
+echo "--- Ubuntu 22.04 (AppImage) container log ---"
+cat "$CONTAINER_LOG_DIR/appimage-ubuntu22.log"
 echo "--- Ubuntu 24.04 (.deb) container log ---"
 cat "$CONTAINER_LOG_DIR/ubuntu.log"
 echo "--- Fedora 41 (.rpm) container log ---"
 cat "$CONTAINER_LOG_DIR/fedora.log"
 
+[ "$APPIMAGE_RC" -eq 0 ] || { echo "ERROR: Ubuntu 22.04 AppImage container test failed (exit $APPIMAGE_RC)" >&2; exit "$APPIMAGE_RC"; }
 [ "$UBUNTU_RC" -eq 0 ] || { echo "ERROR: Ubuntu 24.04 .deb container test failed (exit $UBUNTU_RC)" >&2; exit "$UBUNTU_RC"; }
 [ "$FEDORA_RC" -eq 0 ] || { echo "ERROR: Fedora 41 .rpm container test failed (exit $FEDORA_RC)" >&2; exit "$FEDORA_RC"; }
+test -s "$SHOT_ABS_DIR/linux-appimage-ubuntu22.png"
 test -s "$SHOT_ABS_DIR/linux-deb-ubuntu24.png"
 test -s "$SHOT_ABS_DIR/linux-rpm-fedora41.png"
 

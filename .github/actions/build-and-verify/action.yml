@@ -45,7 +45,7 @@ runs:
       shell: bash
       run: |
         sudo apt-get update
-        sudo apt-get install -y libxkbcommon-x11-0 libxcb-cursor0 xvfb libegl1 libgl1 libxcb-xinerama0 libxcb-icccm4 libxcb-image0 libxcb-keysyms1 libxcb-render-util0 libxcb-shape0 rpm xterm
+        sudo apt-get install -y libxkbcommon-x11-0 libxcb-cursor0 xvfb libegl1 libgl1 libxcb-xinerama0 libxcb-icccm4 libxcb-image0 libxcb-keysyms1 libxcb-render-util0 libxcb-shape0 rpm xterm desktop-file-utils
 
     - name: Setup Ccache
       uses: hendrikmuhs/ccache-action@c8eb9d11a6190c4bad1cf7dbe822b648672895ae # v1.2.27
@@ -325,25 +325,37 @@ runs:
         BUILD_VERSION: ${{ inputs.version }}
         APPIMAGETOOL_VERSION: ${{ inputs.appimagetool-version }}
       run: |
-        mkdir -p AppDir/usr/bin AppDir/usr/share/metainfo AppDir/usr/share/applications AppDir/usr/share/icons/hicolor/512x512/apps
+        rm -rf AppDir
+        mkdir -p AppDir/usr/bin AppDir/usr/lib AppDir/usr/share/metainfo AppDir/usr/share/applications AppDir/usr/share/icons/hicolor/512x512/apps
         cp -r app.dist/* AppDir/usr/bin/
+        uv run python scripts/collect_appimage_libs.py --bin-dir AppDir/usr/bin --lib-dir AppDir/usr/lib
+        test -f AppDir/usr/lib/libxkbcommon-x11.so.0 || { echo "ERROR: AppDir/usr/lib is missing libxkbcommon-x11.so.0"; exit 1; }
+        test -f AppDir/usr/lib/libxcb-cursor.so.0 || { echo "ERROR: AppDir/usr/lib is missing libxcb-cursor.so.0"; exit 1; }
+
         cp immich-go-gui.png AppDir/
         cp immich-go-gui.png AppDir/usr/share/icons/hicolor/512x512/apps/immich-go-gui.png
-        cp packaging/linux/immich-go-gui.metainfo.xml AppDir/usr/share/metainfo/
+        cp packaging/linux/immich-go-gui.appdata.xml AppDir/usr/share/metainfo/io.github.shitan198u.immich-go-gui.appdata.xml
         cp packaging/linux/immich-go-gui.desktop AppDir/
         cp packaging/linux/immich-go-gui.desktop AppDir/usr/share/applications/
-        sed -i 's|Exec=/opt/immich-go-gui/Immich-Go-GUI|Exec=Immich-Go-GUI|' AppDir/immich-go-gui.desktop
+        sed -i 's|Exec=/opt/immich-go-gui/Immich-Go-GUI|Exec=Immich-Go-GUI|' AppDir/immich-go-gui.desktop AppDir/usr/share/applications/immich-go-gui.desktop
+        desktop-file-validate AppDir/immich-go-gui.desktop
 
         cat << 'EOF' > AppDir/AppRun
         #!/bin/sh
         HERE="$(dirname "$(readlink -f "${0}")")"
+        if [ "${LD_LIBRARY_PATH+set}" = "set" ]; then
+          export IMMICH_GO_GUI_ORIG_LD_LIBRARY_PATH="$LD_LIBRARY_PATH"
+        else
+          export IMMICH_GO_GUI_UNSET_LD_LIBRARY_PATH=1
+        fi
+        export LD_LIBRARY_PATH="${HERE}/usr/lib${LD_LIBRARY_PATH:+:${LD_LIBRARY_PATH}}"
         exec "${HERE}/usr/bin/Immich-Go-GUI" "$@"
         EOF
         chmod +x AppDir/AppRun
 
         wget -q "https://github.com/AppImage/appimagetool/releases/download/${APPIMAGETOOL_VERSION}/appimagetool-x86_64.AppImage" -O appimagetool
         chmod +x appimagetool
-        ./appimagetool --appimage-extract-and-run AppDir "Immich-Go-GUI-$BUILD_VERSION-Linux-x86_64.AppImage"
+        ./appimagetool --appimage-extract-and-run AppDir "Immich-Go-GUI-$BUILD_VERSION-x86_64.AppImage"
 
     - name: Install nFPM
       if: inputs.os-name == 'linux'

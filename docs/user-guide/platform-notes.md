@@ -14,7 +14,7 @@ Immich-Go-GUI-{VERSION}-{OS}-{ARCH}.{ext}
 |----------|-------|
 | Windows | `…-Windows-x86_64-Setup.exe`, `…-Windows-x86_64-Portable.zip` |
 | macOS | `…-macOS-arm64.dmg` (Apple Silicon) |
-| Linux | `…-Linux-x86_64.AppImage`, `…-Linux-x86_64.deb`, `…-Linux-x86_64.rpm`, `…-Linux-x86_64-Portable.tar.gz` |
+| Linux | `…-x86_64.AppImage`, `…-Linux-x86_64.deb`, `…-Linux-x86_64.rpm`, `…-Linux-x86_64-Portable.tar.gz` |
 
 Download only from the official [Releases page](https://github.com/shitan198u/immich-go-gui/releases/latest).
 
@@ -84,14 +84,14 @@ macOS release `.dmg` artifacts target **Apple Silicon (`arm64`)**. Intel Mac (`x
 ### AppImage (recommended for most desktops)
 
 ```bash
-chmod +x Immich-Go-GUI-*-Linux-x86_64.AppImage
-./Immich-Go-GUI-*-Linux-x86_64.AppImage
+chmod +x Immich-Go-GUI-*-x86_64.AppImage
+./Immich-Go-GUI-*-x86_64.AppImage
 ```
 
 If your system mounts AppImages via FUSE and launch fails, install FUSE support for your distro, or extract with:
 
 ```bash
-./Immich-Go-GUI-*-Linux-x86_64.AppImage --appimage-extract
+./Immich-Go-GUI-*-x86_64.AppImage --appimage-extract
 ./squashfs-root/AppRun
 ```
 

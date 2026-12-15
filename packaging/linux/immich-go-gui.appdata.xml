@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <component type="desktop-application">
-  <id>immich-go-gui</id>
+  <id>io.github.shitan198u.immich-go-gui</id>
   <metadata_license>CC0-1.0</metadata_license>
   <project_license>MIT</project_license>
   <name>Immich-Go GUI</name>
@@ -20,7 +20,7 @@
     </ul>
   </description>
   <launchable type="desktop-id">immich-go-gui.desktop</launchable>
-  <developer id="shitan198u">
+  <developer id="io.github.shitan198u">
     <name>shitan198u</name>
   </developer>
   <developer_name>shitan198u</developer_name>
@@ -30,7 +30,6 @@
   <icon type="stock">immich-go-gui</icon>
   <categories>
     <category>Utility</category>
-    <category>Graphics</category>
   </categories>
   <keywords>
     <keyword>photo</keyword>

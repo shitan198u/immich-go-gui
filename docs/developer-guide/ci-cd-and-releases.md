@@ -55,7 +55,7 @@ Immich-Go-GUI-{VERSION}-{OS}-{ARCH}.{ext}
 Examples:
 
 - `Immich-Go-GUI-1.1.0-Windows-x86_64-Setup.exe`
-- `Immich-Go-GUI-1.1.0-Linux-x86_64.AppImage`
+- `Immich-Go-GUI-1.1.0-x86_64.AppImage`
 
 ## Packaging Configs
 
@@ -80,7 +80,7 @@ Examples:
 
 | Platform | Deliverables verified | Container / Installer checks |
 |----------|-----------------------|------------------------------|
-| **Linux** | Standalone `app.dist`, portable `.tar.gz`, `.AppImage`, `.deb`, `.rpm` | `scripts/verify_packaged_linux.sh` runs `--self-test`, `--smoke-test-gui --smoke-screenshot`, and `--smoke-test-terminal` on standalone, portable, and AppImage builds under `xvfb-run`, then installs and launches `.deb` in `ubuntu:24.04` and `.rpm` in `fedora:41` Docker containers concurrently under `Xvfb`. |
+| **Linux** | Standalone `app.dist`, portable `.tar.gz`, `.AppImage`, `.deb`, `.rpm` | `scripts/verify_packaged_linux.sh` runs `--self-test`, `--smoke-test-gui --smoke-screenshot`, and `--smoke-test-terminal` on standalone, portable, and AppImage builds under `xvfb-run`, then runs `.AppImage` in a minimal `ubuntu:22.04` container (without host xcb/xkbcommon packages) alongside `.deb` in `ubuntu:24.04` and `.rpm` in `fedora:41` Docker containers concurrently under `Xvfb`. |
 | **Windows** | Standalone `.exe`, portable `.zip`, Inno Setup installer | Runs `--self-test`, `--smoke-test-gui` (with `IMMICH_GO_GUI_SMOKE_SCREENSHOT`), and `--smoke-test-terminal` on standalone and portable builds; silently installs (`/VERYSILENT`), launches the installed binary, and verifies silent uninstall (`unins000.exe`). |
 | **macOS** | `.app` bundle, `.dmg` disk image | Validates `Info.plist` with `plutil`, runs `--self-test` and `--smoke-test-gui --smoke-screenshot` with `IMMICH_GO_GUI_HEADLESS=1`, mounts the `.dmg` via `hdiutil attach`, copies the `.app` out, and launches the copied bundle. |
 
