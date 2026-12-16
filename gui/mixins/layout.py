@@ -535,7 +535,7 @@ class LayoutMixin:
         header_layout.setContentsMargins(24, 0, 24, 0)
 
         title_box = QVBoxLayout()
-        self.lbl_app_name = QLabel("Immich Go GUI")
+        self.lbl_app_name = QLabel("Configuration")
         self.lbl_app_name.setObjectName("AppName")
         self.lbl_crumb = QLabel("configuration")
         self.lbl_crumb.setObjectName("Crumb")
@@ -584,6 +584,13 @@ class LayoutMixin:
             QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred
         )
         footer_layout.addWidget(self.lbl_footer_status, 1)
+
+        self.btn_fix_config = QPushButton("Open Configuration →")
+        self.btn_fix_config.setObjectName("BtnFixConfig")
+        self.btn_fix_config.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_fix_config.setVisible(False)
+        self.btn_fix_config.clicked.connect(self._open_config_from_footer)
+        footer_layout.addWidget(self.btn_fix_config)
 
         self.btn_dry_run = QPushButton("Preview (Dry Run)")
         self.btn_dry_run.setObjectName("BtnPreview")
@@ -653,5 +660,26 @@ class LayoutMixin:
                 srv if srv else "Not Configured"
             )
 
+    def _open_config_from_footer(self):
+        self.switch_tab(0, "configuration", self.btn_config)
+        if hasattr(self, "config_tabs"):
+            target_idx = getattr(self, "_footer_config_tab_index", 0)
+            self.config_tabs.setCurrentIndex(target_idx)
+
     def update_header_crumb(self, text):
         self.lbl_crumb.setText(text)
+        if not hasattr(self, "lbl_app_name"):
+            return
+        if text == "configuration":
+            title = "Configuration"
+        elif text.startswith("upload"):
+            title = "Upload Media"
+        elif text.startswith("archive"):
+            title = "Archive Media"
+        elif text == "stack":
+            title = "Stack Assets"
+        elif text == "monitor":
+            title = "Backup Monitor"
+        else:
+            title = "Immich Go GUI"
+        self.lbl_app_name.setText(title)

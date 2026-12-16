@@ -152,10 +152,19 @@ class StatusMixin:
             and self.lbl_running_warning.isVisible()
         ):
             lbl.setVisible(False)
+            if hasattr(self, "btn_fix_config"):
+                self.btn_fix_config.setVisible(False)
             return
         lbl.setVisible(bool(text))
         lbl.setText(text)
         lbl.setToolTip(text)
+        if hasattr(self, "btn_fix_config"):
+            is_config_blocker = tone == "err" and any(
+                kw in text
+                for kw in ("Server", "server", "Binary", "binary", "Configuration")
+            )
+            self._footer_config_tab_index = 1 if "binary" in text.lower() else 0
+            self.btn_fix_config.setVisible(is_config_blocker)
         if lbl.property("tone") != tone:
             lbl.setProperty("tone", tone)
             style = lbl.style()

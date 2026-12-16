@@ -78,11 +78,20 @@ class FolderListWidget(QFrame):
         add_row.addWidget(self._btn_add)
         layout.addLayout(add_row)
 
-        # Folder list
+        # Empty state + Folder list
+        self._empty_label = QLabel(
+            "No folders watched yet. Browse or paste a folder path above and click Add Folder."
+        )
+        self._empty_label.setObjectName("WatchedEmptyHint")
+        self._empty_label.setWordWrap(True)
+        self._empty_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        layout.addWidget(self._empty_label)
+
         self._list = QListWidget()
         self._list.setObjectName("WatchedFolderList")
         self._list.setMinimumHeight(110)
         self._list.setMaximumHeight(180)
+        self._list.itemSelectionChanged.connect(self._sync_list_ui)
         layout.addWidget(self._list)
 
         # Remove button
@@ -93,6 +102,13 @@ class FolderListWidget(QFrame):
         btn_row.addWidget(self._btn_remove)
         btn_row.addStretch()
         layout.addLayout(btn_row)
+        self._sync_list_ui()
+
+    def _sync_list_ui(self) -> None:
+        has_items = self._list.count() > 0
+        self._list.setVisible(has_items)
+        self._empty_label.setVisible(not has_items)
+        self._btn_remove.setEnabled(bool(self._list.selectedItems()))
 
     def _browse_folder(self) -> None:
         """Open folder browser dialog."""
@@ -116,6 +132,7 @@ class FolderListWidget(QFrame):
         item = QListWidgetItem(path)
         self._list.addItem(item)
         self._folder_input.clear()
+        self._sync_list_ui()
         self.folder_added.emit(path)
 
     def _remove_selected(self) -> None:
@@ -124,12 +141,14 @@ class FolderListWidget(QFrame):
             self.folder_removed.emit(item.text())
             row = self._list.row(item)
             self._list.takeItem(row)
+        self._sync_list_ui()
 
     def set_folders(self, folders: list[str]) -> None:
         """Replace all folders in the list."""
         self._list.clear()
         for f in folders:
             self._list.addItem(QListWidgetItem(f))
+        self._sync_list_ui()
 
     def get_folders(self) -> list[str]:
         """Get all folders currently in the list."""

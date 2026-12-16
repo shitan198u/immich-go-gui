@@ -22,7 +22,7 @@ class BasePage(QWidget):
         self.scroll_layout.setContentsMargins(0, 0, 0, 0)
         self.scroll_layout.setSizeConstraint(QLayout.SizeConstraint.SetMinimumSize)
         self.container = QWidget()
-        self.container.setMaximumWidth(1480)
+        self.container.setMaximumWidth(920)
         self.container.setSizePolicy(
             QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred
         )

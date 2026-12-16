@@ -230,7 +230,7 @@ QPlainTextEdit[readOnly="true"] {{
 
 QComboBox::drop-down {{
     border: none;
-    width: 20px;
+    width: 28px;
 }}
 
 QComboBox QAbstractItemView {{
@@ -238,7 +238,15 @@ QComboBox QAbstractItemView {{
     color: {text};
     selection-background-color: {accent_subtle};
     selection-color: {accent};
-    border: 1px solid {border};
+    border: 1px solid {border_strong};
+    border-radius: 8px;
+    padding: 4px;
+    outline: 0px;
+}}
+
+QComboBox QAbstractItemView::item {{
+    padding: 6px 10px;
+    border-radius: 4px;
 }}
 
         /* ---- Item-view headers: explicit so they don't fall back to black under an app stylesheet ---- */
@@ -310,11 +318,11 @@ QCheckBox:disabled {{
         }}
         /* ---- Combo / spin arrows: CSS triangles, no image files needed ---- */
         QComboBox::down-arrow {{
-            width: 0; height: 0;
-            border-left: 4px solid transparent;
-            border-right: 4px solid transparent;
-            border-top: 5px solid {text_muted};
+            image: url({chevron_down_icon});
+            width: 14px;
+            height: 14px;
             margin-right: 6px;
+            border: none;
         }}
         QSpinBox {{
             padding-right: 26px;
@@ -643,6 +651,29 @@ QFrame#ModeCard {{
     background-color: {surface_alt};
     border: 1px solid {border};
     border-radius: 8px;
+}}
+
+QPushButton#BtnFixConfig {{
+    background-color: transparent;
+    color: {accent};
+    border: 1px solid {accent};
+    border-radius: 6px;
+    padding: 5px 10px;
+    font-size: 12px;
+    font-weight: 600;
+}}
+
+QPushButton#BtnFixConfig:hover {{
+    background-color: {accent_subtle};
+}}
+
+QLabel#WatchedEmptyHint {{
+    color: {text_muted};
+    font-size: 13px;
+    background-color: {surface_alt};
+    border: 1px dashed {border_strong};
+    border-radius: 6px;
+    padding: 18px 14px;
 }}
 
 QLabel#ModeCaption {{
