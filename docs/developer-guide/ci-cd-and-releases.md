@@ -17,8 +17,8 @@ Pull requests go directly to `master`. Use **squash merge** when appropriate to 
 | PR Fast Feedback | `.github/workflows/pr-fast-feedback.yml` | PR to `master` | Parallel multi-OS tests, version/test-count sync, security audit, conditional compiled/packaged smoke |
 | CodeQL | `.github/workflows/codeql.yml` | Push/PR/schedule | Python security scanning |
 | Release Please | `.github/workflows/release-please.yml` | Push to `master` | Automated version bump PR |
-| Release Build | `.github/workflows/release.yml` | Tag `v[0-9]*` or manual | Pytest gate, compile, package, runtime-verify, and publish release/test assets |
-| Manual Prerelease | `.github/workflows/manual-prerelease.yml` | Manual dispatch | Pre-release builds |
+| Release Build | `.github/workflows/release.yml` | Tag `v[0-9]*` or manual | Pytest gate, Draft creation, parallel OS builds/verification, 10-asset completeness gate (`production-release` approval for `v*` tags), and atomic publish |
+| Manual Prerelease | `.github/workflows/manual-prerelease.yml` | Manual dispatch | Pre-release builds (ignores non-`vX.Y.Z` tags such as `test-*` when computing baseline) |
 | Docs | `.github/workflows/docs.yml` | Tag `v[0-9]*` or manual | MkDocs build, link check, GitHub Pages deploy |
 
 ## Release Please
@@ -28,7 +28,7 @@ Configuration files:
 - `.github/release-please-config.json`
 - `.github/.release-please-manifest.json`
 
-When merging to `master`, Release Please opens a version bump PR. On merge, it creates a GitHub Release and tag; `release.yml` runs from the tag push (`v[0-9]*`).
+When merging to `master`, Release Please opens a version bump PR (`release-please--*`). On merge (requiring `secrets.RELEASE_PLEASE_TOKEN` PAT — workflow fails fast if missing instead of falling back to `GITHUB_TOKEN`), it pushes the `v[0-9]*` git tag (`force-tag-creation: true`) and opens a **Draft** GitHub Release (`draft: true`). `release.yml` prepares the Draft release, compiles and uploads all 3 platforms independently (`fail-fast: false`), verifies all **10 expected assets** (`7` deliverables + `3` `SHA256SUMS.txt` manifests) in `finalize-production`, and waits for `production-release` environment approval before running `gh release edit --draft=false --latest`.
 
 **Important:** Update `.github/.release-please-manifest.json` when performing manual version bumps so Release Please tracks the correct baseline.
 
@@ -84,7 +84,7 @@ Examples:
 | **Windows** | Standalone `.exe`, portable `.zip`, Inno Setup installer | Runs `--self-test`, `--smoke-test-gui` (with `IMMICH_GO_GUI_SMOKE_SCREENSHOT`), and `--smoke-test-terminal` on standalone and portable builds; silently installs (`/VERYSILENT`), launches the installed binary, and verifies silent uninstall (`unins000.exe`). |
 | **macOS** | `.app` bundle, `.dmg` disk image | Validates `Info.plist` with `plutil`, runs `--self-test` and `--smoke-test-gui --smoke-screenshot` with `IMMICH_GO_GUI_HEADLESS=1`, mounts the `.dmg` via `hdiutil attach`, copies the `.app` out, and launches the copied bundle. |
 
-In `pr-fast-feedback.yml`, the `compiled-smoke` job runs automatically on PRs touching packaging, entrypoint, UI shell, `core/flags.toml`, or build/release workflow files, or whenever the `verify-build` PR label is applied. Rendered screenshots are uploaded as `pr-smoke-screenshots-{os}` (and `release-smoke-screenshots-{os}` in `release.yml`). See [Testing](testing.md) for the GUI smoke test flags.
+In `pr-fast-feedback.yml`, the `compiled-smoke` (Linux + Windows) and `compiled-smoke-macos` jobs run automatically on Release Please PRs (`release-please--*`), PRs touching entrypoint, `core/`, `gui/`, packaging, assets, or build/release workflow files, or whenever the `verify-build` PR label is applied. Real macOS test or build failures block every PR via `✅ Fast Feedback Complete`; 15-minute macOS runner queue cancellations warn on routine PRs and block strictly on `release-please--*`, `verify-build`, and `macos` labeled PRs. Rendered screenshots are uploaded as `pr-smoke-screenshots-{os}` (and `release-smoke-screenshots-{os}` in `release.yml`). See [Testing](testing.md) for the GUI smoke test flags.
 
 ## Local Nuitka Builds
 

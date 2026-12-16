@@ -19,6 +19,7 @@ from core.binary_manager import (
     BinaryManager,
     clean_version,
     parse_version_output,
+    scrub_sensitive_env,
 )
 from core.command_builder import (
     CommandPlan,
@@ -59,23 +60,9 @@ def create_sample_png(dest_dir: Path, filename: str = "e2e_sample.png") -> Path:
     return target
 
 
-_SENSITIVE_CHILD_ENV_KEYS = (
-    "GITHUB_TOKEN",
-    "GH_TOKEN",
-    "IMMICH_E2E_API_KEY",
-    "IMMICH_GO_GUI_API_KEY",
-    "IMMICH_GO_GUI_ADMIN_API_KEY",
-)
-
-
 def _scrubbed_child_env(extra: dict[str, str] | None = None) -> dict[str, str]:
     """Build subprocess env without leaking CI/host tokens to external binaries."""
-    env = os.environ.copy()
-    for key in _SENSITIVE_CHILD_ENV_KEYS:
-        env.pop(key, None)
-    if extra:
-        env.update(extra)
-    return env
+    return scrub_sensitive_env(extra)
 
 
 def execute_plan_via_launcher_env(
@@ -115,6 +102,8 @@ def execute_plan_via_launcher_env(
                 check=False,
             )
             return proc.returncode, proc.stdout, proc.stderr
+
+        from core.binary_manager import _SENSITIVE_CHILD_ENV_KEYS
 
         clean_plan_env = {
             k: v for k, v in plan.env.items() if k not in _SENSITIVE_CHILD_ENV_KEYS

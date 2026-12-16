@@ -107,6 +107,15 @@ fix: auto-disable pause-immich-jobs without admin key
 docs: document admin API key and job pausing
 ```
 
+## Release Verification Checklist (Maintainers)
+
+Before approving the `production-release` deployment gate in `release.yml` to publish a stable Draft release as `Latest`:
+
+1. Confirm `release-please` PR checks (`✅ Fast Feedback Complete`, including `compiled-smoke-macos` and Linux real E2E) all passed on `master`.
+2. For UI/packaging changes, cut an RC prerelease via **Manual Prerelease** / `release.yml` (`workflow_dispatch`, e.g. `1.6.0-rc1`) and inspect `release-smoke-screenshots-{linux,windows,macos}`.
+3. Spot-check the generated Windows Setup `.exe`, macOS `.dmg`, and Linux `.AppImage`/`.deb` on target machines.
+4. Once `finalize-production` reaches `production-release` approval (all 10 assets & SHA256SUMS present in the Draft), approve the deployment to undraft and publish `Latest`.
+
 ## Branching policy
 
 | Branch | Role |

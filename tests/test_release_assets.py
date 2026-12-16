@@ -1,0 +1,122 @@
+"""Unit tests for scripts.verify_release_assets release completeness checking."""
+
+from __future__ import annotations
+
+from scripts.verify_release_assets import (
+    parse_sha256_manifest,
+    verify_release_completeness,
+)
+
+
+def _sample_release_data(version: str = "1.6.0", mac_arch: str = "arm64"):
+    h = lambda ch: ch * 64  # noqa: E731
+    linux_names = [
+        f"Immich-Go-GUI-{version}-x86_64.AppImage",
+        f"Immich-Go-GUI-{version}-Linux-x86_64.deb",
+        f"Immich-Go-GUI-{version}-Linux-x86_64.rpm",
+        f"Immich-Go-GUI-{version}-Linux-x86_64-Portable.tar.gz",
+    ]
+    win_names = [
+        f"Immich-Go-GUI-{version}-Windows-x86_64-Setup.exe",
+        f"Immich-Go-GUI-{version}-Windows-x86_64-Portable.zip",
+    ]
+    mac_names = [
+        f"Immich-Go-GUI-{version}-macOS-{mac_arch}.dmg",
+    ]
+
+    linux_sums = "\n".join(f"{h('a')}  {name}" for name in linux_names) + "\n"
+    win_sums = "\n".join(f"{h('b')}  {name}" for name in win_names) + "\n"
+    mac_sums = "\n".join(f"{h('c')}  {name}" for name in mac_names) + "\n"
+
+    assets = [
+        *(
+            {
+                "name": name,
+                "size": 1024,
+                "state": "uploaded",
+                "digest": f"sha256:{h('a')}",
+            }
+            for name in linux_names
+        ),
+        {
+            "name": f"Immich-Go-GUI-{version}-linux-SHA256SUMS.txt",
+            "size": len(linux_sums),
+            "state": "uploaded",
+        },
+        *(
+            {
+                "name": name,
+                "size": 1024,
+                "state": "uploaded",
+                "digest": f"sha256:{h('b')}",
+            }
+            for name in win_names
+        ),
+        {
+            "name": f"Immich-Go-GUI-{version}-windows-SHA256SUMS.txt",
+            "size": len(win_sums),
+            "state": "uploaded",
+        },
+        *(
+            {
+                "name": name,
+                "size": 1024,
+                "state": "uploaded",
+                "digest": f"sha256:{h('c')}",
+            }
+            for name in mac_names
+        ),
+        {
+            "name": f"Immich-Go-GUI-{version}-macos-SHA256SUMS.txt",
+            "size": len(mac_sums),
+            "state": "uploaded",
+        },
+    ]
+    checksum_texts = {
+        f"Immich-Go-GUI-{version}-linux-SHA256SUMS.txt": linux_sums,
+        f"Immich-Go-GUI-{version}-windows-SHA256SUMS.txt": win_sums,
+        f"Immich-Go-GUI-{version}-macos-SHA256SUMS.txt": mac_sums,
+    }
+    return assets, checksum_texts
+
+
+def test_verify_release_completeness_accepts_full_10_assets() -> None:
+    assets, checksum_texts = _sample_release_data("1.6.0", mac_arch="arm64")
+    assert verify_release_completeness("1.6.0", assets, checksum_texts) == []
+
+
+def test_verify_release_completeness_accepts_intel_dmg_and_prerelease() -> None:
+    assets, checksum_texts = _sample_release_data("1.6.0-rc1", mac_arch="x86_64")
+    assert verify_release_completeness("1.6.0-rc1", assets, checksum_texts) == []
+
+
+def test_verify_release_completeness_rejects_missing_macos_dmg() -> None:
+    assets, checksum_texts = _sample_release_data("1.6.0")
+    assets = [a for a in assets if not a["name"].endswith(".dmg")]
+    errors = verify_release_completeness("1.6.0", assets, checksum_texts)
+    assert any("macos" in err.lower() for err in errors)
+
+
+def test_verify_release_completeness_rejects_sha256_mismatch() -> None:
+    assets, checksum_texts = _sample_release_data("1.6.0")
+    for asset in assets:
+        if asset["name"].endswith(".exe"):
+            asset["digest"] = "sha256:" + ("f" * 64)
+    errors = verify_release_completeness("1.6.0", assets, checksum_texts)
+    assert any("sha256 mismatch" in err.lower() for err in errors)
+
+
+def test_verify_release_completeness_rejects_zero_byte_asset() -> None:
+    assets, checksum_texts = _sample_release_data("1.6.0")
+    for asset in assets:
+        if asset["name"].endswith(".AppImage"):
+            asset["size"] = 0
+    errors = verify_release_completeness("1.6.0", assets, checksum_texts)
+    assert any("zero-byte" in err.lower() for err in errors)
+
+
+def test_parse_sha256_manifest_normalizes_paths_and_case() -> None:
+    parsed = parse_sha256_manifest(
+        f"{'A' * 64} *./dist/Immich-Go-GUI-1.6.0-x86_64.AppImage\n"
+    )
+    assert parsed == {"Immich-Go-GUI-1.6.0-x86_64.AppImage": "a" * 64}

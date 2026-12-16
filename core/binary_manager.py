@@ -38,6 +38,25 @@ TESTED_IMMICH_GO_VERSIONS = frozenset(
 MIN_SUPPORTED_IMMICH_GO_VERSION = "0.32.0"
 MAX_KNOWN_COMPATIBLE_IMMICH_GO_VERSION = "0.32.0"
 
+_SENSITIVE_CHILD_ENV_KEYS = (
+    "GITHUB_TOKEN",
+    "GH_TOKEN",
+    "IMMICH_E2E_API_KEY",
+    "IMMICH_GO_GUI_API_KEY",
+    "IMMICH_GO_GUI_ADMIN_API_KEY",
+)
+
+
+def scrub_sensitive_env(extra: dict[str, str] | None = None) -> dict[str, str]:
+    """Return a child-process env copy with CI/host tokens and API keys removed."""
+    env = os.environ.copy()
+    for key in _SENSITIVE_CHILD_ENV_KEYS:
+        env.pop(key, None)
+    if extra:
+        env.update(extra)
+    return env
+
+
 VERSION_NOTES = {
     "0.32.0": (
         "GUI-tested version. Upstream removed the ReplaceAsset API. "
@@ -270,6 +289,7 @@ class BinaryManager:
             resolved_path = str(Path(binary_path).resolve())
             res = subprocess.run(
                 [resolved_path, "version"],
+                env=scrub_sensitive_env(),
                 capture_output=True,
                 text=True,
                 timeout=3,
@@ -596,18 +616,9 @@ class BinaryManager:
         try:
             # Resolve the path before subprocess invocation (Windows robustness).
             resolved_path = str(Path(binary_path).resolve())
-            safe_env = os.environ.copy()
-            for sensitive_key in (
-                "GITHUB_TOKEN",
-                "GH_TOKEN",
-                "IMMICH_E2E_API_KEY",
-                "IMMICH_GO_GUI_API_KEY",
-                "IMMICH_GO_GUI_ADMIN_API_KEY",
-            ):
-                safe_env.pop(sensitive_key, None)
             res = subprocess.run(
                 [resolved_path, "version"],
-                env=safe_env,
+                env=scrub_sensitive_env(),
                 capture_output=True,
                 text=True,
                 timeout=5,

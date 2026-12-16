@@ -14,12 +14,21 @@ jobs:
   release-please:
     runs-on: ubuntu-latest
     steps:
+      - name: Verify RELEASE_PLEASE_TOKEN PAT is configured
+        env:
+          HAS_RELEASE_PAT: ${{ secrets.RELEASE_PLEASE_TOKEN != '' }}
+        run: |
+          if [[ "$HAS_RELEASE_PAT" != "true" ]]; then
+            echo "::error::secrets.RELEASE_PLEASE_TOKEN is missing or empty. Release Please requires a PAT so pushed v* tags trigger release.yml and docs.yml; refusing silent GITHUB_TOKEN fallback."
+            exit 1
+          fi
+
       - uses: googleapis/release-please-action@v5
         id: release
         with:
           config-file: .github/release-please-config.json
           manifest-file: .github/.release-please-manifest.json
-          token: ${{ secrets.RELEASE_PLEASE_TOKEN || secrets.GITHUB_TOKEN }}
+          token: ${{ secrets.RELEASE_PLEASE_TOKEN }}
 
       # Release Please creates the semver tag (e.g. v1.2.0); release.yml already
       # triggers on tag push v[0-9]*. Do not also dispatch release.yml here —

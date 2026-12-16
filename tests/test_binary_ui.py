@@ -461,3 +461,41 @@ def test_binary_ui_check_for_updates_async(qapp, monkeypatch):
     bm.get_latest_version.assert_called_once()
     bm.get_release_notes.assert_not_called()
     info_mock.assert_called_once()
+
+
+def test_binary_manager_subprocess_scrubs_tokens(tmp_path, monkeypatch):
+    from core.binary_manager import BinaryManager
+
+    monkeypatch.setenv("GITHUB_TOKEN", "ghs_secret_1")
+    monkeypatch.setenv("GH_TOKEN", "ghp_secret_2")
+    monkeypatch.setenv("IMMICH_GO_GUI_API_KEY", "immich_secret_3")
+    monkeypatch.setenv("KEEP_BENIGN_VAR", "ok")
+
+    bin_path = tmp_path / ("immich-go.exe" if os.name == "nt" else "immich-go")
+    bin_path.write_text("stub", encoding="utf-8")
+
+    observed_envs: list[dict[str, str]] = []
+
+    def fake_run(cmd, **kwargs):
+        observed_envs.append(dict(kwargs.get("env") or {}))
+        res = MagicMock()
+        res.stdout = "immich-go version 0.32.0"
+        res.stderr = ""
+        res.returncode = 0
+        return res
+
+    bm = BinaryManager(base_dir=str(tmp_path))
+    with (
+        patch.object(bm, "resolve_binary_path", return_value=str(bin_path)),
+        patch("core.binary_manager.subprocess.run", side_effect=fake_run),
+    ):
+        status = bm.check_binary()
+        assert status.state == "ok"
+        assert bm.verify_extracted_binary(str(bin_path)) is True
+
+    assert len(observed_envs) == 2
+    for env in observed_envs:
+        assert "GITHUB_TOKEN" not in env
+        assert "GH_TOKEN" not in env
+        assert "IMMICH_GO_GUI_API_KEY" not in env
+        assert env.get("KEEP_BENIGN_VAR") == "ok"
