@@ -1,5 +1,7 @@
+from pathlib import Path
 from typing import cast
 
+from PySide6.QtCore import QObject, QRunnable, QThreadPool, Signal
 from PySide6.QtWidgets import QMessageBox, QWidget
 
 from core import (
@@ -7,6 +9,7 @@ from core import (
     SecretStore,
     default_config_dir,
     default_config_path,
+    default_secrets_path,
     get_config_load_warning,
     get_secret_with_fallback,
     load_config,
@@ -15,7 +18,70 @@ from core import (
     save_server_url,
     set_api_key,
 )
+from core.config_manager import _get_secret_with_source
 from theme import THEME_SYSTEM, normalize_theme_mode
+
+
+class _StartupSecretsSignals(QObject):
+    finished = Signal(int, str, str, str, str, bool)
+
+
+class _StartupSecretsTask(QRunnable):
+    def __init__(
+        self,
+        gen: int,
+        profile_name: str,
+        probe_fn,
+        signals: _StartupSecretsSignals,
+        secrets_path: Path | None = None,
+        is_closing_fn=None,
+    ) -> None:
+        super().__init__()
+        self._gen = gen
+        self._profile_name = profile_name
+        self._probe_fn = probe_fn
+        self._signals = signals
+        self._secrets_path = secrets_path
+        self._is_closing_fn = is_closing_fn
+
+    def _is_closing(self) -> bool:
+        return bool(self._is_closing_fn is not None and self._is_closing_fn())
+
+    def run(self) -> None:
+        if self._is_closing():
+            return
+        api_key, api_source = _get_secret_with_source(
+            profile_name=self._profile_name,
+            key="api_key",
+            provider="keyring",
+            secrets_path=self._secrets_path,
+        )
+        if self._is_closing():
+            return
+        admin_api_key, admin_source = _get_secret_with_source(
+            profile_name=self._profile_name,
+            key="admin_api_key",
+            provider="keyring",
+            secrets_path=self._secrets_path,
+        )
+        if self._is_closing():
+            return
+        keyring_api_val = api_key if api_source == "keyring" else ""
+        has_keyring_entry = (api_source == "keyring") or (admin_source == "keyring")
+        keyring_ok = has_keyring_entry or bool(self._probe_fn())
+        if self._is_closing():
+            return
+        try:
+            self._signals.finished.emit(
+                self._gen,
+                self._profile_name,
+                api_key,
+                admin_api_key,
+                keyring_api_val,
+                keyring_ok,
+            )
+        except RuntimeError:
+            pass
 
 
 class PersistenceMixin:
@@ -33,7 +99,7 @@ class PersistenceMixin:
             self.settings.remove("api_key")
             self.settings.sync()
 
-    def load_configuration(self):
+    def load_configuration(self, *, async_secrets: bool = False):
         from core.profile_manager import migrate_single_config_to_default
 
         migrate_single_config_to_default()
@@ -46,36 +112,68 @@ class PersistenceMixin:
             self.app_config = load_config()
 
         config_inputs = self.inputs["config"]
-        secret_widgets = ("server", "api_key", "admin_api_key")
-        for key in secret_widgets:
-            widget = config_inputs.get(key)
-            if widget is not None:
-                widget.blockSignals(True)
-        try:
-            config_inputs["server"].setText(self.app_config.server_url)
+        prof_name = getattr(self.app_config, "profile_name", "default")
+        provider = self.app_config.secrets_provider
+        self._secrets_load_gen = getattr(self, "_secrets_load_gen", 0) + 1
+        loaded_keyring_api_key = ""
 
-            prof_name = getattr(self.app_config, "profile_name", "default")
-            config_inputs["api_key"].setText(
-                get_secret_with_fallback(
-                    profile_name=prof_name,
-                    key="api_key",
-                    provider=self.app_config.secrets_provider,
+        if async_secrets and provider == "keyring":
+            # Defer OS keyring backend discovery & D-Bus reads off the startup path.
+            self._pending_secret_keys = {"api_key", "admin_api_key"}
+            if not hasattr(self, "_startup_secrets_signals"):
+                self._startup_secrets_signals = _StartupSecretsSignals(self)
+                self._startup_secrets_signals.finished.connect(
+                    self._on_startup_secrets_loaded
+                )
+            secrets_path = default_secrets_path(prof_name)
+            QThreadPool.globalInstance().start(
+                _StartupSecretsTask(
+                    self._secrets_load_gen,
+                    prof_name,
+                    self._probe_keyring,
+                    self._startup_secrets_signals,
+                    secrets_path=secrets_path,
+                    is_closing_fn=lambda: getattr(self, "_is_closing", False),
                 )
             )
-
-            if "admin_api_key" in config_inputs:
-                config_inputs["admin_api_key"].setText(
-                    get_secret_with_fallback(
-                        profile_name=prof_name,
-                        key="admin_api_key",
-                        provider=self.app_config.secrets_provider,
-                    )
-                )
-        finally:
+        else:
+            self._pending_secret_keys = set()
+            secret_widgets = ("server", "api_key", "admin_api_key")
             for key in secret_widgets:
                 widget = config_inputs.get(key)
                 if widget is not None:
-                    widget.blockSignals(False)
+                    widget.blockSignals(True)
+            try:
+                loaded_api_key, api_source = _get_secret_with_source(
+                    profile_name=prof_name,
+                    key="api_key",
+                    provider=provider,
+                )
+                if api_source == "keyring":
+                    loaded_keyring_api_key = loaded_api_key
+                config_inputs["api_key"].setText(loaded_api_key)
+
+                if "admin_api_key" in config_inputs:
+                    config_inputs["admin_api_key"].setText(
+                        get_secret_with_fallback(
+                            profile_name=prof_name,
+                            key="admin_api_key",
+                            provider=provider,
+                        )
+                    )
+            finally:
+                for key in secret_widgets:
+                    widget = config_inputs.get(key)
+                    if widget is not None:
+                        widget.blockSignals(False)
+
+        srv_widget = config_inputs.get("server")
+        if srv_widget is not None:
+            srv_widget.blockSignals(True)
+            try:
+                srv_widget.setText(self.app_config.server_url)
+            finally:
+                srv_widget.blockSignals(False)
 
         if "skip-ssl" in self.inputs["config"]:
             self.inputs["config"]["skip-ssl"].setChecked(self.app_config.skip_ssl)
@@ -117,12 +215,89 @@ class PersistenceMixin:
             QMessageBox.warning(cast(QWidget, self), "Configuration Reset", cfg_warning)
 
         self.update_window_title()
-        self._update_secret_status()
+        self._update_secret_status(api_val=loaded_keyring_api_key)
         self._mark_configuration_clean()
         self._mark_server_details_clean()
 
         # Load monitor tab state if available
         self._load_monitor_state()
+
+    def _on_startup_secrets_loaded(
+        self,
+        gen: int,
+        prof_name: str,
+        api_key: str,
+        admin_api_key: str,
+        keyring_api_val: str,
+        keyring_ok: bool,
+    ) -> None:
+        import os
+
+        if getattr(self, "_is_closing", False):
+            return
+        if gen != getattr(self, "_secrets_load_gen", 0):
+            return
+        if getattr(self.app_config, "profile_name", "default") != prof_name:
+            return
+
+        pending_keys = getattr(self, "_pending_secret_keys", set())
+        pending_keys.clear()
+
+        config_inputs = self.inputs.get("config", {})
+        applied_api = False
+        api_widget = config_inputs.get("api_key")
+        if (
+            api_widget is not None
+            and not api_widget.isModified()
+            and not api_widget.text()
+            and api_key
+        ):
+            api_widget.blockSignals(True)
+            try:
+                api_widget.setText(api_key)
+                applied_api = True
+            finally:
+                api_widget.blockSignals(False)
+
+        applied_admin = False
+        admin_widget = config_inputs.get("admin_api_key")
+        if (
+            admin_widget is not None
+            and not admin_widget.isModified()
+            and not admin_widget.text()
+            and admin_api_key
+        ):
+            admin_widget.blockSignals(True)
+            try:
+                admin_widget.setText(admin_api_key)
+                applied_admin = True
+            finally:
+                admin_widget.blockSignals(False)
+
+        if applied_api and hasattr(self, "_server_clean_snapshot"):
+            self._server_clean_snapshot["api_key"] = api_key
+        if applied_admin and hasattr(self, "_config_clean_snapshot"):
+            self._config_clean_snapshot["admin_api_key"] = admin_api_key
+
+        if getattr(self, "_api_key_saved_in_gen", None) != gen:
+            self._update_secret_status(api_val=keyring_api_val)
+        if hasattr(self, "update_status"):
+            self.update_status()
+
+        if not keyring_ok and self.app_config.secrets_provider == "keyring":
+            if os.environ.get("IMMICH_GO_GUI_HEADLESS"):
+                self.log.warning(
+                    "OS keyring unavailable in headless mode; secrets will fall back to secrets.toml."
+                )
+            else:
+                QMessageBox.warning(
+                    cast(QWidget, self),
+                    "Keyring Unavailable",
+                    "The OS keyring is not available on this system.\n\n"
+                    "API keys will be stored in plaintext in secrets.toml.\n"
+                    "Consider installing a Secret Service provider "
+                    "(GNOME Keyring, KWallet) for secure storage.",
+                )
 
     def _collect_server_snapshot(self) -> dict:
         config_inputs = self.inputs.get("config", {})
@@ -200,7 +375,27 @@ class PersistenceMixin:
             return
 
         prof_name = getattr(self.app_config, "profile_name", "default")
-        api_key = self.inputs["config"]["api_key"].text().strip()
+        api_widget = self.inputs["config"]["api_key"]
+        api_key = api_widget.text().strip()
+        pending_keys = getattr(self, "_pending_secret_keys", set())
+        restored_api = False
+        if "api_key" in pending_keys and not api_widget.isModified() and not api_key:
+            existing_api, _ = _get_secret_with_source(
+                profile_name=prof_name,
+                key="api_key",
+                provider=self.app_config.secrets_provider,
+            )
+            pending_keys.discard("api_key")
+            if existing_api:
+                api_key = existing_api
+                api_widget.blockSignals(True)
+                try:
+                    api_widget.setText(existing_api)
+                    restored_api = True
+                finally:
+                    api_widget.blockSignals(False)
+        else:
+            pending_keys.discard("api_key")
         try:
             res_api = save_secret_with_fallback(
                 profile_name=prof_name,
@@ -230,8 +425,11 @@ class PersistenceMixin:
             self._network_monitor, "set_server_url"
         ):
             self._network_monitor.set_server_url(server_url)
+        self._api_key_saved_in_gen = getattr(self, "_secrets_load_gen", 0)
         self._update_secret_status()
         self._mark_server_details_clean()
+        if restored_api and hasattr(self, "update_status"):
+            self.update_status()
 
     def _save_pending_configuration(self, show_popup: bool = False) -> None:
         """Persist whichever configuration tracks are dirty."""
@@ -267,6 +465,7 @@ class PersistenceMixin:
                 "client_timeout_minutes"
             ].value()
 
+        prev_provider = self.app_config.secrets_provider
         if "secret_provider" in self.inputs["config"]:
             self.app_config.secrets_provider = self.inputs["config"][
                 "secret_provider"
@@ -300,11 +499,32 @@ class PersistenceMixin:
             return
 
         prof_name = getattr(self.app_config, "profile_name", "default")
-        admin_key = (
-            self.inputs["config"]["admin_api_key"].text().strip()
-            if "admin_api_key" in self.inputs["config"]
-            else ""
-        )
+        admin_widget = self.inputs["config"].get("admin_api_key")
+        admin_key = admin_widget.text().strip() if admin_widget is not None else ""
+        pending_keys = getattr(self, "_pending_secret_keys", set())
+        restored_admin = False
+        if (
+            admin_widget is not None
+            and "admin_api_key" in pending_keys
+            and not admin_widget.isModified()
+            and not admin_key
+        ):
+            existing_admin, _ = _get_secret_with_source(
+                profile_name=prof_name,
+                key="admin_api_key",
+                provider=prev_provider,
+            )
+            pending_keys.discard("admin_api_key")
+            if existing_admin:
+                admin_key = existing_admin
+                admin_widget.blockSignals(True)
+                try:
+                    admin_widget.setText(existing_admin)
+                    restored_admin = True
+                finally:
+                    admin_widget.blockSignals(False)
+        else:
+            pending_keys.discard("admin_api_key")
 
         try:
             res_admin = save_secret_with_fallback(
@@ -332,9 +552,12 @@ class PersistenceMixin:
                 msg,
                 QMessageBox.StandardButton.Ok,
             )
+        self._api_key_saved_in_gen = getattr(self, "_secrets_load_gen", 0)
         self._update_secret_status()
         self._mark_configuration_clean()
         self._mark_server_details_clean()
+        if restored_admin and hasattr(self, "update_status"):
+            self.update_status()
 
         # Also save monitor tab state
         self._save_monitor_state()
@@ -466,10 +689,19 @@ class PersistenceMixin:
                     ssids = ", ".join(ssids)
                 monitor_inputs["allowed_ssids"].setText(ssids)
 
-            for key, state in monitor_data.get("advanced_state", {}).items():
-                row = getattr(self, "adv_rows", {}).get("monitor", {}).get(key)
-                if row is not None:
-                    row.set_state(state)
+            saved_adv = monitor_data.get("advanced_state", {})
+            adv_container = getattr(self, "adv_rows", {})
+            is_mat = getattr(adv_container, "is_materialized", None)
+            if is_mat is not None and not is_mat("monitor"):
+                self._pending_monitor_advanced_state = (
+                    dict(saved_adv) if isinstance(saved_adv, dict) else {}
+                )
+            else:
+                mon_rows = adv_container.get("monitor", {})
+                for key, state in saved_adv.items():
+                    row = mon_rows.get(key)
+                    if row is not None:
+                        row.set_state(state)
         finally:
             for widget in blocked:
                 widget.blockSignals(False)
@@ -552,17 +784,26 @@ class PersistenceMixin:
                 s.strip() for s in ssids_text.split(",") if s.strip()
             ]
 
-        advanced_rows = getattr(self, "adv_rows", {}).get("monitor")
-        if advanced_rows is not None:
-            advanced_state = {}
-            for key, row in advanced_rows.items():
-                state = row.state()
-                if getattr(getattr(row, "def_", None), "secret_env", None):
-                    state = {"enabled": False, "value": ""}
-                advanced_state[key] = state
-            monitor_data["advanced_state"] = advanced_state
-            if hasattr(self, "monitor_config"):
-                self.monitor_config.advanced_state = advanced_state
+        adv_container = getattr(self, "adv_rows", {})
+        is_mat = getattr(adv_container, "is_materialized", None)
+        if is_mat is not None and not is_mat("monitor"):
+            pending = getattr(self, "_pending_monitor_advanced_state", None)
+            if isinstance(pending, dict):
+                monitor_data["advanced_state"] = dict(pending)
+                if hasattr(self, "monitor_config"):
+                    self.monitor_config.advanced_state = dict(pending)
+        else:
+            advanced_rows = adv_container.get("monitor")
+            if advanced_rows is not None:
+                advanced_state = {}
+                for key, row in advanced_rows.items():
+                    state = row.state()
+                    if getattr(getattr(row, "def_", None), "secret_env", None):
+                        state = {"enabled": False, "value": ""}
+                    advanced_state[key] = state
+                monitor_data["advanced_state"] = advanced_state
+                if hasattr(self, "monitor_config"):
+                    self.monitor_config.advanced_state = advanced_state
 
         # Merge with the active profile so UI-only saves do not erase monitor fields.
         try:
@@ -601,13 +842,16 @@ class PersistenceMixin:
 
         return bool(load_secrets().get("api_key"))
 
-    def _update_secret_status(self):
+    def _update_secret_status(self, *, api_val: str | None = None):
         """Shows whether secrets are in keyring or file fallback."""
         if not hasattr(self, "lbl_secret_status"):
             return
         prof = getattr(self.app_config, "profile_name", "default")
         provider = self.app_config.secrets_provider
-        api_val = SecretStore.get_secret(prof, "api_key")
+        if api_val is None:
+            api_val = (
+                SecretStore.get_secret(prof, "api_key") if provider == "keyring" else ""
+            )
         if provider == "keyring" and api_val:
             self.lbl_secret_status.setText("Secrets stored in OS keyring")
             self.lbl_secret_status.setStyleSheet("color: #22C55E;")

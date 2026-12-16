@@ -304,3 +304,30 @@ def test_parse_smoke_screenshot_arg(monkeypatch):
         )
         == "/tmp/b.png"
     )
+
+
+def test_run_gui_smoke_test_waits_for_threadpool_before_cleanup(qapp, monkeypatch):
+    import os
+    import time
+
+    from PySide6.QtCore import QRunnable, QThreadPool
+
+    monkeypatch.delenv("IMMICH_GO_GUI_CONFIG", raising=False)
+    monkeypatch.setattr(app_module, "ImmichGoGUI", _DummySmokeWindow)
+
+    dir_existed_at_task_end: list[bool] = []
+
+    class _DelayedTask(QRunnable):
+        def run(self) -> None:
+            cfg_env = os.environ.get("IMMICH_GO_GUI_CONFIG", "")
+            cfg_dir = app_module.Path(cfg_env).parent if cfg_env else None
+            time.sleep(0.08)
+            dir_existed_at_task_end.append(bool(cfg_dir and cfg_dir.is_dir()))
+
+    def fake_exercise(_window, _app, screenshot_path=None):
+        QThreadPool.globalInstance().start(_DelayedTask())
+
+    monkeypatch.setattr(app_module, "_exercise_gui_smoke", fake_exercise)
+    code = app_module.run_gui_smoke_test(duration_ms=5)
+    assert code == 0
+    assert dir_existed_at_task_end == [True]

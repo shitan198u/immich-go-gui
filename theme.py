@@ -114,17 +114,24 @@ def theme_tokens(theme: str) -> dict:
 
 _ASSETS_DIR = os.path.join(os.path.dirname(__file__), "assets")
 _QSS_TEMPLATE: str | None = None
+_QSS_CACHE: dict[tuple[str, str], str] = {}
 
 
 def build_stylesheet(theme: str) -> str:
     global _QSS_TEMPLATE
+    check_icon = os.path.join(_ASSETS_DIR, "icons", "check.svg").replace("\\", "/")
+    cache_key = (theme, check_icon)
+    cached = _QSS_CACHE.get(cache_key)
+    if cached is not None:
+        return cached
     if _QSS_TEMPLATE is None:
         qss_path = os.path.join(_ASSETS_DIR, "theme.qss")
         with open(qss_path, encoding="utf-8") as f:
             _QSS_TEMPLATE = f.read()
     t = theme_tokens(theme)
-    check_icon = os.path.join(_ASSETS_DIR, "icons", "check.svg").replace("\\", "/")
-    return _QSS_TEMPLATE.format(**t, check_icon=check_icon)
+    qss = _QSS_TEMPLATE.format(**t, check_icon=check_icon)
+    _QSS_CACHE[cache_key] = qss
+    return qss
 
 
 def apply_base_palette(theme: str):

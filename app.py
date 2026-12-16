@@ -1,5 +1,7 @@
 # nuitka-project: --assume-yes-for-downloads
 # nuitka-project: --enable-plugin=pyside6
+# nuitka-project: --include-package=core
+# nuitka-project: --include-package=gui
 # nuitka-project: --include-data-files=immich-go-gui.png=immich-go-gui.png
 # nuitka-project: --include-data-files=core/flags.toml=core/flags.toml
 # nuitka-project: --include-data-dir=assets=assets
@@ -568,6 +570,7 @@ def run_gui_smoke_test(
             sys.excepthook = prev_excepthook
         if window is not None:
             try:
+                window._is_closing = True
                 window._force_close = True
                 window.close()
                 window.deleteLater()
@@ -576,6 +579,12 @@ def run_gui_smoke_test(
                     app.processEvents()
             except Exception:
                 pass
+        try:
+            from PySide6.QtCore import QThreadPool
+
+            QThreadPool.globalInstance().waitForDone(5000)
+        except Exception:
+            pass
         if prev_cfg_env is None:
             os.environ.pop("IMMICH_GO_GUI_CONFIG", None)
         if prev_headless_env is None:

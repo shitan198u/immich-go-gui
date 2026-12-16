@@ -6,10 +6,17 @@ import logging
 import re
 from dataclasses import dataclass
 
-import requests
-from packaging.version import InvalidVersion, Version
-
 from core.binary_manager import clean_version
+
+
+def __getattr__(name: str):
+    if name == "requests":
+        import requests
+
+        globals()["requests"] = requests
+        return requests
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+
 
 _log = logging.getLogger(__name__)
 
@@ -35,6 +42,8 @@ def clean_gui_release_version(tag: str) -> str:
 
 def is_parseable_semver(version: str) -> bool:
     """Return True when *version* is a valid PEP 440 semver after GUI tag cleanup."""
+    from packaging.version import InvalidVersion, Version
+
     cleaned = clean_gui_release_version(version)
     if not cleaned:
         return False
@@ -59,7 +68,13 @@ class GuiReleaseInfo:
 def get_latest_gui_release() -> GuiReleaseInfo | None:
     """Fetch the latest stable GUI release from GitHub (/releases/latest)."""
     try:
-        res = requests.get(LATEST_RELEASE_URL, timeout=15)
+        req = globals().get("requests")
+        if req is None:
+            import requests as req
+
+            globals()["requests"] = req
+
+        res = req.get(LATEST_RELEASE_URL, timeout=15)
         res.raise_for_status()
         data = res.json()
         tag = str(data.get("tag_name", "")).strip()
@@ -86,6 +101,8 @@ def extract_base_semver(version: str) -> str:
 
 def is_update_available(installed_version: str, latest_version: str) -> bool:
     """Return True when latest_version is newer than installed_version."""
+    from packaging.version import InvalidVersion, Version
+
     if not is_parseable_semver(installed_version):
         return False
     installed = extract_base_semver(installed_version)

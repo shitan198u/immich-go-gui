@@ -53,6 +53,11 @@ def clean_date_range(text: str) -> str:
     return ",".join(parts)
 
 
+_RE_YEAR = re.compile(r"^\d{4}$")
+_RE_YEAR_MONTH = re.compile(r"^\d{4}-\d{2}$")
+_RE_YEAR_MONTH_DAY = re.compile(r"^\d{4}-\d{2}-\d{2}$")
+
+
 def _parse_partial_date(date_str: str) -> tuple[datetime | None, str | None]:
     """Helper to parse YYYY, YYYY-MM, YYYY-MM-DD.
 
@@ -62,18 +67,18 @@ def _parse_partial_date(date_str: str) -> tuple[datetime | None, str | None]:
     if not s:
         return None, "Empty date segment"
 
-    if re.match(r"^\d{4}$", s):
+    if _RE_YEAR.match(s):
         try:
             return datetime(int(s), 1, 1, tzinfo=timezone.utc), None
         except ValueError as e:
             return None, str(e)
-    elif re.match(r"^\d{4}-\d{2}$", s):
+    elif _RE_YEAR_MONTH.match(s):
         try:
             parts = s.split("-")
             return datetime(int(parts[0]), int(parts[1]), 1, tzinfo=timezone.utc), None
         except ValueError as e:
             return None, str(e)
-    elif re.match(r"^\d{4}-\d{2}-\d{2}$", s):
+    elif _RE_YEAR_MONTH_DAY.match(s):
         try:
             parts = [int(x) for x in s.split("-")]
             return datetime(parts[0], parts[1], parts[2], tzinfo=timezone.utc), None

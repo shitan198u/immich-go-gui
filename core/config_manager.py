@@ -7,21 +7,29 @@ and plaintext secrets.toml) without PySide6 or Qt dependencies.
 import logging
 import os
 import sys
+import threading
+import time
 import tomllib
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
-
-import keyring
-import tomli_w
 
 from .models import AppConfig
 
 _log = logging.getLogger(__name__)
 
 
+def __getattr__(name: str):
+    if name == "keyring":
+        import keyring as _keyring
+
+        globals()["keyring"] = _keyring
+        return _keyring
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+
+
 def _get_keyring():
-    return keyring
+    return sys.modules[__name__].keyring
 
 
 @dataclass
@@ -41,57 +49,84 @@ class SecretStore:
         return f"{profile_name}:{key}"
 
     @staticmethod
-    def set_secret(profile_name: str, key: str, value: str) -> bool:
+    def _set_secret_unlocked(
+        profile_name: str, key: str, value: str, *, clear_legacy: bool = True
+    ) -> bool:
         user = SecretStore._make_keyring_user(profile_name, key)
         try:
             _get_keyring().set_password(SecretStore.SERVICE_NAME, user, value)
-            return True
         except Exception:
             return False
+        if clear_legacy and profile_name == "default" and key == "api_key":
+            try:
+                _get_keyring().delete_password(
+                    SecretStore.SERVICE_NAME, "immich_api_key"
+                )
+            except Exception:
+                pass
+        return True
+
+    @staticmethod
+    def set_secret(profile_name: str, key: str, value: str) -> bool:
+        with _secret_store_lock:
+            return SecretStore._set_secret_unlocked(
+                profile_name, key, value, clear_legacy=True
+            )
 
     @staticmethod
     def get_secret(profile_name: str, key: str) -> str:
         user = SecretStore._make_keyring_user(profile_name, key)
-        try:
-            val = _get_keyring().get_password(SecretStore.SERVICE_NAME, user)
-            if val:
-                return val
-        except Exception:
-            pass
-
-        # Legacy compatibility for default profile api_key
-        if profile_name == "default" and key == "api_key":
+        with _secret_store_lock:
             try:
-                legacy_val = _get_keyring().get_password(
-                    SecretStore.SERVICE_NAME, "immich_api_key"
-                )
-                if legacy_val:
-                    # Non-destructive migration
-                    if SecretStore.set_secret("default", "api_key", legacy_val):
-                        # Verify read back before deleting old key
-                        verified = _get_keyring().get_password(
-                            SecretStore.SERVICE_NAME, user
-                        )
-                        if verified == legacy_val:
-                            try:
-                                _get_keyring().delete_password(
-                                    SecretStore.SERVICE_NAME, "immich_api_key"
-                                )
-                            except Exception:
-                                pass
-                    return legacy_val
+                val = _get_keyring().get_password(SecretStore.SERVICE_NAME, user)
+                if val:
+                    return val
             except Exception:
                 pass
 
-        return ""
+            # Legacy compatibility for default profile api_key
+            if profile_name == "default" and key == "api_key":
+                try:
+                    legacy_val = _get_keyring().get_password(
+                        SecretStore.SERVICE_NAME, "immich_api_key"
+                    )
+                    if legacy_val:
+                        # Non-destructive migration
+                        if SecretStore._set_secret_unlocked(
+                            "default", "api_key", legacy_val, clear_legacy=False
+                        ):
+                            # Verify read back before deleting old key
+                            verified = _get_keyring().get_password(
+                                SecretStore.SERVICE_NAME, user
+                            )
+                            if verified == legacy_val:
+                                try:
+                                    _get_keyring().delete_password(
+                                        SecretStore.SERVICE_NAME, "immich_api_key"
+                                    )
+                                except Exception:
+                                    pass
+                        return legacy_val
+                except Exception:
+                    pass
+
+            return ""
 
     @staticmethod
     def clear_secret(profile_name: str, key: str) -> None:
         user = SecretStore._make_keyring_user(profile_name, key)
-        try:
-            _get_keyring().delete_password(SecretStore.SERVICE_NAME, user)
-        except Exception:
-            pass
+        with _secret_store_lock:
+            try:
+                _get_keyring().delete_password(SecretStore.SERVICE_NAME, user)
+            except Exception:
+                pass
+            if profile_name == "default" and key == "api_key":
+                try:
+                    _get_keyring().delete_password(
+                        SecretStore.SERVICE_NAME, "immich_api_key"
+                    )
+                except Exception:
+                    pass
 
     @staticmethod
     def copy_secrets(src_profile: str, dst_profile: str) -> bool:
@@ -187,19 +222,46 @@ def default_secrets_path(profile_name: str | None = None) -> Path:
     return profile_secrets_path(target_profile)
 
 
+_atomic_write_lock = threading.Lock()
+_secret_store_lock = threading.RLock()
+
+
 def _atomic_write_text(path: Path, text: str, mode: int | None = None) -> None:
     """Atomically writes text to path and optionally sets POSIX permissions."""
-    path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_suffix(path.suffix + ".tmp")
-    tmp.write_text(text, encoding="utf-8")
+    import tempfile
 
-    if mode is not None and os.name == "posix":
+    with _atomic_write_lock:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        fd, tmp_name = tempfile.mkstemp(
+            dir=path.parent,
+            prefix=f".{path.name}.",
+            suffix=".tmp",
+        )
+        tmp = Path(tmp_name)
         try:
-            os.chmod(tmp, mode)
-        except OSError:
-            pass
+            with os.fdopen(fd, "w", encoding="utf-8") as handle:
+                handle.write(text)
 
-    os.replace(tmp, path)
+            if mode is not None and os.name == "posix":
+                try:
+                    os.chmod(tmp, mode)
+                except OSError:
+                    pass
+
+            for attempt in range(5):
+                try:
+                    os.replace(tmp, path)
+                    break
+                except PermissionError:
+                    if sys.platform != "win32" or attempt == 4:
+                        raise
+                    time.sleep(0.015 * (attempt + 1))
+        except BaseException:
+            try:
+                tmp.unlink(missing_ok=True)
+            except OSError:
+                pass
+            raise
 
 
 def _quarantine_corrupt_file(path: Path) -> None:
@@ -351,6 +413,8 @@ def save_config(
         },
     }
 
+    import tomli_w
+
     text = tomli_w.dumps(data)
     _atomic_write_text(path, text, mode=0o644)
 
@@ -382,6 +446,8 @@ def save_server_url(
     data["server"] = server
     data["schema_version"] = 3
 
+    import tomli_w
+
     text = tomli_w.dumps(data)
     _atomic_write_text(path, text, mode=0o644)
 
@@ -408,8 +474,43 @@ def save_secrets(secrets: dict, path: Path | None = None) -> None:
     if path is None:
         path = default_secrets_path()
 
+    import tomli_w
+
     text = tomli_w.dumps(secrets)
     _atomic_write_text(path, text, mode=0o600)
+
+
+def _get_secret_with_source(
+    profile_name: str = "default",
+    key: str = "api_key",
+    provider: str = "keyring",
+    secrets_path: Path | None = None,
+) -> tuple[str, str]:
+    """Resolves secret value along with its provenance ('env', 'keyring', 'config', 'none')."""
+    env_var = (
+        "IMMICH_GO_GUI_API_KEY" if key == "api_key" else "IMMICH_GO_GUI_ADMIN_API_KEY"
+    )
+    env_val = os.environ.get(env_var, "").strip()
+    if env_val:
+        return env_val, "env"
+
+    target_secrets_path = (
+        secrets_path if secrets_path is not None else default_secrets_path(profile_name)
+    )
+    if provider == "config":
+        secrets = load_secrets(target_secrets_path)
+        val = str(secrets.get(key, "")).strip()
+        if val:
+            return val, "config"
+        kr_val = SecretStore.get_secret(profile_name, key)
+        return (kr_val, "keyring") if kr_val else ("", "none")
+
+    val = SecretStore.get_secret(profile_name, key)
+    if val:
+        return val, "keyring"
+    secrets = load_secrets(target_secrets_path)
+    file_val = str(secrets.get(key, "")).strip()
+    return (file_val, "config") if file_val else ("", "none")
 
 
 def get_secret_with_fallback(
@@ -419,25 +520,13 @@ def get_secret_with_fallback(
     secrets_path: Path | None = None,
 ) -> str:
     """Resolves secret using environment overrides and provider settings."""
-    env_var = (
-        "IMMICH_GO_GUI_API_KEY" if key == "api_key" else "IMMICH_GO_GUI_ADMIN_API_KEY"
+    val, _source = _get_secret_with_source(
+        profile_name=profile_name,
+        key=key,
+        provider=provider,
+        secrets_path=secrets_path,
     )
-    env_val = os.environ.get(env_var, "").strip()
-    if env_val:
-        return env_val
-
-    if provider == "config":
-        secrets = load_secrets(secrets_path)
-        val = str(secrets.get(key, "")).strip()
-        if val:
-            return val
-        return SecretStore.get_secret(profile_name, key)
-    else:  # keyring provider
-        val = SecretStore.get_secret(profile_name, key)
-        if val:
-            return val
-        secrets = load_secrets(secrets_path)
-        return str(secrets.get(key, "")).strip()
+    return val
 
 
 def save_secret_with_fallback(
@@ -449,6 +538,9 @@ def save_secret_with_fallback(
 ) -> SecretSaveResult:
     """Saves secret according to provider preference with keyring write failure fallback."""
     value = value.strip()
+    target_secrets_path = (
+        secrets_path if secrets_path is not None else default_secrets_path(profile_name)
+    )
 
     if provider == "keyring":
         if SecretStore.set_secret(profile_name, key, value):
@@ -456,25 +548,25 @@ def save_secret_with_fallback(
             read_back = SecretStore.get_secret(profile_name, key)
             if read_back == value:
                 # Clear local file secret if present
-                secrets = load_secrets(secrets_path)
+                secrets = load_secrets(target_secrets_path)
                 if key in secrets:
                     secrets.pop(key, None)
-                    save_secrets(secrets, secrets_path)
+                    save_secrets(secrets, target_secrets_path)
                 return SecretSaveResult(ok=True, provider_used="keyring")
 
         # Keyring write failed or failed verification -> Fallback to file
-        secrets = load_secrets(secrets_path)
+        secrets = load_secrets(target_secrets_path)
         secrets[key] = value
-        save_secrets(secrets, secrets_path)
+        save_secrets(secrets, target_secrets_path)
         return SecretSaveResult(
             ok=True,
             provider_used="config",
             message="OS keyring is unavailable. Secret was saved to local secrets file instead.",
         )
     else:  # provider == "config"
-        secrets = load_secrets(secrets_path)
+        secrets = load_secrets(target_secrets_path)
         secrets[key] = value
-        save_secrets(secrets, secrets_path)
+        save_secrets(secrets, target_secrets_path)
         SecretStore.clear_secret(profile_name, key)
         return SecretSaveResult(ok=True, provider_used="config")
 
@@ -490,10 +582,11 @@ def get_api_key(config: AppConfig | None = None) -> str:
 def clear_api_key(config: AppConfig | None = None) -> None:
     """Clears API key (backwards-compatible wrapper)."""
     SecretStore.clear_secret("default", "api_key")
-    secrets = load_secrets()
+    secrets_path = default_secrets_path("default")
+    secrets = load_secrets(secrets_path)
     if "api_key" in secrets:
         secrets.pop("api_key", None)
-        save_secrets(secrets)
+        save_secrets(secrets, secrets_path)
 
 
 def set_api_key(value: str, config: AppConfig) -> SecretSaveResult:

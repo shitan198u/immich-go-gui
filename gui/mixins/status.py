@@ -130,8 +130,13 @@ class StatusMixin:
 
         srv_edit = self.inputs.get("config", {}).get("server")
         srv = normalize_server_url(srv_edit.text()) if srv_edit else ""
-        for t in ["archive-immich", "stack"]:
-            if t in self.inputs and "target-server" in self.inputs[t]:
+        is_mat = getattr(self.inputs, "is_materialized", None)
+        for t in ("archive-immich", "stack"):
+            if (
+                (is_mat is None or is_mat(t))
+                and t in self.inputs
+                and "target-server" in self.inputs[t]
+            ):
                 self.inputs[t]["target-server"].setText(
                     srv if srv else "Not Configured"
                 )

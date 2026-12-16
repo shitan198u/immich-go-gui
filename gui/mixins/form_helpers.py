@@ -61,17 +61,24 @@ class FormHelpersMixin:
         self, tab_key: str, field_errors: dict[str, str] | None
     ) -> None:
         field_errors = field_errors or {}
+        active_labels = getattr(self, "_active_error_labels", None)
+        if active_labels is None:
+            active_labels = set()
+            self._active_error_labels = active_labels
+
+        # Clear previously visible error labels that are no longer active
+        for lbl in list(active_labels):
+            lbl.clear()
+            lbl.hide()
+        active_labels.clear()
+
         for (label_tab, field_key), lbl in self._field_error_labels.items():
             if field_key in ("server", "api_key") or label_tab == tab_key:
                 msg = field_errors.get(field_key, "")
-            else:
-                msg = ""
-            if msg:
-                lbl.setText(msg)
-                lbl.show()
-            else:
-                lbl.clear()
-                lbl.hide()
+                if msg:
+                    lbl.setText(msg)
+                    lbl.show()
+                    active_labels.add(lbl)
 
     def _add_ssl_skip_row(
         self,
@@ -120,7 +127,7 @@ class FormHelpersMixin:
             line_edit.setText(folder)
 
     def _build_advanced_flags_card(self, tab_key: str, schema_key: str | None = None):
-        """Build an advanced-flags card.
+        """Build an advanced-flags card, deferring row widget creation until needed.
 
         Args:
             tab_key: Storage key for ``adv_rows`` (also the default schema).
@@ -139,29 +146,50 @@ class FormHelpersMixin:
         hint.setWordWrap(True)
         form.addRow("", hint)
 
+        card.layout.addLayout(form)
+        card.setVisible(bool(getattr(self, "is_advanced", False)))
+        self.adv_frames.append(card)
+
         if not hasattr(self, "adv_rows"):
             self.adv_rows = {}
-        self.adv_rows[tab_key] = {}
 
-        for def_ in ADVANCED_FLAGS.get(schema_key or tab_key, ()):
-            row = AdvancedFlagRow(def_)
-            row.enable.toggled.connect(lambda _, r=row: self._schedule_status_update())
-            if hasattr(row.value_widget, "textChanged"):
-                row.value_widget.textChanged.connect(
-                    lambda *_, r=row: self._schedule_status_update()
-                )
-            elif hasattr(row.value_widget, "currentIndexChanged"):
-                row.value_widget.currentIndexChanged.connect(
+        effective_schema = schema_key or tab_key
+
+        def _populate_rows():
+            rows: dict[str, AdvancedFlagRow] = {}
+            dict.__setitem__(self.adv_rows, tab_key, rows)
+            for def_ in ADVANCED_FLAGS.get(effective_schema, ()):
+                row = AdvancedFlagRow(def_)
+                row.enable.toggled.connect(
                     lambda _, r=row: self._schedule_status_update()
                 )
-            elif hasattr(row.value_widget, "valueChanged"):
-                row.value_widget.valueChanged.connect(
-                    lambda _, r=row: self._schedule_status_update()
-                )
-            self.adv_rows[tab_key][def_.key] = row
-            form.addRow("", row)
+                if hasattr(row.value_widget, "textChanged"):
+                    row.value_widget.textChanged.connect(
+                        lambda *_, r=row: self._schedule_status_update()
+                    )
+                elif hasattr(row.value_widget, "currentIndexChanged"):
+                    row.value_widget.currentIndexChanged.connect(
+                        lambda _, r=row: self._schedule_status_update()
+                    )
+                elif hasattr(row.value_widget, "valueChanged"):
+                    row.value_widget.valueChanged.connect(
+                        lambda _, r=row: self._schedule_status_update()
+                    )
+                rows[def_.key] = row
+                form.addRow("", row)
 
-        card.layout.addLayout(form)
-        card.setVisible(False)
-        self.adv_frames.append(card)
+            if tab_key == "monitor":
+                pending = getattr(self, "_pending_monitor_advanced_state", None)
+                if isinstance(pending, dict):
+                    for key, state in pending.items():
+                        row = rows.get(key)
+                        if row is not None:
+                            row.set_state(state)
+                    self._pending_monitor_advanced_state = None
+            return rows
+
+        if hasattr(self.adv_rows, "register_factory"):
+            self.adv_rows.register_factory(tab_key, _populate_rows)
+        else:
+            _populate_rows()
         return card

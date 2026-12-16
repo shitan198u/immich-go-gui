@@ -116,8 +116,11 @@ class MonitorMixin:
         if hasattr(self, "btn_monitor_cancel"):
             self.btn_monitor_cancel.clicked.connect(self._on_cancel)
 
-        # Start
-        self._configure_monitor_activation()
+        # Start monitoring activation after the initial window show when enabled.
+        if self.monitor_config.monitor_enabled:
+            QTimer.singleShot(0, self._configure_monitor_activation)
+        else:
+            self._configure_monitor_activation()
 
     def _monitor_profile_name(self) -> str:
         """Active profile name used for monitor config/state persistence."""

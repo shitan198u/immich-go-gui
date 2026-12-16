@@ -5,15 +5,10 @@ from typing import ClassVar
 
 from PySide6.QtCore import QSettings, QTimer
 from PySide6.QtWidgets import (
-    QCheckBox,
-    QComboBox,
     QHBoxLayout,
     QLabel,
-    QLineEdit,
     QMainWindow,
     QMessageBox,
-    QPlainTextEdit,
-    QSpinBox,
     QWidget,
 )
 
@@ -21,9 +16,9 @@ from core.binary_manager import BinaryManager
 from core.command_builder import build_environment
 from core.config_manager import (
     SecretStore,
-    load_config,
 )
 from core.logging_config import setup_logging
+from core.models import AppConfig
 from core.process_tracker import (
     cleanup_stale_locks,
     scan_locks,
@@ -38,7 +33,7 @@ from gui.mixins.diagnostics import DiagnosticsMixin
 from gui.mixins.execution import ExecutionMixin
 from gui.mixins.form_helpers import FormHelpersMixin
 from gui.mixins.form_state import FormStateMixin
-from gui.mixins.layout import LayoutMixin
+from gui.mixins.layout import LayoutMixin, _LazyTabDict
 from gui.mixins.menu import MenuMixin
 from gui.mixins.monitor_mixin import MonitorMixin
 from gui.mixins.persistence import PersistenceMixin
@@ -47,11 +42,9 @@ from gui.mixins.status import StatusMixin
 from gui.mixins.theme_mixin import ThemeMixin
 from gui.tabs.config_tab import build_config_tab
 from gui.tabs.monitor_tab import build_monitor_tab
-from gui.tabs.stack_tab import build_stack_tab
 from gui.tray import TrayManager
 from theme import (
     THEME_SYSTEM,
-    apply_application_theme,
     connect_screen_changes,
     connect_system_theme_changes,
     normalize_theme_mode,
@@ -117,7 +110,7 @@ class ImmichGoGUI(
         self.log.info("GUI started, profile=%s", active_profile_name())
 
         self.binary_manager = BinaryManager()
-        self.app_config = load_config()
+        self.app_config = AppConfig()
         self.settings = QSettings("Shitan198u", "ImmichGoGUI")
 
         SecretStore.migrate_from_qsettings(self.settings)
@@ -139,10 +132,9 @@ class ImmichGoGUI(
         self.theme_mode = normalize_theme_mode(
             self.settings.value("theme_mode", THEME_SYSTEM)
         )
-        apply_application_theme(self.theme_mode)
 
         self.is_advanced = False
-        self.adv_rows = {}
+        self.adv_rows = _LazyTabDict()
 
         self.central_widget = QWidget()
         self.setCentralWidget(self.central_widget)
@@ -150,9 +142,10 @@ class ImmichGoGUI(
         self.main_layout.setContentsMargins(0, 0, 0, 0)
         self.main_layout.setSpacing(0)
 
-        self.inputs = {}
+        self.inputs = _LazyTabDict()
         self.adv_frames = []
         self._field_error_labels: dict[tuple[str, str], QLabel] = {}
+        self._tab_signals_connected: set[str] = set()
 
         self._build_sidebar()
         self._build_content_area()
@@ -161,7 +154,7 @@ class ImmichGoGUI(
         self.config_tab = build_config_tab(self)
         self.upload_page = self._build_upload_page()
         self.archive_page = self._build_archive_page()
-        self.stack_tab = build_stack_tab(self)
+        self.stack_tab = self._build_stack_page_slot()
         self.monitor_tab = build_monitor_tab(self)
 
         self.stacked_widget.addWidget(self.config_tab)
@@ -174,13 +167,32 @@ class ImmichGoGUI(
         self.update_header_crumb("configuration")
         self.footer.setVisible(False)
 
-        self.check_binary_version()
-        self.load_configuration()
-        self.apply_theme(self.theme_mode)
+        if type(self).check_binary_version is not BinaryUIMixin.check_binary_version:
+            self.check_binary_version()
+        else:
+            self.check_binary_version_async()
+
+        has_custom_load = (
+            type(self).load_configuration is not PersistenceMixin.load_configuration
+        )
+        has_custom_probe = (
+            type(self)._probe_keyring is not PersistenceMixin._probe_keyring
+        )
+        if has_custom_load or has_custom_probe:
+            self.load_configuration()
+        else:
+            self.load_configuration(async_secrets=True)
+
+        if getattr(self, "_applied_theme", None) is None:
+            self.apply_theme(self.theme_mode)
         connect_system_theme_changes(self.on_system_theme_changed)
         connect_screen_changes(self._on_screen_changed)
 
-        if not self._probe_keyring() and self.app_config.secrets_provider == "keyring":
+        if (
+            (has_custom_load or has_custom_probe)
+            and not self._probe_keyring()
+            and self.app_config.secrets_provider == "keyring"
+        ):
             if os.environ.get("IMMICH_GO_GUI_HEADLESS"):
                 self.log.warning(
                     "OS keyring unavailable in headless mode; secrets will fall back to secrets.toml."
@@ -203,30 +215,10 @@ class ImmichGoGUI(
         if self.active_lock_path:
             self._start_process_timer()
 
-        self.stacked_widget.currentChanged.connect(lambda: self.update_status())
+        self.stacked_widget.currentChanged.connect(self._on_main_tab_changed)
 
-        for tab_dict in self.inputs.values():
-            for widget in tab_dict.values():
-                if isinstance(widget, QLineEdit):
-                    widget.textChanged.connect(
-                        lambda _, w=widget: self._schedule_status_update()
-                    )
-                elif isinstance(widget, QCheckBox):
-                    widget.toggled.connect(
-                        lambda _, w=widget: self._schedule_status_update()
-                    )
-                elif isinstance(widget, QComboBox):
-                    widget.currentIndexChanged.connect(
-                        lambda _, w=widget: self._schedule_status_update()
-                    )
-                elif isinstance(widget, QSpinBox):
-                    widget.valueChanged.connect(
-                        lambda _, w=widget: self._schedule_status_update()
-                    )
-                elif isinstance(widget, QPlainTextEdit):
-                    widget.textChanged.connect(
-                        lambda w=widget: self._schedule_status_update()
-                    )
+        for tab_key in self.inputs.materialized_keys():
+            self._connect_tab_signals(tab_key)
 
         self.update_status()
 
@@ -383,6 +375,7 @@ class ImmichGoGUI(
                 return
 
         if getattr(self, "_force_close", False):
+            self._is_closing = True
             self._shutdown_monitor_safely()
             if hasattr(self, "log"):
                 self.log.info("GUI closed")
@@ -410,6 +403,7 @@ class ImmichGoGUI(
         if reply == QMessageBox.StandardButton.Save:
             self._save_pending_configuration(show_popup=False)
 
+        self._is_closing = True
         self._shutdown_monitor_safely()
         if hasattr(self, "log"):
             self.log.info("GUI closed")

@@ -12,7 +12,7 @@ from theme import (
 
 
 class ThemeMixin:
-    def apply_theme(self, mode=None):
+    def apply_theme(self, mode=None, *, force: bool = False):
         if mode is None:
             mode = getattr(self, "theme_mode", THEME_SYSTEM)
         mode = normalize_theme_mode(mode)
@@ -23,13 +23,24 @@ class ThemeMixin:
             self.theme_mode_combo.blockSignals(True)
             self.theme_mode_combo.setCurrentText(mode)
             self.theme_mode_combo.blockSignals(False)
-        resolved = apply_application_theme(mode)
+        resolved = (
+            apply_application_theme(mode, force=force)
+            if force
+            else apply_application_theme(mode)
+        )
+        prev_theme = getattr(self, "_applied_theme", None)
+        prev_mode = getattr(self, "_applied_theme_mode", None)
+        if not force and prev_theme == resolved and prev_mode == mode:
+            return
+        self._applied_theme = resolved
+        self._applied_theme_mode = mode
         clear_icon_cache()
-        for widget in self.findChildren(QWidget):
-            try:
-                widget.update()
-            except TypeError:
-                pass
+        if prev_theme is not None and prev_theme != resolved:
+            for widget in self.findChildren(QWidget):
+                try:
+                    widget.update()
+                except TypeError:
+                    pass
         self.refresh_sidebar_icons(resolved)
         if hasattr(self, "activity_feed") and hasattr(
             self.activity_feed, "refresh_theme"

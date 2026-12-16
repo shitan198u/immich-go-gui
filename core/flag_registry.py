@@ -67,31 +67,88 @@ class Registry:
     tabs: dict[str, TabDef]
     flags: dict[str, tuple[FlagDef, ...]]
     secrets: dict[str, dict[str, str]]
+    _tab_keys: list[str] = field(init=False, repr=False, compare=False)
+    _upload_tabs: set[str] = field(init=False, repr=False, compare=False)
+    _archive_tabs: set[str] = field(init=False, repr=False, compare=False)
+    _server_required_tabs: set[str] = field(init=False, repr=False, compare=False)
+    _serverless_tabs: set[str] = field(init=False, repr=False, compare=False)
+    _tab_commands: dict[str, list[str]] = field(init=False, repr=False, compare=False)
+    _allowed_flags: dict[str, frozenset[str]] = field(
+        init=False, repr=False, compare=False
+    )
+    _advanced_defs: dict[str, tuple[FlagDef, ...]] = field(
+        init=False, repr=False, compare=False
+    )
+    _simple_keys: dict[str, set[str]] = field(init=False, repr=False, compare=False)
+    _advanced_keys: dict[str, set[str]] = field(init=False, repr=False, compare=False)
+
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "_tab_keys", ["config", *self.tabs.keys()])
+        object.__setattr__(
+            self,
+            "_upload_tabs",
+            {k for k, t in self.tabs.items() if t.section == "upload"},
+        )
+        object.__setattr__(
+            self,
+            "_archive_tabs",
+            {k for k, t in self.tabs.items() if t.section == "archive"},
+        )
+        object.__setattr__(
+            self,
+            "_server_required_tabs",
+            {k for k, t in self.tabs.items() if t.server_required},
+        )
+        object.__setattr__(
+            self,
+            "_serverless_tabs",
+            {k for k, t in self.tabs.items() if t.serverless},
+        )
+        object.__setattr__(
+            self, "_tab_commands", {k: list(t.command) for k, t in self.tabs.items()}
+        )
+        allowed: dict[str, frozenset[str]] = {}
+        adv_defs: dict[str, tuple[FlagDef, ...]] = {}
+        simple: dict[str, set[str]] = {}
+        adv_keys: dict[str, set[str]] = {}
+        for tab_key, defs in self.flags.items():
+            allowed[tab_key] = frozenset(d.flag for d in defs if d.flag)
+            adv_defs[tab_key] = tuple(
+                d for d in defs if d.mode == "advanced" and not d.hidden
+            )
+            simple[tab_key] = {d.key for d in defs if d.mode == "simple"}
+            adv_keys[tab_key] = {
+                d.key for d in defs if d.mode == "advanced" and not d.hidden
+            }
+        object.__setattr__(self, "_allowed_flags", allowed)
+        object.__setattr__(self, "_advanced_defs", adv_defs)
+        object.__setattr__(self, "_simple_keys", simple)
+        object.__setattr__(self, "_advanced_keys", adv_keys)
 
     # ── Derived sets (match old cli_schema.py exports) ─────────
     @property
     def tab_keys(self) -> list[str]:
-        return ["config"] + list(self.tabs.keys())
+        return list(self._tab_keys)
 
     @property
     def upload_tabs(self) -> set[str]:
-        return {k for k, t in self.tabs.items() if t.section == "upload"}
+        return set(self._upload_tabs)
 
     @property
     def archive_tabs(self) -> set[str]:
-        return {k for k, t in self.tabs.items() if t.section == "archive"}
+        return set(self._archive_tabs)
 
     @property
     def server_required_tabs(self) -> set[str]:
-        return {k for k, t in self.tabs.items() if t.server_required}
+        return set(self._server_required_tabs)
 
     @property
     def serverless_tabs(self) -> set[str]:
-        return {k for k, t in self.tabs.items() if t.serverless}
+        return set(self._serverless_tabs)
 
     @property
     def tab_commands(self) -> dict[str, list[str]]:
-        return {k: list(t.command) for k, t in self.tabs.items()}
+        return {k: list(v) for k, v in self._tab_commands.items()}
 
     @property
     def env_key_map(self) -> dict[str, dict[str, str]]:
@@ -99,34 +156,27 @@ class Registry:
 
     def allowed_flags(self, tab_key: str) -> frozenset[str]:
         """All CLI flag names allowed for a tab (replaces TAB_ALLOWED_FLAGS)."""
-        return frozenset(d.flag for d in self.flags.get(tab_key, ()) if d.flag)
+        return self._allowed_flags.get(tab_key, frozenset())
 
     def advanced_defs(self, tab_key: str) -> tuple[FlagDef, ...]:
         """Flags that appear in the advanced card."""
-        return tuple(
-            d
-            for d in self.flags.get(tab_key, ())
-            if d.mode == "advanced" and not d.hidden
-        )
+        return self._advanced_defs.get(tab_key, ())
 
     def simple_keys(self, tab_key: str) -> set[str]:
         """Keys that have simple-mode widgets."""
-        return {d.key for d in self.flags.get(tab_key, ()) if d.mode == "simple"}
+        return set(self._simple_keys.get(tab_key, ()))
 
     def advanced_keys(self, tab_key: str) -> set[str]:
         """Keys that are advanced-only (mode advanced), excluding hidden structural flags."""
-        return {
-            d.key
-            for d in self.flags.get(tab_key, ())
-            if d.mode == "advanced" and not d.hidden
-        }
+        return set(self._advanced_keys.get(tab_key, ()))
 
     def flag_allowed(self, tab_key: str, flag_name: str) -> bool:
-        return flag_name.lstrip("-") in self.allowed_flags(tab_key)
+        return flag_name.lstrip("-") in self._allowed_flags.get(tab_key, frozenset())
 
 
 def _load_registry(path: Path = _FLAGS_TOML) -> Registry:
-    raw = tomllib.loads(path.read_text(encoding="utf-8"))
+    with path.open("rb") as f:
+        raw = tomllib.load(f)
 
     tabs: dict[str, TabDef] = {}
     for key, meta in raw.get("tabs", {}).items():

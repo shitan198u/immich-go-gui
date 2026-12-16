@@ -5,8 +5,6 @@ Pure Python module, Qt-free.
 
 from dataclasses import dataclass
 
-import requests
-
 
 @dataclass
 class ConnectionTestResult:
@@ -42,6 +40,13 @@ def test_immich_connection(
 
     if not api_key:
         return ConnectionTestResult(ok=False, message="API key is empty")
+
+    try:
+        import requests
+    except Exception as exc:
+        return ConnectionTestResult(
+            ok=False, message=f"Failed to load HTTP client: {exc}"
+        )
 
     target_endpoint = f"{clean_url}/api/server/about"
     headers = {

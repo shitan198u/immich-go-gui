@@ -24,6 +24,38 @@ class _BinaryCheckSignals(QObject):
     finished = Signal(str, object, str)
 
 
+class _BinaryVersionSignals(QObject):
+    finished = Signal(int, object, str)
+
+
+class _BinaryVersionTask(QRunnable):
+    def __init__(
+        self, gen: int, manager, signals: _BinaryVersionSignals, is_closing_fn=None
+    ) -> None:
+        super().__init__()
+        self._gen = gen
+        self._manager = manager
+        self._signals = signals
+        self._is_closing_fn = is_closing_fn
+
+    def _is_closing(self) -> bool:
+        return bool(self._is_closing_fn is not None and self._is_closing_fn())
+
+    def run(self) -> None:
+        if self._is_closing():
+            return
+        status = self._manager.check_binary()
+        if self._is_closing():
+            return
+        binary_path = self._manager.resolve_binary_path()
+        if self._is_closing():
+            return
+        try:
+            self._signals.finished.emit(self._gen, status, binary_path)
+        except RuntimeError:
+            pass
+
+
 class _BinaryCheckTask(QRunnable):
     def __init__(
         self, manager, signals: _BinaryCheckSignals, current_version: str = ""
@@ -75,8 +107,41 @@ class BinaryUIMixin:
         return True, "Binary ready."
 
     def check_binary_version(self):
+        self._binary_version_gen = getattr(self, "_binary_version_gen", 0) + 1
         status = self.binary_manager.check_binary()
         self.binary_path = self.binary_manager.resolve_binary_path()
+        self._apply_binary_version_result(status, self.binary_path)
+
+    def check_binary_version_async(self) -> None:
+        self._binary_version_gen = getattr(self, "_binary_version_gen", 0) + 1
+        gen = self._binary_version_gen
+        self.binary_path = self.binary_manager.resolve_binary_path()
+        self.current_version = "Checking version…"
+        if hasattr(self, "lbl_binary_path"):
+            self.lbl_binary_path.setText(self.binary_path)
+        if not hasattr(self, "_binary_version_signals"):
+            self._binary_version_signals = _BinaryVersionSignals(self)
+            self._binary_version_signals.finished.connect(
+                self._on_binary_version_checked
+            )
+        QThreadPool.globalInstance().start(
+            _BinaryVersionTask(
+                gen,
+                self.binary_manager,
+                self._binary_version_signals,
+                is_closing_fn=lambda: getattr(self, "_is_closing", False),
+            )
+        )
+
+    def _on_binary_version_checked(self, gen: int, status, binary_path: str) -> None:
+        if getattr(self, "_is_closing", False):
+            return
+        if gen != getattr(self, "_binary_version_gen", 0):
+            return
+        self._apply_binary_version_result(status, binary_path)
+
+    def _apply_binary_version_result(self, status, binary_path: str) -> None:
+        self.binary_path = binary_path
         self.current_version = status.version_text
 
         self._set_binary_status(
