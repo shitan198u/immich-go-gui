@@ -58,13 +58,14 @@ class ThemeMixin:
             if hasattr(btn, "icon_name") and btn.icon_name:
                 btn.setIcon(load_themed_icon(btn.icon_name, theme))
                 btn.setIconSize(QSize(18, 18))
-        if hasattr(self, "btn_profile_pill") and getattr(
-            self.btn_profile_pill, "icon_name", None
-        ):
-            self.btn_profile_pill.setIcon(
-                load_themed_icon(self.btn_profile_pill.icon_name, theme)
+        if hasattr(self, "profile_icon_label"):
+            self.profile_icon_label.setPixmap(
+                load_themed_icon("user", theme).pixmap(18, 18)
             )
-            self.btn_profile_pill.setIconSize(QSize(14, 14))
+        if hasattr(self, "profile_chevron_label"):
+            self.profile_chevron_label.setPixmap(
+                load_themed_icon("chevron-down", theme).pixmap(14, 14)
+            )
         themed_actions = getattr(self, "_themed_actions", None)
         if themed_actions:
             alive_actions = []

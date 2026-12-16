@@ -2,7 +2,7 @@ from collections.abc import Callable
 from importlib import import_module
 from typing import Any, ClassVar
 
-from PySide6.QtCore import QSize, Qt
+from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
     QCheckBox,
     QComboBox,
@@ -12,6 +12,7 @@ from PySide6.QtWidgets import (
     QLineEdit,
     QPlainTextEdit,
     QPushButton,
+    QSizePolicy,
     QSpinBox,
     QStackedWidget,
     QTabWidget,
@@ -376,15 +377,55 @@ class LayoutMixin:
         sidebar_layout.setContentsMargins(12, 14, 12, 14)
         sidebar_layout.setSpacing(6)
 
-        self.btn_profile_pill = QPushButton(f"Profile: {active_profile_name()}")
+        self.btn_profile_pill = QPushButton()
         self.btn_profile_pill.setObjectName("ProfilePill")
-        self.btn_profile_pill.icon_name = "user"
-        self.btn_profile_pill.setIconSize(QSize(14, 14))
         self.btn_profile_pill.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_profile_pill.setToolTip("Switch or manage configuration profiles")
+        self.btn_profile_pill.setSizePolicy(
+            QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed
+        )
         self.btn_profile_pill.clicked.connect(self._open_profiles_popup)
+
+        pill_layout = QHBoxLayout(self.btn_profile_pill)
+        pill_layout.setContentsMargins(10, 8, 10, 8)
+        pill_layout.setSpacing(10)
+
+        self.profile_icon_label = QLabel()
+        self.profile_icon_label.setFixedSize(18, 18)
+        self.profile_icon_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.profile_icon_label.setAttribute(
+            Qt.WidgetAttribute.WA_TransparentForMouseEvents, True
+        )
+        pill_layout.addWidget(self.profile_icon_label)
+
+        pill_text_col = QVBoxLayout()
+        pill_text_col.setContentsMargins(0, 0, 0, 0)
+        pill_text_col.setSpacing(1)
+
+        pill_caption = QLabel("PROFILE")
+        pill_caption.setObjectName("ProfileCaption")
+        pill_caption.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
+        pill_text_col.addWidget(pill_caption)
+
+        self.profile_name_label = QLabel(active_profile_name())
+        self.profile_name_label.setObjectName("ProfileName")
+        self.profile_name_label.setAttribute(
+            Qt.WidgetAttribute.WA_TransparentForMouseEvents, True
+        )
+        pill_text_col.addWidget(self.profile_name_label)
+
+        pill_layout.addLayout(pill_text_col, 1)
+
+        self.profile_chevron_label = QLabel()
+        self.profile_chevron_label.setFixedSize(14, 14)
+        self.profile_chevron_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.profile_chevron_label.setAttribute(
+            Qt.WidgetAttribute.WA_TransparentForMouseEvents, True
+        )
+        pill_layout.addWidget(self.profile_chevron_label)
+
         sidebar_layout.addWidget(self.btn_profile_pill)
-        sidebar_layout.addSpacing(6)
+        sidebar_layout.addSpacing(8)
 
         self.btn_config = NavItem("Configuration", None)
         self.btn_config.icon_name = "settings"
@@ -435,6 +476,7 @@ class LayoutMixin:
 
     def _open_profiles_popup(self):
         if hasattr(self, "profiles_menu") and hasattr(self, "btn_profile_pill"):
+            self.profiles_menu.setMinimumWidth(self.btn_profile_pill.width())
             pos = self.btn_profile_pill.mapToGlobal(
                 self.btn_profile_pill.rect().bottomLeft()
             )

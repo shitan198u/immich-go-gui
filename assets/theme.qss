@@ -602,19 +602,35 @@ QFrame#SidebarDivider {{
 }}
 
 QPushButton#ProfilePill {{
-    text-align: left;
-    padding: 7px 10px;
-    font-size: 12px;
-    font-weight: 600;
-    color: {text_muted};
     background-color: {surface_alt};
     border: 1px solid {border};
-    border-radius: 6px;
+    border-radius: 8px;
+    min-height: 44px;
+    padding: 0px;
 }}
 
 QPushButton#ProfilePill:hover {{
-    color: {text};
+    background-color: {surface};
     border-color: {accent};
+}}
+
+QPushButton#ProfilePill:pressed {{
+    background-color: {bg};
+}}
+
+QLabel#ProfileCaption {{
+    font-size: 10px;
+    font-weight: 700;
+    letter-spacing: 0.6px;
+    color: {text_muted};
+    background-color: transparent;
+}}
+
+QLabel#ProfileName {{
+    font-size: 13px;
+    font-weight: 600;
+    color: {text};
+    background-color: transparent;
 }}
 
 QPushButton#ActiveAdvBadge {{

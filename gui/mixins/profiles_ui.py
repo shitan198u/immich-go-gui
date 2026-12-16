@@ -16,8 +16,10 @@ class ProfilesUIMixin:
     def update_window_title(self):
         active = active_profile_name()
         self.setWindowTitle(f"Immich Go GUI — {active}")
+        if hasattr(self, "profile_name_label"):
+            self.profile_name_label.setText(active)
         if hasattr(self, "btn_profile_pill"):
-            self.btn_profile_pill.setText(f"Profile: {active}")
+            self.btn_profile_pill.setAccessibleName(f"Profile: {active}")
 
     def _prompt_profile_switch_saves(self, active: str) -> bool:
         """Return True to continue switching, False to cancel."""
