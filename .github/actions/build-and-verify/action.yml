@@ -24,6 +24,14 @@ inputs:
     description: 'Directory where rendered GUI smoke screenshots are saved'
     required: false
     default: ''
+  run-real-e2e:
+    description: 'Run compiled binary against disposable real Immich Docker server + real immich-go (Linux only)'
+    required: false
+    default: 'false'
+  github-token:
+    description: 'Optional GitHub token to avoid API rate limits when downloading immich-go releases'
+    required: false
+    default: ''
 
 outputs:
   macos-suffix:
@@ -432,3 +440,49 @@ runs:
       run: |
         SHOT_DIR="${SCREENSHOT_DIR_INPUT:-$RUNNER_TEMP/smoke-screenshots}"
         bash scripts/verify_packaged_linux.sh "$BUILD_VERSION" "$SHOT_DIR"
+
+    - name: Provision Real Immich Docker Server
+      if: inputs.os-name == 'linux' && inputs.run-real-e2e == 'true'
+      shell: bash
+      env:
+        E2E_INSTALL_DIR: /tmp/immich-gui-e2e-server
+        E2E_PORT: '2283'
+        IMMICH_VERSION: release
+      run: bash scripts/e2e/provision_immich.sh
+
+    - name: Run Compiled App Real-Binary E2E Smoke Test
+      if: inputs.os-name == 'linux' && inputs.run-real-e2e == 'true'
+      shell: bash
+      env:
+        E2E_INSTALL_DIR: /tmp/immich-gui-e2e-server
+        GITHUB_TOKEN: ${{ inputs.github-token }}
+      run: |
+        set -euo pipefail
+        set -a
+        # shellcheck source=/dev/null
+        source "$E2E_INSTALL_DIR/e2eusers.env"
+        set +a
+        export IMMICH_GO_GUI_HEADLESS=1
+        QT_QPA_PLATFORM=offscreen app.dist/Immich-Go-GUI --smoke-test-e2e
+
+    - name: Collect Immich Server Logs on Failure
+      if: failure() && inputs.os-name == 'linux' && inputs.run-real-e2e == 'true'
+      shell: bash
+      env:
+        E2E_INSTALL_DIR: /tmp/immich-gui-e2e-server
+      run: |
+        mkdir -p "${RUNNER_TEMP}/e2e-logs"
+        if [ -f "$E2E_INSTALL_DIR/docker-compose.yml" ] && [ -f "$E2E_INSTALL_DIR/docker-compose.e2e.yml" ]; then
+          docker compose --project-name immich-gui-e2e \
+            -f "$E2E_INSTALL_DIR/docker-compose.yml" \
+            -f "$E2E_INSTALL_DIR/docker-compose.e2e.yml" \
+            --env-file "$E2E_INSTALL_DIR/.env" \
+            logs --tail=200 immich-server > "${RUNNER_TEMP}/e2e-logs/immich-server.log" 2>&1 || true
+        fi
+
+    - name: Cleanup Immich Docker Stack
+      if: always() && inputs.os-name == 'linux' && inputs.run-real-e2e == 'true'
+      shell: bash
+      env:
+        E2E_INSTALL_DIR: /tmp/immich-gui-e2e-server
+      run: bash scripts/e2e/provision_immich.sh --cleanup

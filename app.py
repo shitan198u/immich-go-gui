@@ -647,11 +647,14 @@ def run_e2e_smoke_test() -> int:
             os.environ["IMMICH_GO_GUI_CONFIG"] = str(temp_cfg_dir / "config.toml")
 
         media_env = os.environ.get("IMMICH_E2E_MEDIA_DIR", "").strip()
+        binary_env = os.environ.get("IMMICH_E2E_BINARY", "").strip()
+        go_ver_env = os.environ.get("IMMICH_E2E_GO_VERSION", "").strip()
         run_real_e2e_smoke(
             server_url=os.environ.get("IMMICH_E2E_URL", ""),
             api_key=os.environ.get("IMMICH_E2E_API_KEY", ""),
-            binary_path=os.environ.get("IMMICH_E2E_BINARY", ""),
+            binary_path=binary_env or None,
             media_dir=Path(media_env) if media_env else None,
+            immich_go_version=go_ver_env or None,
         )
         print("smoke-test-e2e: ok")
         return 0

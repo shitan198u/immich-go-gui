@@ -14,7 +14,12 @@ import tempfile
 import zlib
 from pathlib import Path
 
-from core.binary_manager import parse_version_output
+from core.binary_manager import (
+    RECOMMENDED_IMMICH_GO_VERSION,
+    BinaryManager,
+    clean_version,
+    parse_version_output,
+)
 from core.command_builder import (
     CommandPlan,
     build_plan_from_state,
@@ -35,9 +40,7 @@ def create_sample_png(dest_dir: Path, filename: str = "e2e_sample.png") -> Path:
     """Create a minimal valid 8x8 RGB PNG file using only the Python stdlib."""
     dest_dir.mkdir(parents=True, exist_ok=True)
     width, height = 8, 8
-    raw_rows = b"".join(
-        b"\x00" + (b"\x20\x90\xd0" * width) for _ in range(height)
-    )
+    raw_rows = b"".join(b"\x00" + (b"\x20\x90\xd0" * width) for _ in range(height))
 
     def _chunk(tag: bytes, data: bytes) -> bytes:
         crc = zlib.crc32(tag + data) & 0xFFFFFFFF
@@ -88,6 +91,7 @@ def execute_plan_via_launcher_env(
                 text=True,
                 stdin=subprocess.DEVNULL,
                 timeout=timeout,
+                check=False,
             )
             return proc.returncode, proc.stdout, proc.stderr
 
@@ -100,13 +104,16 @@ def execute_plan_via_launcher_env(
             text=True,
             stdin=subprocess.DEVNULL,
             timeout=timeout,
+            check=False,
         )
         return proc.returncode, proc.stdout, proc.stderr
     finally:
         shutil.rmtree(temp_dir, ignore_errors=True)
 
 
-def verify_immich_has_assets(server_url: str, api_key: str, timeout: float = 10.0) -> int:
+def verify_immich_has_assets(
+    server_url: str, api_key: str, timeout: float = 10.0
+) -> int:
     """Query the real Immich server to verify at least one asset was uploaded."""
     import requests
 
@@ -182,11 +189,29 @@ def _run_checked_scenario(
     return stdout, stderr
 
 
+def ensure_real_immich_go(dest_dir: Path, version: str | None = None) -> Path:
+    """Download, SHA256-verify, and extract a real immich-go binary using BinaryManager."""
+    target_ver = clean_version(version or RECOMMENDED_IMMICH_GO_VERSION)
+    if not target_ver:
+        raise RuntimeError(f"Invalid immich-go version: {version!r}")
+    bm = BinaryManager(base_dir=str(dest_dir))
+    ok, msg = bm.download_and_install(target_ver)
+    if not ok:
+        raise RuntimeError(f"Failed to install immich-go v{target_ver}: {msg}")
+    resolved = bm.resolve_binary_path()
+    if not resolved or not Path(resolved).is_file():
+        raise RuntimeError(
+            f"immich-go v{target_ver} installed but binary not found at {resolved!r}"
+        )
+    return Path(resolved)
+
+
 def run_real_e2e_smoke(
     server_url: str,
     api_key: str,
-    binary_path: str,
+    binary_path: str | None = None,
     media_dir: Path | None = None,
+    immich_go_version: str | None = None,
 ) -> None:
     """Run end-to-end checks against a real immich-go binary and real Immich server."""
     clean_url = normalize_server_url(server_url)
@@ -194,65 +219,79 @@ def run_real_e2e_smoke(
         raise RuntimeError("IMMICH_E2E_URL is required")
     if not api_key:
         raise RuntimeError("IMMICH_E2E_API_KEY is required")
-    if not binary_path or not Path(binary_path).is_file():
-        raise RuntimeError(f"immich-go binary not found at: {binary_path}")
 
-    # 1. Verify real immich-go binary responds to `version`
-    ver_proc = subprocess.run(
-        [binary_path, "version"],
-        capture_output=True,
-        text=True,
-        stdin=subprocess.DEVNULL,
-        timeout=30,
-    )
-    if ver_proc.returncode != 0:
-        raise RuntimeError(
-            f"immich-go version failed (exit {ver_proc.returncode}): "
-            f"{ver_proc.stdout} {ver_proc.stderr}"
-        )
-    parsed_ver = parse_version_output(ver_proc.stdout or ver_proc.stderr)
-    if not parsed_ver:
-        raise RuntimeError(
-            f"Could not parse immich-go version from output: {ver_proc.stdout!r}"
-        )
+    temp_bin_dir: Path | None = None
+    if binary_path:
+        if not Path(binary_path).is_file():
+            raise RuntimeError(f"immich-go binary not found at: {binary_path}")
+        resolved_binary = binary_path
+    else:
+        temp_bin_dir = Path(tempfile.mkdtemp(prefix="immich-e2e-bin-"))
+        try:
+            resolved_binary = str(
+                ensure_real_immich_go(temp_bin_dir, version=immich_go_version)
+            )
+        except Exception:
+            shutil.rmtree(temp_bin_dir, ignore_errors=True)
+            raise
 
-    # 2. Live Immich connection preflight (valid key + invalid key)
-    ok_res = test_immich_connection(clean_url, api_key)
-    if not ok_res.ok or ok_res.status_code != 200:
-        raise RuntimeError(
-            f"Connection preflight failed: {ok_res.message} (status={ok_res.status_code})"
-        )
-
-    bad_res = test_immich_connection(clean_url, "invalid-e2e-api-key")
-    if bad_res.ok or bad_res.status_code not in (401, 403):
-        raise RuntimeError(
-            f"Expected 401/403 for invalid API key, got ok={bad_res.ok} "
-            f"status={bad_res.status_code}"
-        )
-
-    # 3. Config & secret persistence roundtrip in isolated config dir
-    save_server_url(clean_url)
-    cfg = load_config()
-    set_api_key(api_key, cfg)
-    reloaded = load_config()
-    if reloaded.server_url != clean_url:
-        raise RuntimeError(
-            f"Config server_url roundtrip mismatch: {reloaded.server_url!r} != {clean_url!r}"
-        )
-    if get_api_key(reloaded) != api_key:
-        raise RuntimeError("API key secret roundtrip mismatch")
-    cfg_text = default_config_path().read_text(encoding="utf-8")
-    if api_key in cfg_text:
-        raise RuntimeError("API key leaked into config.toml")
-
-    # 4. Prepare sample media folder if not provided
     created_temp_media = False
-    if media_dir is None:
-        media_dir = Path(tempfile.mkdtemp(prefix="immich-e2e-media-"))
-        created_temp_media = True
-        create_sample_png(media_dir / "E2EAlbum", "e2e_sample.png")
-
     try:
+        # 1. Verify real immich-go binary responds to `version`
+        ver_proc = subprocess.run(
+            [resolved_binary, "version"],
+            capture_output=True,
+            text=True,
+            stdin=subprocess.DEVNULL,
+            timeout=30,
+            check=False,
+        )
+        if ver_proc.returncode != 0:
+            raise RuntimeError(
+                f"immich-go version failed (exit {ver_proc.returncode}): "
+                f"{ver_proc.stdout} {ver_proc.stderr}"
+            )
+        parsed_ver = parse_version_output(ver_proc.stdout or ver_proc.stderr)
+        if not parsed_ver:
+            raise RuntimeError(
+                f"Could not parse immich-go version from output: {ver_proc.stdout!r}"
+            )
+
+        # 2. Live Immich connection preflight (valid key + invalid key)
+        ok_res = test_immich_connection(clean_url, api_key)
+        if not ok_res.ok or ok_res.status_code != 200:
+            raise RuntimeError(
+                f"Connection preflight failed: {ok_res.message} (status={ok_res.status_code})"
+            )
+
+        bad_res = test_immich_connection(clean_url, "invalid-e2e-api-key")
+        if bad_res.ok or bad_res.status_code not in (401, 403):
+            raise RuntimeError(
+                f"Expected 401/403 for invalid API key, got ok={bad_res.ok} "
+                f"status={bad_res.status_code}"
+            )
+
+        # 3. Config & secret persistence roundtrip in isolated config dir
+        save_server_url(clean_url)
+        cfg = load_config()
+        set_api_key(api_key, cfg)
+        reloaded = load_config()
+        if reloaded.server_url != clean_url:
+            raise RuntimeError(
+                f"Config server_url roundtrip mismatch: {reloaded.server_url!r} != {clean_url!r}"
+            )
+        if get_api_key(reloaded) != api_key:
+            raise RuntimeError("API key secret roundtrip mismatch")
+        cfg_text = default_config_path().read_text(encoding="utf-8")
+        if api_key in cfg_text:
+            raise RuntimeError("API key leaked into config.toml")
+
+        # 4. Prepare sample media folder if not provided
+        if media_dir is None:
+            media_dir = Path(tempfile.mkdtemp(prefix="immich-e2e-media-"))
+            created_temp_media = True
+            create_sample_png(media_dir / "E2EAlbum", "e2e_sample.png")
+
         config_state = {
             "server": clean_url,
             "api_key": api_key,
@@ -271,7 +310,7 @@ def run_real_e2e_smoke(
             tab_key="upload-folder",
             config_state=config_state,
             tab_state=upload_state,
-            binary_path=binary_path,
+            binary_path=resolved_binary,
             api_key=api_key,
             dry_run=True,
             advanced_state=upload_adv,
@@ -282,7 +321,7 @@ def run_real_e2e_smoke(
             tab_key="upload-folder",
             config_state=config_state,
             tab_state=upload_state,
-            binary_path=binary_path,
+            binary_path=resolved_binary,
             api_key=api_key,
             dry_run=False,
             advanced_state=upload_adv,
@@ -299,7 +338,7 @@ def run_real_e2e_smoke(
             tab_key="upload-folder",
             config_state=config_state,
             tab_state=upload_state,
-            binary_path=binary_path,
+            binary_path=resolved_binary,
             api_key=api_key,
             dry_run=True,
             advanced_state=upload_adv,
@@ -310,10 +349,12 @@ def run_real_e2e_smoke(
             tab_key="stack",
             config_state=config_state,
             tab_state={},
-            binary_path=binary_path,
+            binary_path=resolved_binary,
             api_key=api_key,
             dry_run=True,
         )
     finally:
-        if created_temp_media:
+        if created_temp_media and media_dir is not None:
             shutil.rmtree(media_dir, ignore_errors=True)
+        if temp_bin_dir is not None:
+            shutil.rmtree(temp_bin_dir, ignore_errors=True)

@@ -151,9 +151,50 @@ def test_binary_manager_get_release_asset_url(monkeypatch):
                 ]
             }
 
+    monkeypatch.delenv("GITHUB_TOKEN", raising=False)
+    monkeypatch.delenv("GH_TOKEN", raising=False)
     monkeypatch.setattr("requests.get", lambda url, timeout=10: MockResponse())
     url = bm.get_release_asset_url("0.32.0")
     assert "immich-go_0.32.0_linux_x86_64.tar.gz" in url
+
+
+def test_binary_manager_get_download_url_matches_upstream_asset_naming():
+    from core.binary_manager import BinaryManager
+
+    assert (
+        BinaryManager(os_name="linux", arch="x86_64").get_download_url("0.32.0")
+        == "https://github.com/simulot/immich-go/releases/download/v0.32.0/immich-go_Linux_x86_64.tar.gz"
+    )
+    assert (
+        BinaryManager(os_name="win32", arch="amd64").get_download_url("0.32.0")
+        == "https://github.com/simulot/immich-go/releases/download/v0.32.0/immich-go_Windows_x86_64.zip"
+    )
+    assert (
+        BinaryManager(os_name="darwin", arch="arm64").get_download_url("0.32.0")
+        == "https://github.com/simulot/immich-go/releases/download/v0.32.0/immich-go_Darwin_arm64.tar.gz"
+    )
+
+
+def test_binary_manager_sends_github_token_when_present(monkeypatch):
+    from core.binary_manager import BinaryManager
+
+    seen_headers: list[dict | None] = []
+
+    class MockResponse:
+        status_code = 200
+
+        def json(self):
+            return {"assets": []}
+
+    def _fake_get(_url, timeout=10, headers=None):
+        seen_headers.append(headers)
+        return MockResponse()
+
+    monkeypatch.setenv("GITHUB_TOKEN", "ghp_test_token")
+    monkeypatch.setattr("requests.get", _fake_get)
+    bm = BinaryManager(os_name="linux", arch="x86_64")
+    bm._fetch_release_json("0.32.0")
+    assert seen_headers and seen_headers[0]["Authorization"] == "Bearer ghp_test_token"
 
 
 def test_binary_manager_verify_extracted_binary(tmp_path):

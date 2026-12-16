@@ -236,7 +236,8 @@ class BinaryManager:
         save_binary_metadata(meta, self.metadata_path)
 
     def resolve_binary_path(self, meta: dict | None = None) -> str:
-        return get_binary_path(meta, self.base_dir)
+        meta_data = meta if meta is not None else self.load_metadata()
+        return get_binary_path(meta_data, self.base_dir)
 
     def check_binary(self) -> BinaryStatus:
         """Inspects the local binary and returns a BinaryStatus."""
@@ -331,13 +332,49 @@ class BinaryManager:
             message=f"Unknown support status for version {version_text}.",
         )
 
+    def _github_request_kwargs(self, timeout: int) -> dict:
+        """Build kwargs for GitHub API requests, attaching CI/user token if set."""
+        kwargs: dict = {"timeout": timeout}
+        token = (
+            os.environ.get("GITHUB_TOKEN") or os.environ.get("GH_TOKEN") or ""
+        ).strip()
+        if token:
+            kwargs["headers"] = {
+                "Authorization": f"Bearer {token}",
+                "Accept": "application/vnd.github+json",
+            }
+        return kwargs
+
+    def _resolve_platform_asset_spec(self) -> tuple[str, str, str]:
+        """Return (OS title name, arch token, archive extension) for release assets."""
+        if self.os_name.startswith("win"):
+            target_os = "Windows"
+            ext = ".zip"
+        elif self.os_name.startswith("darwin"):
+            target_os = "Darwin"
+            ext = ".tar.gz"
+        else:
+            target_os = "Linux"
+            ext = ".tar.gz"
+
+        arch_map = {
+            "x86_64": "x86_64",
+            "amd64": "x86_64",
+            "aarch64": "arm64",
+            "arm64": "arm64",
+            "i386": "i386",
+            "i686": "i386",
+        }
+        target_arch = arch_map.get(self.arch, "x86_64")
+        return target_os, target_arch, ext
+
     def get_latest_version(self) -> str | None:
         """Fetch latest release tag from GitHub."""
         try:
             import requests
 
             url = "https://api.github.com/repos/simulot/immich-go/releases/latest"
-            res = requests.get(url, timeout=15)
+            res = requests.get(url, **self._github_request_kwargs(timeout=15))
             res.raise_for_status()
             data = res.json()
             tag = data.get("tag_name", "")
@@ -350,11 +387,12 @@ class BinaryManager:
         try:
             import requests
 
+            req_kwargs = self._github_request_kwargs(timeout=15)
             url = f"https://api.github.com/repos/simulot/immich-go/releases/tags/v{clean_version(version)}"
-            res = requests.get(url, timeout=15)
+            res = requests.get(url, **req_kwargs)
             if res.status_code == 404:
                 url = f"https://api.github.com/repos/simulot/immich-go/releases/tags/{clean_version(version)}"
-                res = requests.get(url, timeout=15)
+                res = requests.get(url, **req_kwargs)
             res.raise_for_status()
             data = res.json()
             return data.get("body", "") or ""
@@ -369,30 +407,8 @@ class BinaryManager:
             return None
 
         clean_v = clean_version(version)
-
-        # OS detection
-        if self.os_name.startswith("win"):
-            target_os = "Windows"
-            ext = ".zip"
-        elif self.os_name.startswith("darwin"):
-            target_os = "Darwin"
-            ext = ".tar.gz"
-        else:
-            target_os = "Linux"
-            ext = ".tar.gz"
-
-        # Arch detection
-        arch_map = {
-            "x86_64": "x86_64",
-            "amd64": "x86_64",
-            "aarch64": "arm64",
-            "arm64": "arm64",
-            "i386": "i386",
-            "i686": "i386",
-        }
-        target_arch = arch_map.get(self.arch, "x86_64")
-
-        filename = f"immich-go_{clean_v}_{target_os}_{target_arch}{ext}"
+        target_os, target_arch, ext = self._resolve_platform_asset_spec()
+        filename = f"immich-go_{target_os}_{target_arch}{ext}"
         return f"https://github.com/simulot/immich-go/releases/download/v{clean_v}/{filename}"
 
     def evaluate_update(
@@ -490,9 +506,10 @@ class BinaryManager:
             f"https://api.github.com/repos/simulot/immich-go/releases/tags/v{clean_v}",
             f"https://api.github.com/repos/simulot/immich-go/releases/tags/{clean_v}",
         ]
+        req_kwargs = self._github_request_kwargs(timeout=10)
         for u in urls:
             try:
-                res = requests.get(u, timeout=10)
+                res = requests.get(u, **req_kwargs)
                 if res.status_code == 200:
                     return res.json()
             except Exception:
@@ -549,25 +566,8 @@ class BinaryManager:
         if not clean_v:
             return None
 
-        if self.os_name.startswith("win"):
-            target_os = "windows"
-            ext = ".zip"
-        elif self.os_name.startswith("darwin"):
-            target_os = "darwin"
-            ext = ".tar.gz"
-        else:
-            target_os = "linux"
-            ext = ".tar.gz"
-
-        arch_map = {
-            "x86_64": "x86_64",
-            "amd64": "x86_64",
-            "aarch64": "arm64",
-            "arm64": "arm64",
-            "i386": "i386",
-            "i686": "i386",
-        }
-        target_arch = arch_map.get(self.arch, "x86_64")
+        title_os, target_arch, ext = self._resolve_platform_asset_spec()
+        target_os = title_os.lower()
 
         data = self._fetch_release_json(clean_v)
         if data:

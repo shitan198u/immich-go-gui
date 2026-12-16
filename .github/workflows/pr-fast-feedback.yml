@@ -74,7 +74,7 @@ jobs:
           fi
 
           # Trigger compiled Nuitka + packaged container smoke tests when entrypoint, theme/UI shell, packaging, or build workflows change (or when labeled verify-build)
-          COMPILED_FILES=$(echo "$CHANGED_FILES" | grep -E '^(app\.py|theme\.py|pyproject\.toml|uv\.lock|packaging/|assets/|gui/main_window\.py|gui/mixins/theme_mixin\.py|core/flags\.toml|scripts/(verify_packaged_linux\.sh|collect_appimage_libs\.py)|\.github/actions/build-and-verify/|\.github/workflows/(release|pr-fast-feedback)\.yml)' || true)
+          COMPILED_FILES=$(echo "$CHANGED_FILES" | grep -E '^(app\.py|theme\.py|pyproject\.toml|uv\.lock|packaging/|assets/|gui/main_window\.py|gui/mixins/theme_mixin\.py|core/(flags\.toml|(command_builder|advanced_flags|binary_manager|network|terminal_launcher|e2e_smoke)\.py)|scripts/(verify_packaged_linux\.sh|collect_appimage_libs\.py|e2e/)|\.github/actions/build-and-verify/|\.github/workflows/(release|pr-fast-feedback)\.yml)' || true)
 
           if [[ "$HAS_VERIFY_LABEL" == "true" ]] || [[ -n "$COMPILED_FILES" ]]; then
             echo "🏗️ Compiled & packaged build smoke verification required"
@@ -222,6 +222,8 @@ jobs:
           os-name: ${{ matrix.name }}
           version: 1.0.0-pr.${{ github.event.pull_request.number || github.run_number }}
           screenshot-dir: ${{ runner.temp }}/smoke-screenshots
+          run-real-e2e: ${{ matrix.name == 'linux' }}
+          github-token: ${{ github.token }}
 
       - name: Upload PR GUI smoke screenshots
         if: always()
@@ -229,6 +231,14 @@ jobs:
         with:
           name: pr-smoke-screenshots-${{ matrix.name }}
           path: ${{ runner.temp }}/smoke-screenshots/*.png
+          if-no-files-found: ignore
+
+      - name: Upload PR real E2E failure logs
+        if: failure() && matrix.name == 'linux'
+        uses: actions/upload-artifact@v7
+        with:
+          name: pr-e2e-real-failure-logs
+          path: ${{ runner.temp }}/e2e-logs/*.log
           if-no-files-found: ignore
 
   # 6. Aggregate Results & PR Commenting

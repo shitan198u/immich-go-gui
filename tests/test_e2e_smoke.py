@@ -13,6 +13,7 @@ import app as app_module
 from core.command_builder import build_plan_from_state
 from core.e2e_smoke import (
     create_sample_png,
+    ensure_real_immich_go,
     execute_plan_via_launcher_env,
     run_real_e2e_smoke,
 )
@@ -122,9 +123,7 @@ def test_run_real_e2e_smoke_end_to_end(tmp_path: Path, monkeypatch) -> None:
         if key != expected_key:
             return _FakeResponse(401, {"message": "Invalid API key"})
         if req_url.endswith("/api/search/metadata"):
-            items = (
-                [{"id": "asset-1"}] if (tmp_path / "uploaded.flag").exists() else []
-            )
+            items = [{"id": "asset-1"}] if (tmp_path / "uploaded.flag").exists() else []
             return _FakeResponse(200, {"assets": {"items": items}})
         return _FakeResponse(404, {"message": "Not found"})
 
@@ -163,3 +162,37 @@ def test_run_e2e_smoke_test_fails_when_env_missing(
     assert rc == 1
     captured = capsys.readouterr()
     assert "smoke-test-e2e failed:" in captured.err
+
+
+def test_ensure_real_immich_go_uses_binary_manager(tmp_path: Path, monkeypatch) -> None:
+    import pytest
+
+    from core.binary_manager import BinaryManager
+
+    installed_bin = tmp_path / "0.32.0" / "immich-go"
+
+    def _fake_download_and_install(self, version: str):
+        installed_bin.parent.mkdir(parents=True, exist_ok=True)
+        installed_bin.write_text("#!/bin/sh\necho 0.32.0\n", encoding="utf-8")
+        os.chmod(installed_bin, 0o755)
+        self.save_metadata(
+            {
+                "selected_version": version,
+                "versions": {version: {"path": str(installed_bin)}},
+            }
+        )
+        return True, "ok"
+
+    monkeypatch.setattr(
+        BinaryManager, "download_and_install", _fake_download_and_install
+    )
+    resolved = ensure_real_immich_go(tmp_path, version="0.32.0")
+    assert resolved == installed_bin
+
+    monkeypatch.setattr(
+        BinaryManager,
+        "download_and_install",
+        lambda self, version: (False, "checksum mismatch"),
+    )
+    with pytest.raises(RuntimeError, match="checksum mismatch"):
+        ensure_real_immich_go(tmp_path, version="0.32.0")
