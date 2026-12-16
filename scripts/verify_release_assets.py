@@ -142,6 +142,13 @@ def verify_release_completeness(
                         f"SHA256 mismatch for {asset_name}: manifest={expected_hex} github={actual_hex}"
                     )
 
+    allowed_names: set[str] = {spec["manifest"] for spec in specs.values()}
+    for spec in specs.values():
+        for pattern in spec["deliverables"]:
+            allowed_names.update(n for n in by_name if pattern.match(n))
+    for name in sorted(set(by_name) - allowed_names):
+        errors.append(f"Unexpected extra asset in release: {name}")
+
     return errors
 
 

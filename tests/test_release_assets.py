@@ -139,3 +139,17 @@ def test_publish_release_refuses_prerelease_on_stable_tag() -> None:
         publish_release("v1.6.0", prerelease=True)
     with pytest.raises(ValueError, match="non-prerelease tag"):
         publish_release("v1.6.0+build1", prerelease=True)
+
+
+def test_verify_release_completeness_rejects_unexpected_extra_asset() -> None:
+    assets, checksum_texts = _sample_release_data("1.6.0")
+    assets.append(
+        {
+            "name": "Immich-Go-GUI-1.5.9-Linux-x86_64.deb",
+            "size": 1024,
+            "state": "uploaded",
+            "digest": "sha256:" + ("d" * 64),
+        }
+    )
+    errors = verify_release_completeness("1.6.0", assets, checksum_texts)
+    assert any("unexpected extra asset" in err.lower() for err in errors)
