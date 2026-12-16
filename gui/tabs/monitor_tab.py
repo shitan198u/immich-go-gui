@@ -132,14 +132,6 @@ class FolderListWidget(QFrame):
         """Path typed into the input box but not yet added to the list."""
         return self._folder_input.text().strip()
 
-    def set_enabled(self, enabled: bool) -> None:
-        """Enable or disable the widget including its buttons."""
-        self._folder_input.setEnabled(enabled)
-        self._list.setEnabled(enabled)
-        self._btn_browse.setEnabled(enabled)
-        self._btn_add.setEnabled(enabled)
-        self._btn_remove.setEnabled(enabled)
-
 
 class ScheduleGroup(QGroupBox):
     """Schedule configuration for weekly and monthly full scans."""

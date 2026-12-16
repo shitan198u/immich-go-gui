@@ -944,25 +944,3 @@ class PersistenceMixin:
             | QMessageBox.StandardButton.Cancel,
             QMessageBox.StandardButton.Save,
         )
-
-    def _prompt_save_server_details(self) -> QMessageBox.StandardButton:
-        return QMessageBox.question(
-            cast(QWidget, self),
-            "Save server connection?",
-            "Server URL or API key changed. Save connection details before closing?",
-            QMessageBox.StandardButton.Save
-            | QMessageBox.StandardButton.Discard
-            | QMessageBox.StandardButton.Cancel,
-            QMessageBox.StandardButton.Save,
-        )
-
-    def _prompt_save_app_settings(self) -> QMessageBox.StandardButton:
-        return QMessageBox.question(
-            cast(QWidget, self),
-            "Save settings?",
-            "Theme, timeout, or other configuration settings changed. Save before closing?",
-            QMessageBox.StandardButton.Save
-            | QMessageBox.StandardButton.Discard
-            | QMessageBox.StandardButton.Cancel,
-            QMessageBox.StandardButton.Save,
-        )

@@ -1,5 +1,6 @@
-from PySide6.QtWidgets import QComboBox, QLineEdit, QWidget
+from PySide6.QtWidgets import QLineEdit, QWidget
 
+from gui.tabs.common import add_stack_combos
 from gui.widgets import BasePage, Card, FormSection
 
 
@@ -21,29 +22,15 @@ def build_stack_tab(host) -> QWidget:
 
     card = Card("Options")
     form = FormSection()
-
-    c_burst = QComboBox()
-    c_burst.addItems(["NoStack", "Stack", "StackKeepRaw", "StackKeepJPEG"])
-    host.inputs["stack"]["manage-burst"] = c_burst
-    form.add_row("Manage Bursts", c_burst)
-
-    c_raw = QComboBox()
-    c_raw.addItems(["NoStack", "KeepRaw", "KeepJPG", "StackCoverRaw", "StackCoverJPG"])
-    host.inputs["stack"]["manage-raw-jpeg"] = c_raw
-    form.add_row("Manage RAW+JPEG", c_raw)
-
-    c_heic = QComboBox()
-    c_heic.addItems(
-        ["NoStack", "KeepHeic", "KeepJPG", "StackCoverHeic", "StackCoverJPG"]
+    add_stack_combos(
+        host,
+        form,
+        "stack",
+        labels=("Manage Bursts", "Manage RAW+JPEG", "Manage HEIC+JPEG"),
     )
-    host.inputs["stack"]["manage-heic-jpeg"] = c_heic
-    form.add_row("Manage HEIC+JPEG", c_heic)
-
     card.layout.addLayout(form)
     page.addWidget(card)
 
-    adv_card = host._build_advanced_flags_card("stack")
-    page.addWidget(adv_card)
-
+    page.addWidget(host._build_advanced_flags_card("stack"))
     page.addStretch()
     return page

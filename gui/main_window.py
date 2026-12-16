@@ -423,10 +423,6 @@ class ImmichGoGUI(
         self.running_process = True
         self.update_status()
 
-    def check_if_process_running(self):
-        """Backward compatible alias for _check_lock_file."""
-        self._check_lock_file()
-
     def closeEvent(self, event):
         if not getattr(self, "_force_close", False) and hasattr(self, "tray_manager"):
             if self.tray_manager.handle_close(event):

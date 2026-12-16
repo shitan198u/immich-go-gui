@@ -10,7 +10,7 @@ from core import (
 
 
 class StatusMixin:
-    def validate_inputs(self) -> ValidationResult:
+    def _validate_inputs_impl(self, *, light: bool) -> ValidationResult:
         tab_key = self._get_active_tab_key()
         if tab_key == "config":
             return ValidationResult()
@@ -19,7 +19,8 @@ class StatusMixin:
         tab_state = self._collect_tab_state(tab_key)
         advanced_state = self._collect_advanced_state(tab_key)
 
-        base = validate_state(
+        validator = validate_state_light if light else validate_state
+        base = validator(
             tab_key=tab_key,
             config_state=config_state,
             tab_state=tab_state,
@@ -31,35 +32,19 @@ class StatusMixin:
 
         base.errors.extend(adv.errors)
         base.warnings.extend(adv.warnings)
+        if light:
+            base.warnings.extend(
+                collect_safety_warnings(
+                    tab_key, config_state, advanced_state, tab_state=tab_state
+                )
+            )
         return base
+
+    def validate_inputs(self) -> ValidationResult:
+        return self._validate_inputs_impl(light=False)
 
     def validate_inputs_light(self) -> ValidationResult:
-        tab_key = self._get_active_tab_key()
-        if tab_key == "config":
-            return ValidationResult()
-
-        config_state = self._collect_config_state()
-        tab_state = self._collect_tab_state(tab_key)
-        advanced_state = self._collect_advanced_state(tab_key)
-
-        base = validate_state_light(
-            tab_key=tab_key,
-            config_state=config_state,
-            tab_state=tab_state,
-        )
-
-        from core.advanced_flags import validate_advanced_state
-
-        adv = validate_advanced_state(tab_key, advanced_state)
-
-        base.errors.extend(adv.errors)
-        base.warnings.extend(adv.warnings)
-        base.warnings.extend(
-            collect_safety_warnings(
-                tab_key, config_state, advanced_state, tab_state=tab_state
-            )
-        )
-        return base
+        return self._validate_inputs_impl(light=True)
 
     def _reset_conn_test_state(self):
         self._last_conn_test_ok = None

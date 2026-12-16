@@ -1,14 +1,11 @@
-from PySide6.QtWidgets import QLabel, QLineEdit, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QLabel, QLineEdit, QWidget
 
+from gui.tabs.common import create_tab_page, finalize_tab_page
 from gui.widgets import Card, FormSection
 
 
 def build_upload_immich_tab(host) -> QWidget:
-    page = QWidget()
-    lay = QVBoxLayout(page)
-    lay.setContentsMargins(0, 16, 0, 0)
-    lay.setSpacing(24)
-    host.inputs["upload-immich"] = {}
+    page, lay = create_tab_page(host, "upload-immich")
 
     banner = QLabel(
         "ℹ️ Destination Immich Server is configured in the Configuration tab. Source Immich Server is configured below."
@@ -56,8 +53,4 @@ def build_upload_immich_tab(host) -> QWidget:
     card.layout.addLayout(form)
     lay.addWidget(card)
 
-    adv_card = host._build_advanced_flags_card("upload-immich")
-    lay.addWidget(adv_card)
-
-    lay.addStretch()
-    return page
+    return finalize_tab_page(host, lay, "upload-immich", page)

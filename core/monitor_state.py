@@ -5,10 +5,11 @@ to a JSON file. No PySide6/Qt dependencies — pure Python.
 """
 
 import json
-import os
 from dataclasses import dataclass, field
 from pathlib import Path
 from threading import Lock
+
+from .config_manager import _atomic_write_text
 
 
 @dataclass
@@ -46,14 +47,6 @@ class MonitorState:
             if key not in self.folders:
                 self.folders[key] = FolderUploadState()
             return self.folders[key]
-
-    def clean_stale_folders(self, active_folders: set[str]) -> None:
-        """Remove folder state entries for paths no longer in use."""
-        active_keys = {str(Path(f).resolve()) for f in active_folders}
-        with getattr(self, "_lock", Lock()):
-            stale = [k for k in self.folders if k not in active_keys]
-            for k in stale:
-                del self.folders[k]
 
 
 class MonitorStateStore:
@@ -118,12 +111,5 @@ class MonitorStateStore:
                 "last_weekly_handled_utc": state.last_weekly_handled_utc,
                 "last_monthly_handled_utc": state.last_monthly_handled_utc,
             }
-            path.parent.mkdir(parents=True, exist_ok=True)
-            tmp = path.with_suffix(".tmp")
-            tmp.write_text(json.dumps(data, indent=2), encoding="utf-8")
-            if os.name == "posix":
-                try:
-                    os.chmod(tmp, 0o600)
-                except OSError:
-                    pass
-            os.replace(tmp, path)
+            from_cfg_text = json.dumps(data, indent=2)
+            _atomic_write_text(path, from_cfg_text, mode=0o600)

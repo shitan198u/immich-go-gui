@@ -1,14 +1,15 @@
-from PySide6.QtWidgets import QLineEdit, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QLineEdit, QWidget
 
-from gui.widgets import Card, DroppableLineEdit, FormSection
+from gui.tabs.common import (
+    add_archive_destination_row,
+    create_tab_page,
+    finalize_tab_page,
+)
+from gui.widgets import Card, FormSection
 
 
 def build_archive_immich_tab(host) -> QWidget:
-    page = QWidget()
-    lay = QVBoxLayout(page)
-    lay.setContentsMargins(0, 16, 0, 0)
-    lay.setSpacing(24)
-    host.inputs["archive-immich"] = {}
+    page, lay = create_tab_page(host, "archive-immich")
 
     card = Card("Source Server")
     form = FormSection()
@@ -28,14 +29,8 @@ def build_archive_immich_tab(host) -> QWidget:
 
     card = Card("Options")
     form = FormSection()
-
-    t_write = DroppableLineEdit()
-    t_write.setPlaceholderText("/backup/photos")
-    host.inputs["archive-immich"]["write-to"] = t_write
-    host._add_browse_action(t_write, "Select Archive Destination")
-    form.add_row(
-        "Destination Folder",
-        host._wrap_with_field_error("archive-immich", "write-to", t_write),
+    add_archive_destination_row(
+        host, form, "archive-immich", placeholder="/backup/photos"
     )
 
     d_range = QLineEdit()
@@ -54,8 +49,4 @@ def build_archive_immich_tab(host) -> QWidget:
     card.layout.addLayout(form)
     lay.addWidget(card)
 
-    adv_card = host._build_advanced_flags_card("archive-immich")
-    lay.addWidget(adv_card)
-
-    lay.addStretch()
-    return page
+    return finalize_tab_page(host, lay, "archive-immich", page)

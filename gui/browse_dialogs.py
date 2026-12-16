@@ -1,3 +1,5 @@
+from typing import Literal
+
 from PySide6.QtWidgets import QFileDialog
 
 
@@ -13,7 +15,7 @@ class BrowseDialogsMixin:
         folder = QFileDialog.getExistingDirectory(
             self, title, "", QFileDialog.Option.ShowDirsOnly
         )
-        return folder if folder else None
+        return folder or None
 
     def _pick_open_file(
         self, title: str, filter_str: str = "ZIP archives (*.zip *.ZIP);;All Files (*)"
@@ -21,7 +23,7 @@ class BrowseDialogsMixin:
         file_path, _ = QFileDialog.getOpenFileName(
             self, title, "", filter_str, options=QFileDialog.Option(0)
         )
-        return file_path if file_path else None
+        return file_path or None
 
     def _pick_open_files(
         self, title: str, filter_str: str = "ZIP archives (*.zip *.ZIP);;All Files (*)"
@@ -29,90 +31,68 @@ class BrowseDialogsMixin:
         files, _ = QFileDialog.getOpenFileNames(
             self, title, "", filter_str, options=QFileDialog.Option(0)
         )
-        return files if files else None
+        return files or None
 
-    def browse_folder_upload(self):
-        folder = self._pick_existing_directory("Select Folder")
-        if folder:
-            self._set_input_path("upload-folder", "path", folder)
+    def _browse_path(
+        self,
+        tab_key: str,
+        mode: Literal["dir", "file", "files"],
+        title: str,
+    ) -> None:
+        if mode == "dir":
+            value = self._pick_existing_directory(title)
+        elif mode == "file":
+            value = self._pick_open_file(title)
+        else:
+            files = self._pick_open_files(title)
+            value = "\n".join(files) if files else None
+        if value:
+            self._set_input_path(tab_key, "path", value)
 
-    def browse_zip_upload(self):
-        file_path = self._pick_open_file("Select ZIP Archive")
-        if file_path:
-            self._set_input_path("upload-folder", "path", file_path)
+    def browse_folder_upload(self) -> None:
+        self._browse_path("upload-folder", "dir", "Select Folder")
 
-    def browse_takeout_zips(self):
-        files = self._pick_open_files("Select Takeout ZIP parts")
-        if files:
-            self._set_input_path("upload-gp", "path", "\n".join(files))
+    def browse_zip_upload(self) -> None:
+        self._browse_path("upload-folder", "file", "Select ZIP Archive")
 
-    def browse_takeout_folder(self):
-        folder = self._pick_existing_directory("Select Extracted Folder")
-        if folder:
-            self._set_input_path("upload-gp", "path", folder)
+    def browse_takeout_zips(self) -> None:
+        self._browse_path("upload-gp", "files", "Select Takeout ZIP parts")
 
-    def browse_folder_archive(self):
-        folder = self._pick_existing_directory("Select Folder")
-        if folder:
-            self._set_input_path("archive-folder", "path", folder)
+    def browse_takeout_folder(self) -> None:
+        self._browse_path("upload-gp", "dir", "Select Extracted Folder")
 
-    def browse_zip_archive(self):
-        file_path = self._pick_open_file("Select ZIP Archive")
-        if file_path:
-            self._set_input_path("archive-folder", "path", file_path)
+    def browse_folder_archive(self) -> None:
+        self._browse_path("archive-folder", "dir", "Select Folder")
 
-    def browse_folder_upload_icloud(self):
-        folder = self._pick_existing_directory("Select iCloud Export Folder")
-        if folder:
-            self._set_input_path("upload-icloud", "path", folder)
+    def browse_zip_archive(self) -> None:
+        self._browse_path("archive-folder", "file", "Select ZIP Archive")
 
-    def browse_zip_upload_icloud(self):
-        file_path = self._pick_open_file("Select iCloud ZIP Archive")
-        if file_path:
-            self._set_input_path("upload-icloud", "path", file_path)
+    def browse_folder_upload_icloud(self) -> None:
+        self._browse_path("upload-icloud", "dir", "Select iCloud Export Folder")
 
-    def browse_folder_upload_picasa(self):
-        folder = self._pick_existing_directory("Select Picasa Folder")
-        if folder:
-            self._set_input_path("upload-picasa", "path", folder)
+    def browse_zip_upload_icloud(self) -> None:
+        self._browse_path("upload-icloud", "file", "Select iCloud ZIP Archive")
 
-    def browse_zip_upload_picasa(self):
-        file_path = self._pick_open_file("Select Picasa ZIP Archive")
-        if file_path:
-            self._set_input_path("upload-picasa", "path", file_path)
+    def browse_folder_upload_picasa(self) -> None:
+        self._browse_path("upload-picasa", "dir", "Select Picasa Folder")
 
-    def browse_archive_gp_zips(self):
-        files = self._pick_open_files("Select Takeout ZIP parts")
-        if files:
-            self._set_input_path("archive-gp", "path", "\n".join(files))
+    def browse_zip_upload_picasa(self) -> None:
+        self._browse_path("upload-picasa", "file", "Select Picasa ZIP Archive")
 
-    def browse_archive_gp_folder(self):
-        folder = self._pick_existing_directory("Select Extracted Folder")
-        if folder:
-            self._set_input_path("archive-gp", "path", folder)
+    def browse_archive_gp_zips(self) -> None:
+        self._browse_path("archive-gp", "files", "Select Takeout ZIP parts")
 
-    def browse_folder_archive_icloud(self):
-        folder = self._pick_existing_directory("Select iCloud Export Folder")
-        if folder:
-            self._set_input_path("archive-icloud", "path", folder)
+    def browse_archive_gp_folder(self) -> None:
+        self._browse_path("archive-gp", "dir", "Select Extracted Folder")
 
-    def browse_zip_archive_icloud(self):
-        file_path = self._pick_open_file("Select iCloud ZIP Archive")
-        if file_path:
-            self._set_input_path("archive-icloud", "path", file_path)
+    def browse_folder_archive_icloud(self) -> None:
+        self._browse_path("archive-icloud", "dir", "Select iCloud Export Folder")
 
-    def browse_folder_archive_picasa(self):
-        folder = self._pick_existing_directory("Select Picasa Folder")
-        if folder:
-            self._set_input_path("archive-picasa", "path", folder)
+    def browse_zip_archive_icloud(self) -> None:
+        self._browse_path("archive-icloud", "file", "Select iCloud ZIP Archive")
 
-    def browse_zip_archive_picasa(self):
-        file_path = self._pick_open_file("Select Picasa ZIP Archive")
-        if file_path:
-            self._set_input_path("archive-picasa", "path", file_path)
+    def browse_folder_archive_picasa(self) -> None:
+        self._browse_path("archive-picasa", "dir", "Select Picasa Folder")
 
-    def browse_takeout_source(self):
-        self.browse_takeout_zips()
-
-    def browse_local_folder(self):
-        self.browse_folder_upload()
+    def browse_zip_archive_picasa(self) -> None:
+        self._browse_path("archive-picasa", "file", "Select Picasa ZIP Archive")

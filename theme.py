@@ -267,7 +267,7 @@ def load_themed_icon(icon_name: str, theme: str) -> QIcon:
         _ICON_CACHE[key] = icon
         return icon
 
-    with open(svg_path, "r", encoding="utf-8") as f:
+    with open(svg_path, encoding="utf-8") as f:
         svg_content = f.read().replace("currentColor", color)
 
     icon = QIcon()

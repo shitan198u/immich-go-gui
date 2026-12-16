@@ -1,39 +1,15 @@
 #!/usr/bin/env python3
 """Synchronize and verify application version across configuration and documentation files.
 
-Version source priority:
-1. Max semver of latest semver git release tag (`v<major>.<minor>.<patch>`) vs `pyproject.toml`.
-   Ignores test tags (`test-*`), binary tags (`Immich-Go_*`), or non-semver tags.
+Uses pyproject.toml as the single source of truth.
 """
 
 import argparse
 import re
-import subprocess
 import sys
 from pathlib import Path
 
 ROOT_DIR = Path(__file__).resolve().parent.parent
-SEMVER_TAG_PATTERN = re.compile(r"^v(\d+\.\d+\.\d+)$")
-
-
-def get_latest_git_release_version() -> str | None:
-    """Retrieve the version from the latest semver git release tag matching v<major>.<minor>.<patch>."""
-    try:
-        res = subprocess.run(
-            ["git", "tag", "-l", "v[0-9]*", "--sort=-v:refname"],
-            cwd=ROOT_DIR,
-            capture_output=True,
-            text=True,
-            check=True,
-        )
-        tags = [t.strip() for t in res.stdout.splitlines() if t.strip()]
-        for tag in tags:
-            match = SEMVER_TAG_PATTERN.match(tag)
-            if match:
-                return match.group(1)
-    except subprocess.CalledProcessError:
-        pass
-    return None
 
 
 def get_pyproject_version() -> str:

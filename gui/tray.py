@@ -169,18 +169,6 @@ class TrayManager:
         self._status_action.setText(f"Status: {text}")
         self._tray.setToolTip(f"Immich-Go GUI — {text}")
 
-    def notify(
-        self, title: str, message: str, icon_type: str = "info", duration_ms: int = 5000
-    ) -> None:
-        """Show a balloon notification."""
-        icon = QSystemTrayIcon.MessageIcon.Information
-        if icon_type == "warning":
-            icon = QSystemTrayIcon.MessageIcon.Warning
-        elif icon_type == "error":
-            icon = QSystemTrayIcon.MessageIcon.Critical
-
-        self._tray.showMessage(title, message, icon, duration_ms)
-
     def set_minimize_to_tray(self, enabled: bool) -> None:
         """Enable or disable minimize-to-tray behavior."""
         self._minimize_to_tray = bool(enabled and self.tray_available)

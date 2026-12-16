@@ -1,4 +1,5 @@
 from collections.abc import Callable
+from importlib import import_module
 from typing import Any, ClassVar
 
 from PySide6.QtCore import Qt
@@ -26,48 +27,74 @@ from gui.widgets import (
     SwitchButton,
 )
 
-_UPLOAD_TAB_KEYS = (
-    "upload-folder",
-    "upload-gp",
-    "upload-icloud",
-    "upload-picasa",
-    "upload-immich",
+_UPLOAD_TABS: tuple[tuple[str, str, str], ...] = (
+    ("upload-folder", "From Folder", "upload \u00b7 from-folder"),
+    ("upload-gp", "Google Takeout", "upload \u00b7 from-google-photos"),
+    ("upload-icloud", "iCloud", "upload \u00b7 from-icloud"),
+    ("upload-picasa", "Picasa", "upload \u00b7 from-picasa"),
+    ("upload-immich", "From Immich", "upload \u00b7 from-immich"),
 )
-_UPLOAD_TAB_TITLES = (
-    "From Folder",
-    "Google Takeout",
-    "iCloud",
-    "Picasa",
-    "From Immich",
+_ARCHIVE_TABS: tuple[tuple[str, str, str], ...] = (
+    ("archive-folder", "From Folder", "archive \u00b7 from-folder"),
+    ("archive-gp", "Google Takeout", "archive \u00b7 from-google-photos"),
+    ("archive-icloud", "iCloud", "archive \u00b7 from-icloud"),
+    ("archive-picasa", "Picasa", "archive \u00b7 from-picasa"),
+    ("archive-immich", "From Immich", "archive \u00b7 from-immich"),
 )
-_UPLOAD_CRUMBS = (
-    "upload \u00b7 from-folder",
-    "upload \u00b7 from-google-photos",
-    "upload \u00b7 from-icloud",
-    "upload \u00b7 from-picasa",
-    "upload \u00b7 from-immich",
-)
-_ARCHIVE_TAB_KEYS = (
-    "archive-folder",
-    "archive-gp",
-    "archive-icloud",
-    "archive-picasa",
-    "archive-immich",
-)
-_ARCHIVE_TAB_TITLES = (
-    "From Folder",
-    "Google Takeout",
-    "iCloud",
-    "Picasa",
-    "From Immich",
-)
-_ARCHIVE_CRUMBS = (
-    "archive \u00b7 from-folder",
-    "archive \u00b7 from-google-photos",
-    "archive \u00b7 from-icloud",
-    "archive \u00b7 from-picasa",
-    "archive \u00b7 from-immich",
-)
+
+_LAZY_TAB_SPECS: dict[str, tuple[str, str, str]] = {
+    "upload-folder": (
+        "gui.tabs.upload.folder",
+        "build_upload_folder_tab",
+        "upload_folder_tab",
+    ),
+    "upload-gp": (
+        "gui.tabs.upload.google_photos",
+        "build_upload_gp_tab",
+        "upload_gp_tab",
+    ),
+    "upload-icloud": (
+        "gui.tabs.upload.icloud",
+        "build_upload_icloud_tab",
+        "upload_icloud_tab",
+    ),
+    "upload-picasa": (
+        "gui.tabs.upload.picasa",
+        "build_upload_picasa_tab",
+        "upload_picasa_tab",
+    ),
+    "upload-immich": (
+        "gui.tabs.upload.immich",
+        "build_upload_immich_tab",
+        "upload_immich_tab",
+    ),
+    "archive-folder": (
+        "gui.tabs.archive.folder",
+        "build_archive_folder_tab",
+        "archive_folder_tab",
+    ),
+    "archive-gp": (
+        "gui.tabs.archive.google_photos",
+        "build_archive_gp_tab",
+        "archive_gp_tab",
+    ),
+    "archive-icloud": (
+        "gui.tabs.archive.icloud",
+        "build_archive_icloud_tab",
+        "archive_icloud_tab",
+    ),
+    "archive-picasa": (
+        "gui.tabs.archive.picasa",
+        "build_archive_picasa_tab",
+        "archive_picasa_tab",
+    ),
+    "archive-immich": (
+        "gui.tabs.archive.immich",
+        "build_archive_immich_tab",
+        "archive_immich_tab",
+    ),
+    "stack": ("gui.tabs.stack_tab", "build_stack_tab", "stack_tab"),
+}
 
 
 class _LazyTabDict(dict):
@@ -88,9 +115,6 @@ class _LazyTabDict(dict):
 
     def materialized_items(self):
         return dict.items(self)
-
-    def materialized_values(self):
-        return dict.values(self)
 
     def _materialize(self, key: str) -> None:
         factory = self._factories.pop(key, None)
@@ -126,73 +150,14 @@ def _create_tab_slot() -> tuple[QWidget, QVBoxLayout]:
 
 
 def _build_lazy_tab_widget(host, tab_key: str) -> QWidget:
-    if tab_key == "upload-folder":
-        from gui.tabs.upload.folder import build_upload_folder_tab
-
-        w = build_upload_folder_tab(host)
-        host.upload_folder_tab = w
-        return w
-    if tab_key == "upload-gp":
-        from gui.tabs.upload.google_photos import build_upload_gp_tab
-
-        w = build_upload_gp_tab(host)
-        host.upload_gp_tab = w
-        return w
-    if tab_key == "upload-icloud":
-        from gui.tabs.upload.icloud import build_upload_icloud_tab
-
-        w = build_upload_icloud_tab(host)
-        host.upload_icloud_tab = w
-        return w
-    if tab_key == "upload-picasa":
-        from gui.tabs.upload.picasa import build_upload_picasa_tab
-
-        w = build_upload_picasa_tab(host)
-        host.upload_picasa_tab = w
-        return w
-    if tab_key == "upload-immich":
-        from gui.tabs.upload.immich import build_upload_immich_tab
-
-        w = build_upload_immich_tab(host)
-        host.upload_immich_tab = w
-        return w
-    if tab_key == "archive-folder":
-        from gui.tabs.archive.folder import build_archive_folder_tab
-
-        w = build_archive_folder_tab(host)
-        host.archive_folder_tab = w
-        return w
-    if tab_key == "archive-gp":
-        from gui.tabs.archive.google_photos import build_archive_gp_tab
-
-        w = build_archive_gp_tab(host)
-        host.archive_gp_tab = w
-        return w
-    if tab_key == "archive-icloud":
-        from gui.tabs.archive.icloud import build_archive_icloud_tab
-
-        w = build_archive_icloud_tab(host)
-        host.archive_icloud_tab = w
-        return w
-    if tab_key == "archive-picasa":
-        from gui.tabs.archive.picasa import build_archive_picasa_tab
-
-        w = build_archive_picasa_tab(host)
-        host.archive_picasa_tab = w
-        return w
-    if tab_key == "archive-immich":
-        from gui.tabs.archive.immich import build_archive_immich_tab
-
-        w = build_archive_immich_tab(host)
-        host.archive_immich_tab = w
-        return w
-    if tab_key == "stack":
-        from gui.tabs.stack_tab import build_stack_tab
-
-        w = build_stack_tab(host)
-        host.stack_tab = w
-        return w
-    raise KeyError(f"Unknown lazy tab: {tab_key}")
+    spec = _LAZY_TAB_SPECS.get(tab_key)
+    if spec is None:
+        raise KeyError(f"Unknown lazy tab: {tab_key}")
+    module_name, builder_name, host_attr = spec
+    builder = getattr(import_module(module_name), builder_name)
+    widget = builder(host)
+    setattr(host, host_attr, widget)
+    return widget
 
 
 class LayoutMixin:
@@ -210,10 +175,10 @@ class LayoutMixin:
             return "config"
         if idx == 1:
             u = self.upload_tabs.currentIndex() if hasattr(self, "upload_tabs") else 0
-            return _UPLOAD_TAB_KEYS[min(u, len(_UPLOAD_TAB_KEYS) - 1)]
+            return _UPLOAD_TABS[min(u, len(_UPLOAD_TABS) - 1)][0]
         if idx == 2:
             a = self.archive_tabs.currentIndex() if hasattr(self, "archive_tabs") else 0
-            return _ARCHIVE_TAB_KEYS[min(a, len(_ARCHIVE_TAB_KEYS) - 1)]
+            return _ARCHIVE_TABS[min(a, len(_ARCHIVE_TABS) - 1)][0]
         if idx == 3:
             return "stack"
         if idx == 4:
@@ -303,7 +268,7 @@ class LayoutMixin:
         self.upload_tabs = QTabWidget()
         self.upload_tabs.setDocumentMode(True)
 
-        for key, title in zip(_UPLOAD_TAB_KEYS, _UPLOAD_TAB_TITLES, strict=True):
+        for key, title, _crumb in _UPLOAD_TABS:
             slot, slot_layout = _create_tab_slot()
             self.upload_tabs.addTab(slot, title)
             self._register_lazy_tab(key, slot_layout)
@@ -313,9 +278,9 @@ class LayoutMixin:
         return page
 
     def _on_upload_tab_changed(self, index: int):
-        idx = min(index, len(_UPLOAD_TAB_KEYS) - 1)
-        self._ensure_tab_built(_UPLOAD_TAB_KEYS[idx])
-        self.update_header_crumb(_UPLOAD_CRUMBS[idx])
+        tab_key, _title, crumb = _UPLOAD_TABS[min(index, len(_UPLOAD_TABS) - 1)]
+        self._ensure_tab_built(tab_key)
+        self.update_header_crumb(crumb)
         self.update_status()
 
     def _build_archive_page(self):
@@ -323,7 +288,7 @@ class LayoutMixin:
         self.archive_tabs = QTabWidget()
         self.archive_tabs.setDocumentMode(True)
 
-        for key, title in zip(_ARCHIVE_TAB_KEYS, _ARCHIVE_TAB_TITLES, strict=True):
+        for key, title, _crumb in _ARCHIVE_TABS:
             slot, slot_layout = _create_tab_slot()
             self.archive_tabs.addTab(slot, title)
             self._register_lazy_tab(key, slot_layout)
@@ -333,9 +298,9 @@ class LayoutMixin:
         return page
 
     def _on_archive_tab_changed(self, index: int):
-        idx = min(index, len(_ARCHIVE_TAB_KEYS) - 1)
-        self._ensure_tab_built(_ARCHIVE_TAB_KEYS[idx])
-        self.update_header_crumb(_ARCHIVE_CRUMBS[idx])
+        tab_key, _title, crumb = _ARCHIVE_TABS[min(index, len(_ARCHIVE_TABS) - 1)]
+        self._ensure_tab_built(tab_key)
+        self.update_header_crumb(crumb)
         self.update_status()
 
     def _build_stack_page_slot(self) -> QWidget:
@@ -538,10 +503,10 @@ class LayoutMixin:
         self.stacked_widget.setCurrentIndex(index)
         if index == 1 and hasattr(self, "upload_tabs"):
             u = self.upload_tabs.currentIndex()
-            crumb = _UPLOAD_CRUMBS[min(u, len(_UPLOAD_CRUMBS) - 1)]
+            crumb = _UPLOAD_TABS[min(u, len(_UPLOAD_TABS) - 1)][2]
         elif index == 2 and hasattr(self, "archive_tabs"):
             a = self.archive_tabs.currentIndex()
-            crumb = _ARCHIVE_CRUMBS[min(a, len(_ARCHIVE_CRUMBS) - 1)]
+            crumb = _ARCHIVE_TABS[min(a, len(_ARCHIVE_TABS) - 1)][2]
         elif index == 4:
             crumb = "monitor"
         self.update_header_crumb(crumb)

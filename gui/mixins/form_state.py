@@ -191,7 +191,7 @@ class FormStateMixin:
                 "manage-heic-jpeg": get_combo("manage-heic-jpeg", "NoStack"),
             }
 
-        elif tab_key == "upload-gp":
+        if tab_key == "upload-gp":
             return {
                 "path": get_text("path"),
                 "include-partner": get_bool("include-partner", True),
@@ -201,7 +201,7 @@ class FormStateMixin:
                 "manage-heic-jpeg": get_combo("manage-heic-jpeg", "NoStack"),
             }
 
-        elif tab_key == "upload-icloud":
+        if tab_key == "upload-icloud":
             return {
                 "path": get_text("path"),
                 "manage-burst": get_combo("manage-burst", "NoStack"),
@@ -209,7 +209,7 @@ class FormStateMixin:
                 "manage-heic-jpeg": get_combo("manage-heic-jpeg", "NoStack"),
             }
 
-        elif tab_key == "upload-picasa":
+        if tab_key == "upload-picasa":
             return {
                 "path": get_text("path"),
                 "folder-album": get_combo("folder-album", "NONE"),
@@ -219,7 +219,7 @@ class FormStateMixin:
                 "manage-heic-jpeg": get_combo("manage-heic-jpeg", "NoStack"),
             }
 
-        elif tab_key == "upload-immich":
+        if tab_key == "upload-immich":
             return {
                 "from-server": get_text("from-server"),
                 "from-api-key": get_text("from-api-key"),
@@ -227,13 +227,13 @@ class FormStateMixin:
                 "from-albums": get_text("from-albums"),
             }
 
-        elif tab_key == "archive-folder":
+        if tab_key == "archive-folder":
             return {
                 "path": get_text("path"),
                 "write-to": get_text("write-to"),
             }
 
-        elif tab_key == "archive-gp":
+        if tab_key == "archive-gp":
             return {
                 "path": get_text("path"),
                 "write-to": get_text("write-to"),
@@ -242,20 +242,20 @@ class FormStateMixin:
                 "include-archived": get_bool("include-archived", True),
             }
 
-        elif tab_key == "archive-icloud" or tab_key == "archive-picasa":
+        if tab_key == "archive-icloud" or tab_key == "archive-picasa":
             return {
                 "path": get_text("path"),
                 "write-to": get_text("write-to"),
             }
 
-        elif tab_key == "archive-immich":
+        if tab_key == "archive-immich":
             return {
                 "write-to": get_text("write-to"),
                 "from-date-range": get_text("from-date-range"),
                 "from-albums": get_text("from-albums"),
             }
 
-        elif tab_key == "stack":
+        if tab_key == "stack":
             return {
                 "manage-burst": get_combo("manage-burst", "NoStack"),
                 "manage-raw-jpeg": get_combo("manage-raw-jpeg", "NoStack"),

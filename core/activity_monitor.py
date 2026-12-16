@@ -8,7 +8,6 @@ import logging
 import sys
 import threading
 from collections.abc import Callable
-from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from enum import Enum
 
@@ -20,14 +19,6 @@ _log = logging.getLogger(__name__)
 class ActivityState(str, Enum):
     IDLE = "idle"
     ACTIVE = "active"
-
-
-@dataclass
-class ActivitySnapshot:
-    state: ActivityState = ActivityState.IDLE
-    reason: str = ""
-    trigger: ActivityPauseMethod | None = None
-    timestamp: datetime = field(default_factory=lambda: datetime.now(UTC))
 
 
 class ActivityMonitor:

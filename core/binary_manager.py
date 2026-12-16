@@ -70,8 +70,7 @@ def clean_version(version: str) -> str:
     if version.startswith(("v", "V")):
         version = version[1:]
     # Handle version string like "0.32.0, built with..."
-    version = version.split(",")[0].strip().split()[0].strip()
-    return version
+    return version.split(",")[0].strip().split()[0].strip()
 
 
 def parse_version_output(text: str) -> str:
@@ -141,7 +140,7 @@ def load_binary_metadata(metadata_path: str = METADATA_PATH) -> dict:
 
     if os.path.exists(metadata_path):
         try:
-            with open(metadata_path, "r", encoding="utf-8") as f:
+            with open(metadata_path, encoding="utf-8") as f:
                 loaded = json.load(f)
                 if isinstance(loaded, dict):
                     meta.update(loaded)
@@ -299,7 +298,7 @@ class BinaryManager:
                     version_text, "Tested and supported version."
                 ),
             )
-        elif support == VersionSupport.UNTESTED_BUT_MAY_WORK:
+        if support == VersionSupport.UNTESTED_BUT_MAY_WORK:
             return BinaryStatus(
                 state="warn",
                 card_text=f"Binary: {version_text} (untested)",
@@ -307,7 +306,7 @@ class BinaryManager:
                 support=support,
                 message=f"Version {version_text} is untested but within expected range.",
             )
-        elif support == VersionSupport.UNTESTED_NEW:
+        if support == VersionSupport.UNTESTED_NEW:
             return BinaryStatus(
                 state="warn",
                 card_text=f"Binary: {version_text} (newer than tested)",
@@ -315,7 +314,7 @@ class BinaryManager:
                 support=support,
                 message=f"Version {version_text} is newer than tested version ({RECOMMENDED_IMMICH_GO_VERSION}).",
             )
-        elif support == VersionSupport.UNSUPPORTED_OLD:
+        if support == VersionSupport.UNSUPPORTED_OLD:
             return BinaryStatus(
                 state="warn",
                 card_text=f"Binary: {version_text} (older than supported)",
