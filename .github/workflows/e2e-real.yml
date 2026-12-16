@@ -86,16 +86,12 @@ jobs:
           import urllib.request
           from pathlib import Path
 
-          from core.binary_manager import (
-              RECOMMENDED_IMMICH_GO_VERSION,
-              BinaryManager,
-              clean_version,
-          )
+          from core.binary_manager import RECOMMENDED_IMMICH_GO_VERSION, clean_version
 
           bin_dir = Path(sys.argv[1])
           raw_ver = os.environ.get("INPUT_IMMICH_GO_VERSION", "").strip() or RECOMMENDED_IMMICH_GO_VERSION
           ver = clean_version(raw_ver)
-          url = BinaryManager().get_download_url(ver)
+          url = f"https://github.com/simulot/immich-go/releases/download/v{ver}/immich-go_Linux_x86_64.tar.gz"
           tgz_path = bin_dir / "immich-go.tar.gz"
           print(f"Downloading {url}...")
           urllib.request.urlretrieve(url, tgz_path)
