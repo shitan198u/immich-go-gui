@@ -99,14 +99,26 @@ class StatusMixin:
             if not is_running:
                 self.btn_run.setEnabled(False)
                 self.btn_dry_run.setEnabled(False)
-            self._set_footer_readiness("Server connection failed", "err")
+            self._set_footer_readiness(
+                "Server connection failed", "err", config_tab_index=0
+            )
         elif active_tab in ("config", "monitor"):
             self._set_footer_readiness("", "ok")
         elif validation.errors:
             if not is_running:
                 self.btn_run.setEnabled(False)
                 self.btn_dry_run.setEnabled(False)
-            self._set_footer_readiness(validation.errors[0], "err")
+            cfg_idx = (
+                0
+                if (
+                    "server" in validation.field_errors
+                    or "api_key" in validation.field_errors
+                )
+                else None
+            )
+            self._set_footer_readiness(
+                validation.errors[0], "err", config_tab_index=cfg_idx
+            )
         elif validation.warnings:
             if not is_running:
                 self.btn_run.setEnabled(True)
@@ -143,7 +155,9 @@ class StatusMixin:
                     srv if srv else "Not Configured"
                 )
 
-    def _set_footer_readiness(self, text: str, tone: str) -> None:
+    def _set_footer_readiness(
+        self, text: str, tone: str, *, config_tab_index: int | None = None
+    ) -> None:
         lbl = getattr(self, "lbl_footer_status", None)
         if lbl is None:
             return
@@ -159,12 +173,11 @@ class StatusMixin:
         lbl.setText(text)
         lbl.setToolTip(text)
         if hasattr(self, "btn_fix_config"):
-            is_config_blocker = tone == "err" and any(
-                kw in text
-                for kw in ("Server", "server", "Binary", "binary", "Configuration")
-            )
-            self._footer_config_tab_index = 1 if "binary" in text.lower() else 0
-            self.btn_fix_config.setVisible(is_config_blocker)
+            if config_tab_index is not None:
+                self._footer_config_tab_index = config_tab_index
+                self.btn_fix_config.setVisible(True)
+            else:
+                self.btn_fix_config.setVisible(False)
         if lbl.property("tone") != tone:
             lbl.setProperty("tone", tone)
             style = lbl.style()

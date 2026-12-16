@@ -738,6 +738,8 @@ class PersistenceMixin:
                         row.set_state(state)
                 if hasattr(self, "_refilter_advanced_flags"):
                     self._refilter_advanced_flags("monitor")
+                if hasattr(self, "btn_run") and hasattr(self, "update_status"):
+                    self.update_status()
         finally:
             for widget in blocked:
                 widget.blockSignals(False)

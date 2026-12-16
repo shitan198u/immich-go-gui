@@ -625,6 +625,8 @@ class LayoutMixin:
             w.setVisible(checked)
         if checked:
             self._ensure_advanced_built(self._get_active_tab_key())
+        if hasattr(self, "btn_run") and hasattr(self, "update_status"):
+            self.update_status()
 
     def switch_tab(self, index, crumb, btn):
         self.stacked_widget.setCurrentIndex(index)

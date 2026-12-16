@@ -278,3 +278,5 @@ class MenuMixin:
                 )
         if hasattr(self, "_refilter_advanced_flags"):
             self._refilter_advanced_flags(tab_key)
+        if hasattr(self, "btn_run") and hasattr(self, "update_status"):
+            self.update_status()

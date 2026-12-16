@@ -1,3 +1,4 @@
+import atexit
 import os
 import tempfile
 import weakref
@@ -118,13 +119,22 @@ _QSS_TEMPLATE: str | None = None
 _QSS_CACHE: dict[tuple[str, str], str] = {}
 
 
+_ICON_TEMP_DIR: tempfile.TemporaryDirectory | None = None
+
+
+def _get_qss_icon_dir() -> str:
+    global _ICON_TEMP_DIR
+    if _ICON_TEMP_DIR is None:
+        _ICON_TEMP_DIR = tempfile.TemporaryDirectory(prefix="immich_go_gui_icons_")
+        atexit.register(_ICON_TEMP_DIR.cleanup)
+    return _ICON_TEMP_DIR.name
+
+
 def _themed_qss_icon(icon_name: str, theme: str, color: str) -> str:
     svg_path = os.path.join(_ASSETS_DIR, "icons", f"{icon_name}.svg")
     if not os.path.exists(svg_path):
         return ""
-    out_path = os.path.join(
-        tempfile.gettempdir(), f"immich_go_gui_{icon_name}_{theme}.svg"
-    )
+    out_path = os.path.join(_get_qss_icon_dir(), f"{icon_name}_{theme}.svg")
     if not os.path.exists(out_path):
         with open(svg_path, encoding="utf-8") as f:
             content = f.read().replace("currentColor", color)
