@@ -1,0 +1,165 @@
+"""Unit tests for core.e2e_smoke and app.--smoke-test-e2e entrypoint."""
+
+from __future__ import annotations
+
+import json
+import os
+import sys
+from pathlib import Path
+
+import requests
+
+import app as app_module
+from core.command_builder import build_plan_from_state
+from core.e2e_smoke import (
+    create_sample_png,
+    execute_plan_via_launcher_env,
+    run_real_e2e_smoke,
+)
+
+
+class _FakeResponse:
+    def __init__(self, status_code: int, payload: dict) -> None:
+        self.status_code = status_code
+        self._payload = payload
+
+    def json(self) -> dict:
+        return self._payload
+
+
+def _write_fake_immich_go(tmp_path: Path, expected_key: str) -> Path:
+    script = tmp_path / "immich-go"
+    receipt = tmp_path / "calls.jsonl"
+    script.write_text(
+        f"""#!{sys.executable}
+import json
+import os
+import sys
+from pathlib import Path
+
+args = sys.argv[1:]
+receipt = Path({str(receipt)!r})
+if args == ["version"]:
+    print("immich-go version 0.32.0")
+    sys.exit(0)
+
+api_keys = [
+    v for k, v in os.environ.items()
+    if k.startswith("IMMICH_GO_") and k.endswith("_API_KEY") and v
+]
+if {expected_key!r} not in api_keys:
+    print("missing or invalid IMMICH_GO_*_API_KEY", file=sys.stderr)
+    sys.exit(2)
+
+if any({expected_key!r} in a for a in args):
+    print("API key leaked into argv", file=sys.stderr)
+    sys.exit(3)
+
+with receipt.open("a", encoding="utf-8") as fh:
+    fh.write(json.dumps({{"args": args}}) + "\\n")
+
+if "upload" in args and "--dry-run" not in args:
+    Path({str(tmp_path / "uploaded.flag")!r}).write_text("1", encoding="utf-8")
+
+sys.exit(0)
+""",
+        encoding="utf-8",
+    )
+    os.chmod(script, 0o755)
+    return script
+
+
+def test_create_sample_png(tmp_path: Path) -> None:
+    png_path = create_sample_png(tmp_path, "sample.png")
+    data = png_path.read_bytes()
+    assert data.startswith(b"\x89PNG\r\n\x1a\n")
+    assert len(data) > 20
+
+
+def test_execute_plan_via_launcher_env_injects_secret(tmp_path: Path) -> None:
+    secret = "secret-e2e-token-123"
+    exe = tmp_path / "echo-check"
+    exe.write_text(
+        f"""#!{sys.executable}
+import os, sys
+assert os.environ.get("IMMICH_GO_UPLOAD_API_KEY") == {secret!r}
+assert {secret!r} not in " ".join(sys.argv)
+print("ok")
+""",
+        encoding="utf-8",
+    )
+    os.chmod(exe, 0o755)
+
+    media_dir = tmp_path / "media"
+    media_dir.mkdir()
+    plan = build_plan_from_state(
+        tab_key="upload-folder",
+        config_state={"server": "http://127.0.0.1:2283", "api_key": secret},
+        tab_state={"path": str(media_dir)},
+        binary_path=str(exe),
+        dry_run=True,
+    )
+    code, stdout, stderr = execute_plan_via_launcher_env(plan, timeout=15)
+    assert code == 0, stderr
+    assert "ok" in stdout
+
+
+def test_run_real_e2e_smoke_end_to_end(tmp_path: Path, monkeypatch) -> None:
+    expected_key = "e2e-test-key-999"
+    url = "http://127.0.0.1:2283"
+    fake_bin = _write_fake_immich_go(tmp_path, expected_key)
+
+    def _fake_get(req_url: str, headers: dict | None = None, **_kwargs):
+        key = (headers or {}).get("x-api-key")
+        if key != expected_key:
+            return _FakeResponse(401, {"message": "Invalid API key"})
+        if req_url.endswith("/api/server/about"):
+            return _FakeResponse(200, {"version": "v1.132.0"})
+        return _FakeResponse(404, {"message": "Not found"})
+
+    def _fake_post(req_url: str, headers: dict | None = None, **_kwargs):
+        key = (headers or {}).get("x-api-key")
+        if key != expected_key:
+            return _FakeResponse(401, {"message": "Invalid API key"})
+        if req_url.endswith("/api/search/metadata"):
+            items = (
+                [{"id": "asset-1"}] if (tmp_path / "uploaded.flag").exists() else []
+            )
+            return _FakeResponse(200, {"assets": {"items": items}})
+        return _FakeResponse(404, {"message": "Not found"})
+
+    monkeypatch.setattr(requests, "get", _fake_get)
+    monkeypatch.setattr(requests, "post", _fake_post)
+
+    cfg_path = tmp_path / "cfg" / "config.toml"
+    monkeypatch.setenv("IMMICH_GO_GUI_CONFIG", str(cfg_path))
+    monkeypatch.setenv("IMMICH_E2E_URL", url)
+    monkeypatch.setenv("IMMICH_E2E_API_KEY", expected_key)
+    monkeypatch.setenv("IMMICH_E2E_BINARY", str(fake_bin))
+
+    run_real_e2e_smoke(
+        server_url=url,
+        api_key=expected_key,
+        binary_path=str(fake_bin),
+    )
+    assert app_module.run_e2e_smoke_test() == 0
+
+    calls = [
+        json.loads(line)["args"]
+        for line in (tmp_path / "calls.jsonl").read_text(encoding="utf-8").splitlines()
+    ]
+    assert len(calls) >= 4
+
+
+def test_run_e2e_smoke_test_fails_when_env_missing(
+    tmp_path: Path, monkeypatch, capsys
+) -> None:
+    monkeypatch.setenv("IMMICH_GO_GUI_CONFIG", str(tmp_path / "config.toml"))
+    monkeypatch.delenv("IMMICH_E2E_URL", raising=False)
+    monkeypatch.delenv("IMMICH_E2E_API_KEY", raising=False)
+    monkeypatch.delenv("IMMICH_E2E_BINARY", raising=False)
+
+    rc = app_module.run_e2e_smoke_test()
+    assert rc == 1
+    captured = capsys.readouterr()
+    assert "smoke-test-e2e failed:" in captured.err

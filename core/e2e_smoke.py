@@ -1,0 +1,319 @@
+"""Real-binary, real-server end-to-end smoke verification helpers.
+
+Pure Python module (Qt-free) used by ``app.py --smoke-test-e2e`` and pytest.
+"""
+
+from __future__ import annotations
+
+import os
+import shlex
+import shutil
+import struct
+import subprocess
+import tempfile
+import zlib
+from pathlib import Path
+
+from core.binary_manager import parse_version_output
+from core.command_builder import (
+    CommandPlan,
+    build_plan_from_state,
+    mask_command_for_display,
+)
+from core.config_manager import (
+    default_config_path,
+    get_api_key,
+    load_config,
+    save_server_url,
+    set_api_key,
+)
+from core.network import normalize_server_url, test_immich_connection
+from core.terminal_launcher import _write_posix_env_file
+
+
+def create_sample_png(dest_dir: Path, filename: str = "e2e_sample.png") -> Path:
+    """Create a minimal valid 8x8 RGB PNG file using only the Python stdlib."""
+    dest_dir.mkdir(parents=True, exist_ok=True)
+    width, height = 8, 8
+    raw_rows = b"".join(
+        b"\x00" + (b"\x20\x90\xd0" * width) for _ in range(height)
+    )
+
+    def _chunk(tag: bytes, data: bytes) -> bytes:
+        crc = zlib.crc32(tag + data) & 0xFFFFFFFF
+        return struct.pack("!I", len(data)) + tag + data + struct.pack("!I", crc)
+
+    ihdr = struct.pack("!IIBBBBB", width, height, 8, 2, 0, 0, 0)
+    png_bytes = (
+        b"\x89PNG\r\n\x1a\n"
+        + _chunk(b"IHDR", ihdr)
+        + _chunk(b"IDAT", zlib.compress(raw_rows))
+        + _chunk(b"IEND", b"")
+    )
+    target = dest_dir / filename
+    target.write_bytes(png_bytes)
+    return target
+
+
+def execute_plan_via_launcher_env(
+    plan: CommandPlan,
+    timeout: float = 120.0,
+) -> tuple[int, str, str]:
+    """Execute a CommandPlan using the same env-file secret delivery as terminal_launcher."""
+    if not plan.binary_path or not plan.argv:
+        raise RuntimeError("CommandPlan has empty binary_path or argv")
+
+    full_cmd = [plan.binary_path, *plan.argv]
+    temp_dir = Path(tempfile.mkdtemp(prefix="immich-e2e-run-"))
+    try:
+        if os.name == "posix":
+            os.chmod(temp_dir, 0o700)
+            env_sh = _write_posix_env_file(temp_dir, plan.env)
+            cmd_quoted = " ".join(shlex.quote(arg) for arg in full_cmd)
+            script_parts = ["set -e"]
+            if env_sh is not None:
+                script_parts.extend(
+                    [
+                        f"ENV_FILE={shlex.quote(str(env_sh))}",
+                        'if [ -f "$ENV_FILE" ]; then',
+                        '  . "$ENV_FILE"',
+                        '  rm -f "$ENV_FILE"',
+                        "fi",
+                    ]
+                )
+            script_parts.append(f"exec {cmd_quoted}")
+            proc = subprocess.run(
+                ["bash", "-c", "\n".join(script_parts)],
+                capture_output=True,
+                text=True,
+                stdin=subprocess.DEVNULL,
+                timeout=timeout,
+            )
+            return proc.returncode, proc.stdout, proc.stderr
+
+        merged_env = os.environ.copy()
+        merged_env.update(plan.env)
+        proc = subprocess.run(
+            full_cmd,
+            env=merged_env,
+            capture_output=True,
+            text=True,
+            stdin=subprocess.DEVNULL,
+            timeout=timeout,
+        )
+        return proc.returncode, proc.stdout, proc.stderr
+    finally:
+        shutil.rmtree(temp_dir, ignore_errors=True)
+
+
+def verify_immich_has_assets(server_url: str, api_key: str, timeout: float = 10.0) -> int:
+    """Query the real Immich server to verify at least one asset was uploaded."""
+    import requests
+
+    clean_url = normalize_server_url(server_url)
+    headers = {"x-api-key": api_key, "Accept": "application/json"}
+
+    resp = requests.post(
+        f"{clean_url}/api/search/metadata",
+        json={"page": 1, "size": 10},
+        headers=headers,
+        timeout=timeout,
+    )
+    if resp.status_code == 200:
+        data = resp.json()
+        assets = data.get("assets", {}) if isinstance(data, dict) else {}
+        items = assets.get("items", []) if isinstance(assets, dict) else []
+        if isinstance(items, list):
+            return len(items)
+
+    stats_resp = requests.get(
+        f"{clean_url}/api/server/statistics",
+        headers=headers,
+        timeout=timeout,
+    )
+    if stats_resp.status_code == 200:
+        stats = stats_resp.json()
+        if isinstance(stats, dict):
+            return int(stats.get("photos", 0)) + int(stats.get("videos", 0))
+
+    raise RuntimeError(
+        f"Failed to verify uploaded assets on Immich server "
+        f"(search HTTP {resp.status_code}, stats HTTP {stats_resp.status_code})"
+    )
+
+
+def _run_checked_scenario(
+    name: str,
+    tab_key: str,
+    config_state: dict,
+    tab_state: dict,
+    binary_path: str,
+    api_key: str,
+    dry_run: bool = False,
+    advanced_state: dict | None = None,
+) -> tuple[str, str]:
+    plan = build_plan_from_state(
+        tab_key=tab_key,
+        config_state=config_state,
+        tab_state=tab_state,
+        binary_path=binary_path,
+        dry_run=dry_run,
+        advanced_state=advanced_state,
+    )
+    if plan.errors:
+        raise RuntimeError(f"E2E scenario '{name}' plan errors: {plan.errors}")
+
+    if api_key and any(api_key in arg for arg in plan.argv):
+        raise RuntimeError(f"E2E scenario '{name}' leaked API key into argv")
+
+    masked_parts = mask_command_for_display([plan.binary_path, *plan.argv])
+    masked = " ".join(masked_parts)
+    if api_key and any(api_key in part for part in masked_parts):
+        raise RuntimeError(f"E2E scenario '{name}' leaked API key in masked command")
+
+    code, stdout, stderr = execute_plan_via_launcher_env(plan)
+    if code != 0:
+        raise RuntimeError(
+            f"E2E scenario '{name}' failed with exit code {code}\n"
+            f"Command: {masked}\n"
+            f"STDOUT:\n{stdout}\n"
+            f"STDERR:\n{stderr}"
+        )
+    return stdout, stderr
+
+
+def run_real_e2e_smoke(
+    server_url: str,
+    api_key: str,
+    binary_path: str,
+    media_dir: Path | None = None,
+) -> None:
+    """Run end-to-end checks against a real immich-go binary and real Immich server."""
+    clean_url = normalize_server_url(server_url)
+    if not clean_url:
+        raise RuntimeError("IMMICH_E2E_URL is required")
+    if not api_key:
+        raise RuntimeError("IMMICH_E2E_API_KEY is required")
+    if not binary_path or not Path(binary_path).is_file():
+        raise RuntimeError(f"immich-go binary not found at: {binary_path}")
+
+    # 1. Verify real immich-go binary responds to `version`
+    ver_proc = subprocess.run(
+        [binary_path, "version"],
+        capture_output=True,
+        text=True,
+        stdin=subprocess.DEVNULL,
+        timeout=30,
+    )
+    if ver_proc.returncode != 0:
+        raise RuntimeError(
+            f"immich-go version failed (exit {ver_proc.returncode}): "
+            f"{ver_proc.stdout} {ver_proc.stderr}"
+        )
+    parsed_ver = parse_version_output(ver_proc.stdout or ver_proc.stderr)
+    if not parsed_ver:
+        raise RuntimeError(
+            f"Could not parse immich-go version from output: {ver_proc.stdout!r}"
+        )
+
+    # 2. Live Immich connection preflight (valid key + invalid key)
+    ok_res = test_immich_connection(clean_url, api_key)
+    if not ok_res.ok or ok_res.status_code != 200:
+        raise RuntimeError(
+            f"Connection preflight failed: {ok_res.message} (status={ok_res.status_code})"
+        )
+
+    bad_res = test_immich_connection(clean_url, "invalid-e2e-api-key")
+    if bad_res.ok or bad_res.status_code not in (401, 403):
+        raise RuntimeError(
+            f"Expected 401/403 for invalid API key, got ok={bad_res.ok} "
+            f"status={bad_res.status_code}"
+        )
+
+    # 3. Config & secret persistence roundtrip in isolated config dir
+    save_server_url(clean_url)
+    cfg = load_config()
+    set_api_key(api_key, cfg)
+    reloaded = load_config()
+    if reloaded.server_url != clean_url:
+        raise RuntimeError(
+            f"Config server_url roundtrip mismatch: {reloaded.server_url!r} != {clean_url!r}"
+        )
+    if get_api_key(reloaded) != api_key:
+        raise RuntimeError("API key secret roundtrip mismatch")
+    cfg_text = default_config_path().read_text(encoding="utf-8")
+    if api_key in cfg_text:
+        raise RuntimeError("API key leaked into config.toml")
+
+    # 4. Prepare sample media folder if not provided
+    created_temp_media = False
+    if media_dir is None:
+        media_dir = Path(tempfile.mkdtemp(prefix="immich-e2e-media-"))
+        created_temp_media = True
+        create_sample_png(media_dir / "E2EAlbum", "e2e_sample.png")
+
+    try:
+        config_state = {
+            "server": clean_url,
+            "api_key": api_key,
+            "skip-ssl": False,
+        }
+        upload_state = {
+            "path": str(media_dir),
+            "folder-album": "FOLDER",
+        }
+        upload_adv = {
+            "concurrent-tasks": 2,
+        }
+
+        _run_checked_scenario(
+            name="upload-folder-dry-run",
+            tab_key="upload-folder",
+            config_state=config_state,
+            tab_state=upload_state,
+            binary_path=binary_path,
+            api_key=api_key,
+            dry_run=True,
+            advanced_state=upload_adv,
+        )
+
+        _run_checked_scenario(
+            name="upload-folder-real",
+            tab_key="upload-folder",
+            config_state=config_state,
+            tab_state=upload_state,
+            binary_path=binary_path,
+            api_key=api_key,
+            dry_run=False,
+            advanced_state=upload_adv,
+        )
+
+        asset_count = verify_immich_has_assets(clean_url, api_key)
+        if asset_count < 1:
+            raise RuntimeError(
+                "Real upload exited 0, but Immich server reports 0 assets"
+            )
+
+        _run_checked_scenario(
+            name="upload-folder-duplicate-dry-run",
+            tab_key="upload-folder",
+            config_state=config_state,
+            tab_state=upload_state,
+            binary_path=binary_path,
+            api_key=api_key,
+            dry_run=True,
+            advanced_state=upload_adv,
+        )
+
+        _run_checked_scenario(
+            name="stack-dry-run",
+            tab_key="stack",
+            config_state=config_state,
+            tab_state={},
+            binary_path=binary_path,
+            api_key=api_key,
+            dry_run=True,
+        )
+    finally:
+        if created_temp_media:
+            shutil.rmtree(media_dir, ignore_errors=True)

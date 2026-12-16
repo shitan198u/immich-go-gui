@@ -631,6 +631,40 @@ def run_gui_smoke_test(
             shutil.rmtree(temp_cfg_dir, ignore_errors=True)
 
 
+def run_e2e_smoke_test() -> int:
+    """Run real-binary, real-server E2E smoke checks for CI or local Docker runs."""
+    import os
+    import shutil
+    import tempfile
+
+    from core.e2e_smoke import run_real_e2e_smoke
+
+    prev_cfg_env = os.environ.get("IMMICH_GO_GUI_CONFIG")
+    temp_cfg_dir: Path | None = None
+    try:
+        if prev_cfg_env is None:
+            temp_cfg_dir = Path(tempfile.mkdtemp(prefix="immich-gui-e2e-"))
+            os.environ["IMMICH_GO_GUI_CONFIG"] = str(temp_cfg_dir / "config.toml")
+
+        media_env = os.environ.get("IMMICH_E2E_MEDIA_DIR", "").strip()
+        run_real_e2e_smoke(
+            server_url=os.environ.get("IMMICH_E2E_URL", ""),
+            api_key=os.environ.get("IMMICH_E2E_API_KEY", ""),
+            binary_path=os.environ.get("IMMICH_E2E_BINARY", ""),
+            media_dir=Path(media_env) if media_env else None,
+        )
+        print("smoke-test-e2e: ok")
+        return 0
+    except Exception as exc:
+        print(f"smoke-test-e2e failed: {exc}", file=sys.stderr)
+        return 1
+    finally:
+        if prev_cfg_env is None:
+            os.environ.pop("IMMICH_GO_GUI_CONFIG", None)
+        if temp_cfg_dir is not None:
+            shutil.rmtree(temp_cfg_dir, ignore_errors=True)
+
+
 if __name__ == "__main__":
     if "--self-test" in sys.argv:
         sys.exit(run_self_test())
@@ -638,6 +672,8 @@ if __name__ == "__main__":
         sys.exit(run_gui_smoke_test())
     if "--smoke-test-terminal" in sys.argv:
         sys.exit(run_terminal_smoke_test())
+    if "--smoke-test-e2e" in sys.argv:
+        sys.exit(run_e2e_smoke_test())
 
     from PySide6.QtWidgets import QApplication
 

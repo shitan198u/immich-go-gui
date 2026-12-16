@@ -1,0 +1,144 @@
+name: Real E2E Tests (Manual)
+
+# Manually triggered end-to-end verification against a real Immich Docker server
+# and a real immich-go binary using the compiled Nuitka desktop binary.
+
+on:
+  workflow_dispatch:
+    inputs:
+      immich_version:
+        description: "Immich server release tag or 'latest'"
+        required: false
+        default: "latest"
+      immich_go_version:
+        description: "immich-go version to test (defaults to RECOMMENDED_IMMICH_GO_VERSION)"
+        required: false
+        default: ""
+
+permissions:
+  contents: read
+
+concurrency:
+  group: e2e-real-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  e2e-real-linux:
+    name: 🧪 Compiled App + Real Immich E2E (Linux)
+    runs-on: ubuntu-22.04
+    timeout-minutes: 30
+    env:
+      E2E_INSTALL_DIR: /tmp/immich-gui-e2e-server
+      E2E_PORT: "2283"
+
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Setup uv
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+
+      - name: Install dependencies
+        run: uv sync --dev
+
+      - name: Install Linux Desktop Dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libxkbcommon-x11-0 libxcb-cursor0 xvfb libegl1 libgl1 libxcb-xinerama0 libxcb-icccm4 libxcb-image0 libxcb-keysyms1 libxcb-render-util0 libxcb-shape0
+
+      - name: Setup Ccache
+        uses: hendrikmuhs/ccache-action@c8eb9d11a6190c4bad1cf7dbe822b648672895ae # v1.2.27
+        with:
+          key: ${{ runner.os }}-ccache-linux-${{ hashFiles('pyproject.toml', 'app.py', 'theme.py', 'core/**', 'gui/**') }}
+          restore-keys: |
+            ${{ runner.os }}-ccache-linux-
+            ${{ runner.os }}-ccache-
+          max-size: 2G
+
+      - name: Cache Nuitka build directory
+        uses: actions/cache@v6
+        with:
+          path: ~/.cache/Nuitka
+          key: ${{ runner.os }}-nuitka-linux-${{ hashFiles('pyproject.toml', 'app.py', 'theme.py', 'core/**', 'gui/**') }}
+          restore-keys: |
+            ${{ runner.os }}-nuitka-linux-
+            ${{ runner.os }}-nuitka-
+
+      - name: Build Linux Standalone Binary (Nuitka)
+        run: uv run python -m nuitka --output-filename=Immich-Go-GUI app.py
+
+      - name: Download Real immich-go Binary
+        env:
+          INPUT_IMMICH_GO_VERSION: ${{ inputs.immich_go_version }}
+        run: |
+          set -euo pipefail
+          BIN_DIR="/tmp/immich-go-real-bin"
+          mkdir -p "$BIN_DIR"
+          uv run python - "$BIN_DIR" <<'PY'
+          import os
+          import sys
+          import tarfile
+          import urllib.request
+          from pathlib import Path
+
+          from core.binary_manager import (
+              RECOMMENDED_IMMICH_GO_VERSION,
+              BinaryManager,
+              clean_version,
+          )
+
+          bin_dir = Path(sys.argv[1])
+          raw_ver = os.environ.get("INPUT_IMMICH_GO_VERSION", "").strip() or RECOMMENDED_IMMICH_GO_VERSION
+          ver = clean_version(raw_ver)
+          url = BinaryManager().build_download_url(ver)
+          tgz_path = bin_dir / "immich-go.tar.gz"
+          print(f"Downloading {url}...")
+          urllib.request.urlretrieve(url, tgz_path)
+          with tarfile.open(tgz_path, "r:gz") as tf:
+              tf.extractall(bin_dir)
+          exe = bin_dir / "immich-go"
+          if not exe.is_file():
+              raise SystemExit(f"immich-go binary missing after extraction in {bin_dir}")
+          exe.chmod(0o755)
+          print(f"Prepared real immich-go v{ver} at {exe}")
+          PY
+
+      - name: Provision Real Immich Docker Server
+        env:
+          IMMICH_VERSION: ${{ inputs.immich_version }}
+        run: bash scripts/e2e/provision_immich.sh
+
+      - name: Run Compiled App Real-Binary E2E Smoke Test
+        run: |
+          set -euo pipefail
+          set -a
+          # shellcheck source=/dev/null
+          source "$E2E_INSTALL_DIR/e2eusers.env"
+          set +a
+          export IMMICH_E2E_BINARY="/tmp/immich-go-real-bin/immich-go"
+          export IMMICH_GO_GUI_HEADLESS=1
+          QT_QPA_PLATFORM=offscreen app.dist/Immich-Go-GUI --smoke-test-e2e
+
+      - name: Collect Immich Server Logs on Failure
+        if: failure()
+        run: |
+          mkdir -p /tmp/e2e-logs
+          docker compose --project-name immich-gui-e2e \
+            -f "$E2E_INSTALL_DIR/docker-compose.yml" \
+            -f "$E2E_INSTALL_DIR/docker-compose.e2e.yml" \
+            --env-file "$E2E_INSTALL_DIR/.env" \
+            logs --tail=200 immich-server > /tmp/e2e-logs/immich-server.log 2>&1 || true
+
+      - name: Upload Failure Logs
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: e2e-real-failure-logs
+          path: /tmp/e2e-logs/*.log
+          if-no-files-found: ignore
+
+      - name: Cleanup Immich Docker Stack
+        if: always()
+        run: bash scripts/e2e/provision_immich.sh --cleanup
