@@ -29,7 +29,7 @@ inputs:
     required: false
     default: 'false'
   github-token:
-    description: 'Optional GitHub token to avoid API rate limits when downloading immich-go releases'
+    description: 'Optional GitHub token to avoid API/GHCR rate limits during E2E provisioning and immich-go downloads'
     required: false
     default: ''
 
@@ -448,6 +448,8 @@ runs:
         E2E_INSTALL_DIR: ${{ runner.temp }}/immich-gui-e2e-server
         E2E_PORT: '2283'
         IMMICH_VERSION: release
+        GHCR_TOKEN: ${{ inputs.github-token }}
+        GHCR_ACTOR: ${{ github.actor }}
       run: bash scripts/e2e/provision_immich.sh
 
     - name: Run Compiled App Real-Binary E2E Smoke Test
