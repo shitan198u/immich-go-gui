@@ -124,7 +124,7 @@ QPushButton#ActionLink:hover {{
 QFrame#Card {{
     background-color: {surface};
     border: 1px solid {border};
-    border-radius: 8px;
+    border-radius: 10px;
 }}
 
 QLabel#CardTitle {{
@@ -133,7 +133,6 @@ QLabel#CardTitle {{
     font-weight: 600;
     color: {text_muted};
     letter-spacing: 0.4px;
-    margin-bottom: 12px;
 }}
 
 QLabel#ReqBadge {{
@@ -317,6 +316,19 @@ QCheckBox:disabled {{
             border-top: 5px solid {text_muted};
             margin-right: 6px;
         }}
+        QSpinBox {{
+            padding-right: 26px;
+        }}
+        QSpinBox::up-button,
+        QSpinBox::down-button {{
+            width: 22px;
+            border: none;
+            background: transparent;
+        }}
+        QSpinBox::up-button:hover,
+        QSpinBox::down-button:hover {{
+            background-color: {button_hover};
+        }}
         QSpinBox::up-arrow {{
             width: 0; height: 0;
             border-left: 4px solid transparent;
@@ -389,17 +401,22 @@ QPushButton#BtnPreview:disabled {{
     border-color: {border};
 }}
 
-        /* ---- Tabs (Upload / Archive sub-navigation) ---- */
+        /* ---- Tabs (Upload / Archive / Config / Monitor sub-navigation) ---- */
         QTabWidget {{
-            background: transparent;
+            background-color: {bg};
             border: none;
         }}
         QTabWidget::pane {{
             border: none;
-            background: transparent;
+            border-top: 1px solid {border};
+            background-color: {bg};
+        }}
+        QWidget#SubTabPage, QWidget#ScrollContent, QWidget#MonitorTab {{
+            background-color: {bg};
         }}
         QTabBar {{
-            background: transparent;
+            qproperty-drawBase: 0;
+            background-color: {bg};
             spacing: 6px;
         }}
         QTabBar::tab {{
@@ -407,8 +424,9 @@ QPushButton#BtnPreview:disabled {{
             color: {text_muted};
             border: 1px solid transparent;
             border-radius: 7px;
-            padding: 8px 18px;
-            font-size: 13.5px;
+            padding: 7px 15px;
+            margin-bottom: 8px;
+            font-size: 13px;
             font-weight: 600;
         }}
         QTabBar::tab:hover:!selected {{
@@ -573,4 +591,160 @@ QLabel#WatcherStatusDot[state="error"] {{
 QLabel#WatcherStatusText {{
     font-size: 12px;
     color: {text_muted};
+}}
+
+/* Refined shell, banners, flags, and monitor widgets */
+QFrame#SidebarDivider {{
+    background-color: {border};
+    max-height: 1px;
+    min-height: 1px;
+    margin: 4px 8px;
+}}
+
+QPushButton#ProfilePill {{
+    text-align: left;
+    padding: 7px 10px;
+    font-size: 12px;
+    font-weight: 600;
+    color: {text_muted};
+    background-color: {surface_alt};
+    border: 1px solid {border};
+    border-radius: 6px;
+}}
+
+QPushButton#ProfilePill:hover {{
+    color: {text};
+    border-color: {accent};
+}}
+
+QPushButton#ActiveAdvBadge {{
+    background-color: {accent_subtle};
+    color: {accent};
+    border: 1px solid {accent};
+    border-radius: 10px;
+    padding: 2px 9px;
+    font-size: 11px;
+    font-weight: 600;
+}}
+
+QPushButton#ActiveAdvBadge:hover {{
+    background-color: {button_hover};
+}}
+
+QLabel#FooterReadiness {{
+    font-size: 12px;
+    font-weight: 500;
+    color: {text_muted};
+}}
+
+QLabel#FooterReadiness[tone="err"] {{
+    color: #E06C75;
+}}
+
+QLabel#FooterReadiness[tone="warn"] {{
+    color: {warning};
+}}
+
+QLabel#FooterReadiness[tone="ok"] {{
+    color: #22C55E;
+}}
+
+QFrame#InfoBanner {{
+    background-color: {accent_subtle};
+    border: 1px solid {accent};
+    border-radius: 8px;
+    padding: 10px 14px;
+}}
+
+QFrame#WarningBanner {{
+    background-color: rgba(229, 192, 123, 0.12);
+    border: 1px solid {warning};
+    border-radius: 8px;
+    padding: 8px 12px;
+}}
+
+QLabel#FlagTag {{
+    font-family: "Consolas", monospace;
+    font-size: 11px;
+    color: {text_muted};
+    background-color: {surface_alt};
+    border: 1px solid {border};
+    border-radius: 4px;
+    padding: 1px 6px;
+}}
+
+QLabel#FlagDesc {{
+    font-size: 12px;
+    color: {text_muted};
+}}
+
+QLabel#SectionLabel {{
+    font-family: "Consolas", monospace;
+    font-size: 11px;
+    font-weight: 600;
+    color: {text_faint};
+    letter-spacing: 0.4px;
+    padding-top: 8px;
+    padding-bottom: 2px;
+    border-bottom: 1px solid {border};
+}}
+
+QPushButton#FilterChip {{
+    background-color: {surface_alt};
+    color: {text_muted};
+    border: 1px solid {border};
+    border-radius: 6px;
+    padding: 7px 12px;
+    font-size: 12px;
+    font-weight: 600;
+}}
+
+QPushButton#FilterChip:checked {{
+    background-color: {accent_subtle};
+    color: {accent};
+    border-color: {accent};
+}}
+
+QPushButton#CollapseBtn {{
+    background-color: transparent;
+    color: {text_muted};
+    border: 1px solid {border};
+    border-radius: 6px;
+    padding: 6px 12px;
+    text-align: left;
+    font-size: 12px;
+    font-weight: 600;
+}}
+
+QPushButton#CollapseBtn:hover {{
+    color: {text};
+    background-color: {surface_alt};
+}}
+
+QLabel#ReadOnlyPathPill {{
+    background-color: {surface_alt};
+    color: {text_muted};
+    border: 1px solid {border};
+    border-radius: 6px;
+    padding: 8px 11px;
+    font-family: "Consolas", monospace;
+    font-size: 12.5px;
+}}
+
+QListWidget#WatchedFolderList {{
+    background-color: {input_bg};
+    border: 1px solid {border};
+    border-radius: 6px;
+    padding: 4px;
+    outline: 0;
+}}
+
+QListWidget#WatchedFolderList::item {{
+    padding: 6px 8px;
+    border-radius: 4px;
+}}
+
+QListWidget#WatchedFolderList::item:selected {{
+    background-color: {accent_subtle};
+    color: {accent};
 }}

@@ -1,6 +1,6 @@
 from .advanced_flag_row import AdvancedFlagRow
 from .base_page import BasePage
-from .cards import Card, FormSection, spin_with_unit_label
+from .cards import Card, FormSection, make_banner, spin_with_unit_label
 from .droppable import DroppableLineEdit, DroppablePlainTextEdit
 from .eliding_label import ElidingLabel
 from .navigation import NavGroup, NavItem
@@ -19,5 +19,6 @@ __all__ = [
     "NavItem",
     "StatusCard",
     "SwitchButton",
+    "make_banner",
     "spin_with_unit_label",
 ]

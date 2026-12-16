@@ -2,7 +2,7 @@ from collections.abc import Callable
 from importlib import import_module
 from typing import Any, ClassVar
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import QSize, Qt
 from PySide6.QtWidgets import (
     QCheckBox,
     QComboBox,
@@ -19,9 +19,8 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from core.profile_manager import active_profile_name
 from gui.widgets import (
-    BasePage,
-    NavGroup,
     NavItem,
     StatusCard,
     SwitchButton,
@@ -264,16 +263,22 @@ class LayoutMixin:
                 _ = self.adv_rows[tab_key]
 
     def _build_upload_page(self):
-        page = BasePage()
+        page = QWidget()
+        page.setObjectName("SubTabPage")
+        lay = QVBoxLayout(page)
+        lay.setContentsMargins(24, 16, 24, 0)
+        lay.setSpacing(0)
+
         self.upload_tabs = QTabWidget()
         self.upload_tabs.setDocumentMode(True)
+        self.upload_tabs.tabBar().setDrawBase(False)
 
         for key, title, _crumb in _UPLOAD_TABS:
             slot, slot_layout = _create_tab_slot()
             self.upload_tabs.addTab(slot, title)
             self._register_lazy_tab(key, slot_layout)
 
-        page.addWidget(self.upload_tabs)
+        lay.addWidget(self.upload_tabs)
         self.upload_tabs.currentChanged.connect(self._on_upload_tab_changed)
         return page
 
@@ -284,16 +289,22 @@ class LayoutMixin:
         self.update_status()
 
     def _build_archive_page(self):
-        page = BasePage()
+        page = QWidget()
+        page.setObjectName("SubTabPage")
+        lay = QVBoxLayout(page)
+        lay.setContentsMargins(24, 16, 24, 0)
+        lay.setSpacing(0)
+
         self.archive_tabs = QTabWidget()
         self.archive_tabs.setDocumentMode(True)
+        self.archive_tabs.tabBar().setDrawBase(False)
 
         for key, title, _crumb in _ARCHIVE_TABS:
             slot, slot_layout = _create_tab_slot()
             self.archive_tabs.addTab(slot, title)
             self._register_lazy_tab(key, slot_layout)
 
-        page.addWidget(self.archive_tabs)
+        lay.addWidget(self.archive_tabs)
         self.archive_tabs.currentChanged.connect(self._on_archive_tab_changed)
         return page
 
@@ -360,9 +371,20 @@ class LayoutMixin:
     def _build_sidebar(self):
         sidebar = QFrame()
         sidebar.setObjectName("Sidebar")
-        sidebar.setFixedWidth(260)
+        sidebar.setFixedWidth(250)
         sidebar_layout = QVBoxLayout(sidebar)
-        sidebar_layout.setContentsMargins(12, 16, 12, 16)
+        sidebar_layout.setContentsMargins(12, 14, 12, 14)
+        sidebar_layout.setSpacing(6)
+
+        self.btn_profile_pill = QPushButton(f"Profile: {active_profile_name()}")
+        self.btn_profile_pill.setObjectName("ProfilePill")
+        self.btn_profile_pill.icon_name = "user"
+        self.btn_profile_pill.setIconSize(QSize(14, 14))
+        self.btn_profile_pill.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_profile_pill.setToolTip("Switch or manage configuration profiles")
+        self.btn_profile_pill.clicked.connect(self._open_profiles_popup)
+        sidebar_layout.addWidget(self.btn_profile_pill)
+        sidebar_layout.addSpacing(6)
 
         self.btn_config = NavItem("Configuration", None)
         self.btn_config.icon_name = "settings"
@@ -370,35 +392,39 @@ class LayoutMixin:
         self.btn_config.clicked.connect(
             lambda: self.switch_tab(0, "configuration", self.btn_config)
         )
-        sidebar_layout.addWidget(NavGroup("", [self.btn_config]))
+        sidebar_layout.addWidget(self.btn_config)
+
+        divider = QFrame()
+        divider.setObjectName("SidebarDivider")
+        sidebar_layout.addWidget(divider)
 
         self.btn_upload = NavItem("Upload", None)
         self.btn_upload.icon_name = "upload"
         self.btn_upload.clicked.connect(
             lambda: self.switch_tab(1, "upload", self.btn_upload)
         )
-        sidebar_layout.addWidget(NavGroup("UPLOAD", [self.btn_upload]))
+        sidebar_layout.addWidget(self.btn_upload)
 
         self.btn_archive = NavItem("Archive", None)
         self.btn_archive.icon_name = "archive"
         self.btn_archive.clicked.connect(
             lambda: self.switch_tab(2, "archive", self.btn_archive)
         )
-        sidebar_layout.addWidget(NavGroup("ARCHIVE", [self.btn_archive]))
+        sidebar_layout.addWidget(self.btn_archive)
 
         self.btn_stack = NavItem("Stack Assets", None)
         self.btn_stack.icon_name = "layers"
         self.btn_stack.clicked.connect(
             lambda: self.switch_tab(3, "stack", self.btn_stack)
         )
-        sidebar_layout.addWidget(NavGroup("ORGANIZE", [self.btn_stack]))
+        sidebar_layout.addWidget(self.btn_stack)
 
         self.btn_monitor = NavItem("Monitor", None)
         self.btn_monitor.icon_name = "sync"
         self.btn_monitor.clicked.connect(
             lambda: self.switch_tab(4, "monitor", self.btn_monitor)
         )
-        sidebar_layout.addWidget(NavGroup("BACKUP", [self.btn_monitor]))
+        sidebar_layout.addWidget(self.btn_monitor)
 
         sidebar_layout.addStretch()
 
@@ -406,6 +432,13 @@ class LayoutMixin:
         sidebar_layout.addWidget(self.status_card)
 
         self.main_layout.addWidget(sidebar)
+
+    def _open_profiles_popup(self):
+        if hasattr(self, "profiles_menu") and hasattr(self, "btn_profile_pill"):
+            pos = self.btn_profile_pill.mapToGlobal(
+                self.btn_profile_pill.rect().bottomLeft()
+            )
+            self.profiles_menu.popup(pos)
 
     def _build_content_area(self):
         content_frame = QFrame()
@@ -430,6 +463,15 @@ class LayoutMixin:
         header_layout.addStretch()
 
         adv_box = QHBoxLayout()
+        adv_box.setSpacing(8)
+        self.btn_active_adv = QPushButton("")
+        self.btn_active_adv.setObjectName("ActiveAdvBadge")
+        self.btn_active_adv.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_active_adv.setVisible(False)
+        self.btn_active_adv.setToolTip("Click to view or edit enabled advanced flags")
+        self.btn_active_adv.clicked.connect(lambda: self.toggle_advanced(True))
+        adv_box.addWidget(self.btn_active_adv)
+
         self.lbl_mode = QLabel("Simple")
         self.lbl_mode.setObjectName("ModeLabel")
         self.lbl_mode.setToolTip(
@@ -451,19 +493,24 @@ class LayoutMixin:
 
         self.footer = QFrame()
         self.footer.setObjectName("FooterFrame")
-        self.footer.setFixedHeight(70)
+        self.footer.setFixedHeight(68)
         footer_layout = QHBoxLayout(self.footer)
         footer_layout.setContentsMargins(24, 0, 24, 0)
+        footer_layout.setSpacing(10)
 
         self.lbl_running_warning = QLabel(
-            "\u26a0\ufe0f Immich-Go is currently running in a terminal. "
+            "Immich-Go is currently running in a terminal. "
             "Close the terminal to run another command."
         )
         self.lbl_running_warning.setObjectName("RunningWarning")
         self.lbl_running_warning.setStyleSheet("color: #EAB308; font-weight: 500;")
         self.lbl_running_warning.setVisible(False)
         footer_layout.addWidget(self.lbl_running_warning)
-        footer_layout.addStretch()
+
+        self.lbl_footer_status = QLabel("")
+        self.lbl_footer_status.setObjectName("FooterReadiness")
+        self.lbl_footer_status.setWordWrap(False)
+        footer_layout.addWidget(self.lbl_footer_status, 1)
 
         self.btn_dry_run = QPushButton("Preview (Dry Run)")
         self.btn_dry_run.setObjectName("BtnPreview")

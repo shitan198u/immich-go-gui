@@ -58,6 +58,13 @@ class ThemeMixin:
             if hasattr(btn, "icon_name") and btn.icon_name:
                 btn.setIcon(load_themed_icon(btn.icon_name, theme))
                 btn.setIconSize(QSize(18, 18))
+        if hasattr(self, "btn_profile_pill") and getattr(
+            self.btn_profile_pill, "icon_name", None
+        ):
+            self.btn_profile_pill.setIcon(
+                load_themed_icon(self.btn_profile_pill.icon_name, theme)
+            )
+            self.btn_profile_pill.setIconSize(QSize(14, 14))
         themed_actions = getattr(self, "_themed_actions", None)
         if themed_actions:
             alive_actions = []
