@@ -45,7 +45,7 @@ if [[ "${1:-}" == "--cleanup" ]]; then
   if [[ -f "$E2E_INSTALL_DIR/docker-compose.yml" && -f "$E2E_INSTALL_DIR/docker-compose.e2e.yml" ]]; then
     compose down --volumes --remove-orphans || true
   fi
-  rm -rf "$E2E_INSTALL_DIR"
+  rm -rf "$E2E_INSTALL_DIR" 2>/dev/null || sudo rm -rf "$E2E_INSTALL_DIR" 2>/dev/null || true
   echo "Cleaned up E2E Immich instance in $E2E_INSTALL_DIR"
   exit 0
 fi
