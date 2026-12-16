@@ -469,6 +469,46 @@ class LayoutMixin:
 
         sidebar_layout.addStretch()
 
+        sidebar_divider = QFrame()
+        sidebar_divider.setObjectName("SidebarDivider")
+        sidebar_divider.setFrameShape(QFrame.Shape.HLine)
+        sidebar_divider.setFixedHeight(1)
+        sidebar_layout.addWidget(sidebar_divider)
+        sidebar_layout.addSpacing(8)
+
+        mode_card = QFrame()
+        mode_card.setObjectName("ModeCard")
+        mode_card.setToolTip(
+            "Simple mode hides advanced options and excludes them from the generated command."
+        )
+        mode_layout = QHBoxLayout(mode_card)
+        mode_layout.setContentsMargins(10, 8, 10, 8)
+        mode_layout.setSpacing(10)
+
+        mode_text_col = QVBoxLayout()
+        mode_text_col.setContentsMargins(0, 0, 0, 0)
+        mode_text_col.setSpacing(1)
+
+        mode_caption = QLabel("MODE")
+        mode_caption.setObjectName("ModeCaption")
+        mode_text_col.addWidget(mode_caption)
+
+        self.lbl_mode = QLabel("Simple")
+        self.lbl_mode.setObjectName("ModeLabel")
+        mode_text_col.addWidget(self.lbl_mode)
+
+        mode_layout.addLayout(mode_text_col, 1)
+
+        self.switch_advanced = SwitchButton()
+        self.switch_advanced.setToolTip(
+            "Simple mode hides advanced options and excludes them from the generated command."
+        )
+        self.switch_advanced.toggled.connect(self.toggle_advanced)
+        mode_layout.addWidget(self.switch_advanced)
+
+        sidebar_layout.addWidget(mode_card)
+        sidebar_layout.addSpacing(8)
+
         self.status_card = StatusCard()
         sidebar_layout.addWidget(self.status_card)
 
@@ -513,19 +553,6 @@ class LayoutMixin:
         self.btn_active_adv.setToolTip("Click to view or edit enabled advanced flags")
         self.btn_active_adv.clicked.connect(lambda: self.toggle_advanced(True))
         adv_box.addWidget(self.btn_active_adv)
-
-        self.lbl_mode = QLabel("Simple")
-        self.lbl_mode.setObjectName("ModeLabel")
-        self.lbl_mode.setToolTip(
-            "Simple mode hides advanced options and excludes them from the generated command."
-        )
-        adv_box.addWidget(self.lbl_mode)
-        self.switch_advanced = SwitchButton()
-        self.switch_advanced.setToolTip(
-            "Simple mode hides advanced options and excludes them from the generated command."
-        )
-        self.switch_advanced.toggled.connect(self.toggle_advanced)
-        adv_box.addWidget(self.switch_advanced)
         header_layout.addLayout(adv_box)
 
         content_layout.addWidget(header)
