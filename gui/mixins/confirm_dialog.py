@@ -2,20 +2,25 @@ import shlex
 import subprocess
 import sys
 
+from PySide6.QtCore import Qt, QTimer
 from PySide6.QtWidgets import (
     QApplication,
     QDialog,
+    QFrame,
     QHBoxLayout,
     QLabel,
-    QLineEdit,
     QMessageBox,
     QPlainTextEdit,
     QPushButton,
+    QScrollArea,
     QVBoxLayout,
+    QWidget,
 )
 
 from core import SERVER_REQUIRED_TABS
 from core.network import check_preflight_server_connection
+from gui.widgets import make_banner
+from theme import load_themed_icon
 
 
 class ConfirmDialogMixin:
@@ -43,6 +48,8 @@ class ConfirmDialogMixin:
 
         validation = self.validate_inputs()
         active_tab = self._get_active_tab_key()
+        if hasattr(self, "_mark_tab_submitted"):
+            self._mark_tab_submitted(active_tab)
         self._apply_field_errors(active_tab, validation.field_errors)
         if validation.errors:
             QMessageBox.warning(
@@ -89,18 +96,18 @@ class ConfirmDialogMixin:
         dlg = QDialog(self)
         dlg.setWindowTitle("Confirm Execution")
         dlg.setModal(True)
-        dlg.resize(680, 520)
-        layout = QVBoxLayout(dlg)
-        layout.setContentsMargins(22, 22, 22, 22)
-        layout.setSpacing(10)
+        dlg.resize(700, 520)
+        outer = QVBoxLayout(dlg)
+        outer.setContentsMargins(22, 20, 22, 20)
+        outer.setSpacing(12)
 
-        kicker = QLabel("Dry run" if is_dry_run else "Live execution")
+        kicker = QLabel("DRY RUN" if is_dry_run else "LIVE EXECUTION")
         kicker.setObjectName("DlgKicker")
-        layout.addWidget(kicker)
+        outer.addWidget(kicker)
 
         title = QLabel("This is what will run")
         title.setObjectName("DlgTitle")
-        layout.addWidget(title)
+        outer.addWidget(title)
 
         desc = QLabel(
             "A dry run simulates the action. No files are changed."
@@ -109,18 +116,18 @@ class ConfirmDialogMixin:
         )
         desc.setObjectName("DlgDesc")
         desc.setWordWrap(True)
-        layout.addWidget(desc)
+        outer.addWidget(desc)
 
-        lbl_binary = QLabel("Binary")
-        lbl_binary.setObjectName("Subhead")
-        layout.addWidget(lbl_binary)
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setFrameShape(QFrame.Shape.NoFrame)
+        body_widget = QWidget()
+        layout = QVBoxLayout(body_widget)
+        layout.setContentsMargins(0, 4, 4, 4)
+        layout.setSpacing(12)
 
-        binary_edit = QLineEdit(plan.binary_path)
-        binary_edit.setReadOnly(True)
-        layout.addWidget(binary_edit)
-
-        lbl_cmd = QLabel("Command")
-        lbl_cmd.setObjectName("Subhead")
+        lbl_cmd = QLabel("COMMAND")
+        lbl_cmd.setObjectName("SectionLabel")
         layout.addWidget(lbl_cmd)
 
         if sys.platform.startswith("win"):
@@ -132,14 +139,54 @@ class ConfirmDialogMixin:
         cmd_block.setObjectName("CmdBlock")
         cmd_block.setPlainText(cmd_str)
         cmd_block.setReadOnly(True)
-        cmd_block.setMaximumHeight(110)
+        cmd_block.setMinimumHeight(80)
+        cmd_block.setMaximumHeight(120)
         layout.addWidget(cmd_block)
+
+        if plan.warnings:
+            lbl_warn = QLabel("WARNINGS")
+            lbl_warn.setObjectName("SectionLabel")
+            layout.addWidget(lbl_warn)
+
+            theme = getattr(self, "_applied_theme", None) or "dark"
+            for w in plan.warnings:
+                layout.addWidget(make_banner(w, tone="warning", theme=theme))
+
+        # Collapsible technical details (Binary, Env Vars, Flag Sources)
+        theme = getattr(self, "_applied_theme", None) or "dark"
+        btn_details = QPushButton(
+            "Execution Details (Binary, Environment, Flag Sources)"
+        )
+        btn_details.setObjectName("CollapseBtn")
+        btn_details.setCheckable(True)
+        btn_details.setChecked(False)
+        btn_details.setCursor(Qt.CursorShape.PointingHandCursor)
+        btn_details.setIcon(load_themed_icon("chevron-right", theme))
+        layout.addWidget(btn_details)
+
+        details_box = QWidget()
+        details_box.setVisible(False)
+        d_lay = QVBoxLayout(details_box)
+        d_lay.setContentsMargins(0, 4, 0, 0)
+        d_lay.setSpacing(10)
+
+        lbl_binary = QLabel("BINARY")
+        lbl_binary.setObjectName("SectionLabel")
+        d_lay.addWidget(lbl_binary)
+
+        binary_pill = QLabel(plan.binary_path)
+        binary_pill.setObjectName("ReadOnlyPathPill")
+        binary_pill.setWordWrap(True)
+        binary_pill.setTextInteractionFlags(
+            Qt.TextInteractionFlag.TextSelectableByMouse
+        )
+        d_lay.addWidget(binary_pill)
 
         immich_env = {k: v for k, v in plan.env.items() if k.startswith("IMMICH_GO_")}
         if immich_env:
-            lbl_env = QLabel("Environment Variables")
-            lbl_env.setObjectName("Subhead")
-            layout.addWidget(lbl_env)
+            lbl_env = QLabel("ENVIRONMENT VARIABLES")
+            lbl_env.setObjectName("SectionLabel")
+            d_lay.addWidget(lbl_env)
 
             env_lines = []
             secret_env_keys = {"API_KEY", "FROM_API_KEY", "ADMIN_API_KEY"}
@@ -152,13 +199,13 @@ class ConfirmDialogMixin:
             env_block.setObjectName("CmdBlock")
             env_block.setPlainText("\n".join(env_lines))
             env_block.setReadOnly(True)
-            env_block.setMaximumHeight(75)
-            layout.addWidget(env_block)
+            env_block.setMaximumHeight(80)
+            d_lay.addWidget(env_block)
 
         if plan.emission_log:
-            lbl_src = QLabel("Flag Sources")
-            lbl_src.setObjectName("Subhead")
-            layout.addWidget(lbl_src)
+            lbl_src = QLabel("FLAG SOURCES")
+            lbl_src.setObjectName("SectionLabel")
+            d_lay.addWidget(lbl_src)
             src_lines = []
             for entry in plan.emission_log:
                 src_lines.append(f"{entry['flag']}  ←  {entry['source']}")
@@ -166,45 +213,50 @@ class ConfirmDialogMixin:
             src_block.setObjectName("CmdBlock")
             src_block.setPlainText("\n".join(src_lines))
             src_block.setReadOnly(True)
-            src_block.setMaximumHeight(90)
-            layout.addWidget(src_block)
+            src_block.setMaximumHeight(100)
+            d_lay.addWidget(src_block)
 
-        if plan.warnings:
-            lbl_warn = QLabel("Warnings")
-            lbl_warn.setObjectName("Subhead")
-            layout.addWidget(lbl_warn)
-
-            for w in plan.warnings:
-                warn_lbl = QLabel(f"⚠️ {w}")
-                warn_lbl.setObjectName("WarningHint")
-                warn_lbl.setWordWrap(True)
-                warn_lbl.setStyleSheet(
-                    "background-color: rgba(229,192,123,0.12); padding: 8px; "
-                    "border-radius: 6px; border: 1px solid #E5C07B;"
-                )
-                layout.addWidget(warn_lbl)
-
+        layout.addWidget(details_box)
         layout.addStretch()
 
+        def _toggle_details(checked: bool) -> None:
+            details_box.setVisible(checked)
+            btn_details.setIcon(
+                load_themed_icon("chevron-down" if checked else "chevron-right", theme)
+            )
+
+        btn_details.toggled.connect(_toggle_details)
+
+        scroll.setWidget(body_widget)
+        outer.addWidget(scroll, 1)
+
         btn_row = QHBoxLayout()
+        btn_row.setSpacing(8)
+        btn_copy = QPushButton("Copy Command")
+        btn_copy.setCursor(Qt.CursorShape.PointingHandCursor)
+
+        def _copy_cmd() -> None:
+            QApplication.clipboard().setText(cmd_str)
+            btn_copy.setText("Copied!")
+            QTimer.singleShot(1500, lambda: btn_copy.setText("Copy Command"))
+
+        btn_copy.clicked.connect(_copy_cmd)
+        btn_row.addWidget(btn_copy)
         btn_row.addStretch()
 
-        btn_copy = QPushButton("Copy Command")
-        btn_copy.setObjectName("BtnPreview")
-        btn_copy.clicked.connect(lambda: QApplication.clipboard().setText(cmd_str))
-        btn_row.addWidget(btn_copy)
-
         btn_cancel = QPushButton("Cancel")
-        btn_cancel.setObjectName("BtnPreview")
+        btn_cancel.setCursor(Qt.CursorShape.PointingHandCursor)
         btn_cancel.clicked.connect(dlg.reject)
         btn_row.addWidget(btn_cancel)
 
-        btn_confirm = QPushButton("Run preview" if is_dry_run else "Start execution")
+        btn_confirm = QPushButton("Run Preview" if is_dry_run else "Start Execution")
         btn_confirm.setObjectName("BtnRun")
+        btn_confirm.setCursor(Qt.CursorShape.PointingHandCursor)
+        btn_confirm.setDefault(True)
         btn_confirm.clicked.connect(dlg.accept)
         btn_row.addWidget(btn_confirm)
 
-        layout.addLayout(btn_row)
+        outer.addLayout(btn_row)
 
         if dlg.exec():
             self.run_command(plan)
