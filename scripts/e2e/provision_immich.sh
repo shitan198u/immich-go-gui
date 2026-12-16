@@ -6,7 +6,8 @@
 set -euo pipefail
 
 E2E_PROJECT="${E2E_PROJECT:-immich-gui-e2e}"
-E2E_INSTALL_DIR="${E2E_INSTALL_DIR:-/tmp/immich-gui-e2e-server}"
+E2E_DEFAULT_ROOT="${XDG_CACHE_HOME:-$HOME/.cache}"
+E2E_INSTALL_DIR="${E2E_INSTALL_DIR:-${E2E_DEFAULT_ROOT}/immich-gui-e2e-server}"
 E2E_PORT="${E2E_PORT:-2283}"
 IMMICH_VERSION="${IMMICH_VERSION:-release}"
 E2E_ADMIN_EMAIL="${E2E_ADMIN_EMAIL:-e2e-admin@example.com}"
@@ -20,7 +21,7 @@ Usage: provision_immich.sh [--cleanup]
 
 Environment:
   E2E_PROJECT         Docker Compose project name (default: immich-gui-e2e)
-  E2E_INSTALL_DIR     Directory for compose files and data (default: /tmp/immich-gui-e2e-server)
+  E2E_INSTALL_DIR     Directory for compose files and data (default: ${XDG_CACHE_HOME:-$HOME/.cache}/immich-gui-e2e-server)
   E2E_PORT            Loopback port for Immich API (default: 2283)
   IMMICH_VERSION      Immich release tag or 'release' (default: release)
   OUTPUT_FILE         Credentials env file path (default: <E2E_INSTALL_DIR>/e2eusers.env)
@@ -67,8 +68,39 @@ for cmd in docker curl python3; do
   fi
 done
 
+ensure_private_install_dir() {
+  local dir="$1"
+  if [[ -L "$dir" ]]; then
+    echo "ERROR: E2E_INSTALL_DIR must not be a symlink: $dir" >&2
+    exit 1
+  fi
+  if [[ -e "$dir" ]]; then
+    if [[ ! -d "$dir" ]]; then
+      echo "ERROR: E2E_INSTALL_DIR exists and is not a directory: $dir" >&2
+      exit 1
+    fi
+  else
+    mkdir -p -m 700 "$dir"
+  fi
+  python3 - "$dir" <<'PY'
+import os
+import stat
+import sys
+
+path = sys.argv[1]
+st = os.lstat(path)
+if stat.S_ISLNK(st.st_mode) or not stat.S_ISDIR(st.st_mode):
+    raise SystemExit(f"ERROR: invalid E2E_INSTALL_DIR: {path}")
+if st.st_uid != os.getuid():
+    raise SystemExit(
+        f"ERROR: E2E_INSTALL_DIR {path} is owned by uid {st.st_uid}, expected {os.getuid()}"
+    )
+os.chmod(path, 0o700)
+PY
+}
+
+ensure_private_install_dir "$E2E_INSTALL_DIR"
 mkdir -p \
-  "$E2E_INSTALL_DIR" \
   "$E2E_INSTALL_DIR/library" \
   "$E2E_INSTALL_DIR/postgres" \
   "$E2E_INSTALL_DIR/ml-model-cache" \

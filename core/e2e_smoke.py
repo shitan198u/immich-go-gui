@@ -59,6 +59,25 @@ def create_sample_png(dest_dir: Path, filename: str = "e2e_sample.png") -> Path:
     return target
 
 
+_SENSITIVE_CHILD_ENV_KEYS = (
+    "GITHUB_TOKEN",
+    "GH_TOKEN",
+    "IMMICH_E2E_API_KEY",
+    "IMMICH_GO_GUI_API_KEY",
+    "IMMICH_GO_GUI_ADMIN_API_KEY",
+)
+
+
+def _scrubbed_child_env(extra: dict[str, str] | None = None) -> dict[str, str]:
+    """Build subprocess env without leaking CI/host tokens to external binaries."""
+    env = os.environ.copy()
+    for key in _SENSITIVE_CHILD_ENV_KEYS:
+        env.pop(key, None)
+    if extra:
+        env.update(extra)
+    return env
+
+
 def execute_plan_via_launcher_env(
     plan: CommandPlan,
     timeout: float = 120.0,
@@ -88,6 +107,7 @@ def execute_plan_via_launcher_env(
             script_parts.append(f"exec {cmd_quoted}")
             proc = subprocess.run(
                 ["bash", "-c", "\n".join(script_parts)],
+                env=_scrubbed_child_env(),
                 capture_output=True,
                 text=True,
                 stdin=subprocess.DEVNULL,
@@ -96,11 +116,12 @@ def execute_plan_via_launcher_env(
             )
             return proc.returncode, proc.stdout, proc.stderr
 
-        merged_env = os.environ.copy()
-        merged_env.update(plan.env)
+        clean_plan_env = {
+            k: v for k, v in plan.env.items() if k not in _SENSITIVE_CHILD_ENV_KEYS
+        }
         proc = subprocess.run(
             full_cmd,
-            env=merged_env,
+            env=_scrubbed_child_env(clean_plan_env),
             capture_output=True,
             text=True,
             stdin=subprocess.DEVNULL,
@@ -115,24 +136,38 @@ def execute_plan_via_launcher_env(
 def verify_immich_has_assets(
     server_url: str, api_key: str, timeout: float = 10.0
 ) -> int:
-    """Query the real Immich server to verify at least one asset was uploaded."""
+    """Count total assets on the real Immich server across all search pages."""
     import requests
 
     clean_url = normalize_server_url(server_url)
     headers = {"x-api-key": api_key, "Accept": "application/json"}
 
-    resp = requests.post(
-        f"{clean_url}/api/search/metadata",
-        json={"page": 1, "size": 10},
-        headers=headers,
-        timeout=timeout,
-    )
-    if resp.status_code == 200:
+    total_count = 0
+    page = 1
+    page_size = 100
+    last_search_status: int | None = None
+    while page <= 100:
+        resp = requests.post(
+            f"{clean_url}/api/search/metadata",
+            json={"page": page, "size": page_size},
+            headers=headers,
+            timeout=timeout,
+        )
+        last_search_status = resp.status_code
+        if resp.status_code != 200:
+            break
         data = resp.json()
         assets = data.get("assets", {}) if isinstance(data, dict) else {}
         items = assets.get("items", []) if isinstance(assets, dict) else []
-        if isinstance(items, list):
-            return len(items)
+        if not isinstance(items, list):
+            break
+        total_count += len(items)
+        next_page = assets.get("nextPage") if isinstance(assets, dict) else None
+        if not next_page or len(items) < page_size:
+            return total_count
+        page += 1
+    else:
+        return total_count
 
     stats_resp = requests.get(
         f"{clean_url}/api/server/statistics",
@@ -146,7 +181,7 @@ def verify_immich_has_assets(
 
     raise RuntimeError(
         f"Failed to verify uploaded assets on Immich server "
-        f"(search HTTP {resp.status_code}, stats HTTP {stats_resp.status_code})"
+        f"(search HTTP {last_search_status}, stats HTTP {stats_resp.status_code})"
     )
 
 
@@ -243,6 +278,7 @@ def run_real_e2e_smoke(
         # 1. Verify real immich-go binary responds to `version`
         ver_proc = subprocess.run(
             [resolved_binary, "version"],
+            env=_scrubbed_child_env(),
             capture_output=True,
             text=True,
             stdin=subprocess.DEVNULL,

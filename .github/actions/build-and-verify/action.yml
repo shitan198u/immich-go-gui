@@ -445,7 +445,7 @@ runs:
       if: inputs.os-name == 'linux' && inputs.run-real-e2e == 'true'
       shell: bash
       env:
-        E2E_INSTALL_DIR: /tmp/immich-gui-e2e-server
+        E2E_INSTALL_DIR: ${{ runner.temp }}/immich-gui-e2e-server
         E2E_PORT: '2283'
         IMMICH_VERSION: release
       run: bash scripts/e2e/provision_immich.sh
@@ -454,7 +454,7 @@ runs:
       if: inputs.os-name == 'linux' && inputs.run-real-e2e == 'true'
       shell: bash
       env:
-        E2E_INSTALL_DIR: /tmp/immich-gui-e2e-server
+        E2E_INSTALL_DIR: ${{ runner.temp }}/immich-gui-e2e-server
         GITHUB_TOKEN: ${{ inputs.github-token }}
       run: |
         set -euo pipefail
@@ -469,7 +469,7 @@ runs:
       if: failure() && inputs.os-name == 'linux' && inputs.run-real-e2e == 'true'
       shell: bash
       env:
-        E2E_INSTALL_DIR: /tmp/immich-gui-e2e-server
+        E2E_INSTALL_DIR: ${{ runner.temp }}/immich-gui-e2e-server
       run: |
         mkdir -p "${RUNNER_TEMP}/e2e-logs"
         if [ -f "$E2E_INSTALL_DIR/docker-compose.yml" ] && [ -f "$E2E_INSTALL_DIR/docker-compose.e2e.yml" ]; then
@@ -484,5 +484,5 @@ runs:
       if: always() && inputs.os-name == 'linux' && inputs.run-real-e2e == 'true'
       shell: bash
       env:
-        E2E_INSTALL_DIR: /tmp/immich-gui-e2e-server
+        E2E_INSTALL_DIR: ${{ runner.temp }}/immich-gui-e2e-server
       run: bash scripts/e2e/provision_immich.sh --cleanup

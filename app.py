@@ -642,9 +642,9 @@ def run_e2e_smoke_test() -> int:
     prev_cfg_env = os.environ.get("IMMICH_GO_GUI_CONFIG")
     temp_cfg_dir: Path | None = None
     try:
-        if prev_cfg_env is None:
-            temp_cfg_dir = Path(tempfile.mkdtemp(prefix="immich-gui-e2e-"))
-            os.environ["IMMICH_GO_GUI_CONFIG"] = str(temp_cfg_dir / "config.toml")
+        # Always isolate E2E config state from any caller-configured desktop config.
+        temp_cfg_dir = Path(tempfile.mkdtemp(prefix="immich-gui-e2e-"))
+        os.environ["IMMICH_GO_GUI_CONFIG"] = str(temp_cfg_dir / "config.toml")
 
         media_env = os.environ.get("IMMICH_E2E_MEDIA_DIR", "").strip()
         binary_env = os.environ.get("IMMICH_E2E_BINARY", "").strip()
@@ -664,6 +664,8 @@ def run_e2e_smoke_test() -> int:
     finally:
         if prev_cfg_env is None:
             os.environ.pop("IMMICH_GO_GUI_CONFIG", None)
+        else:
+            os.environ["IMMICH_GO_GUI_CONFIG"] = prev_cfg_env
         if temp_cfg_dir is not None:
             shutil.rmtree(temp_cfg_dir, ignore_errors=True)
 

@@ -16,6 +16,7 @@ from core.e2e_smoke import (
     ensure_real_immich_go,
     execute_plan_via_launcher_env,
     run_real_e2e_smoke,
+    verify_immich_has_assets,
 )
 
 
@@ -90,12 +91,18 @@ def test_create_sample_png(tmp_path: Path) -> None:
     assert len(data) > 20
 
 
-def test_execute_plan_via_launcher_env_injects_secret(tmp_path: Path) -> None:
+def test_execute_plan_via_launcher_env_injects_secret(
+    tmp_path: Path, monkeypatch
+) -> None:
     secret = "secret-e2e-token-123"
+    monkeypatch.setenv("GITHUB_TOKEN", "ghs_must_not_leak")
+    monkeypatch.setenv("GH_TOKEN", "ghp_must_not_leak")
     exe = _write_executable_py(
         tmp_path / "echo-check",
         f"""import os, sys
 assert os.environ.get("IMMICH_GO_UPLOAD_API_KEY") == {secret!r}
+assert "GITHUB_TOKEN" not in os.environ
+assert "GH_TOKEN" not in os.environ
 assert {secret!r} not in " ".join(sys.argv)
 print("ok")
 """,
@@ -247,3 +254,53 @@ def test_ensure_real_immich_go_uses_binary_manager(tmp_path: Path, monkeypatch) 
     )
     with pytest.raises(RuntimeError, match="checksum mismatch"):
         ensure_real_immich_go(tmp_path, version="0.32.0")
+
+
+def test_verify_immich_has_assets_paginates_all_pages(monkeypatch) -> None:
+    seen_pages: list[int] = []
+
+    def _fake_post(_url: str, json: dict | None = None, **_kwargs):
+        page = (json or {}).get("page", 1)
+        size = (json or {}).get("size", 100)
+        seen_pages.append(page)
+        if page == 1:
+            return _FakeResponse(
+                200,
+                {
+                    "assets": {
+                        "items": [{"id": f"a-{i}"} for i in range(size)],
+                        "nextPage": "2",
+                    }
+                },
+            )
+        return _FakeResponse(
+            200,
+            {
+                "assets": {
+                    "items": [{"id": "last-1"}, {"id": "last-2"}],
+                    "nextPage": None,
+                }
+            },
+        )
+
+    monkeypatch.setattr(requests, "post", _fake_post)
+    total = verify_immich_has_assets("http://127.0.0.1:2283", "k")
+    assert seen_pages == [1, 2]
+    assert total == 102
+
+
+def test_run_e2e_smoke_test_preserves_caller_config_file(
+    tmp_path: Path, monkeypatch
+) -> None:
+    caller_cfg = tmp_path / "desktop" / "config.toml"
+    caller_cfg.parent.mkdir(parents=True)
+    caller_cfg.write_text('server_url = "https://prod.example.com"\n', encoding="utf-8")
+    monkeypatch.setenv("IMMICH_GO_GUI_CONFIG", str(caller_cfg))
+
+    monkeypatch.setattr(
+        "core.e2e_smoke.run_real_e2e_smoke",
+        lambda **_kwargs: None,
+    )
+    assert app_module.run_e2e_smoke_test() == 0
+    assert os.environ.get("IMMICH_GO_GUI_CONFIG") == str(caller_cfg)
+    assert "https://prod.example.com" in caller_cfg.read_text(encoding="utf-8")

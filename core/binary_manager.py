@@ -596,8 +596,18 @@ class BinaryManager:
         try:
             # Resolve the path before subprocess invocation (Windows robustness).
             resolved_path = str(Path(binary_path).resolve())
+            safe_env = os.environ.copy()
+            for sensitive_key in (
+                "GITHUB_TOKEN",
+                "GH_TOKEN",
+                "IMMICH_E2E_API_KEY",
+                "IMMICH_GO_GUI_API_KEY",
+                "IMMICH_GO_GUI_ADMIN_API_KEY",
+            ):
+                safe_env.pop(sensitive_key, None)
             res = subprocess.run(
                 [resolved_path, "version"],
+                env=safe_env,
                 capture_output=True,
                 text=True,
                 timeout=5,
