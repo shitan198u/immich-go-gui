@@ -4,6 +4,9 @@ name: Real E2E Tests (Manual)
 # and a real immich-go binary using the compiled Nuitka desktop binary.
 
 on:
+  push:
+    branches:
+      - feat/real-e2e-tests
   workflow_dispatch:
     inputs:
       immich_version:
