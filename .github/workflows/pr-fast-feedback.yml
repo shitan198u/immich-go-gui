@@ -331,6 +331,7 @@ jobs:
     name: ✅ Fast Feedback Complete
     runs-on: ubuntu-latest
     permissions:
+      actions: read
       contents: read
       pull-requests: write
     needs: [analyze-changes, unit-tests, unit-tests-macos, quality, security-scan, compiled-smoke, compiled-smoke-macos]
@@ -347,7 +348,9 @@ jobs:
           echo "is_doc_only=false" >> "$GITHUB_OUTPUT"
 
       - name: Verify All Job Statuses
+        id: verify
         if: steps.doc-check.outputs.is_doc_only != 'true'
+        uses: actions/github-script@v9
         env:
           ANALYZE_STATUS: ${{ needs.analyze-changes.result }}
           TEST_STATUS: ${{ needs.unit-tests.result }}
@@ -357,64 +360,144 @@ jobs:
           COMPILED_STATUS: ${{ needs.compiled-smoke.result }}
           MACOS_COMPILED_STATUS: ${{ needs.compiled-smoke-macos.result }}
           REQUIRE_MACOS: ${{ needs.analyze-changes.outputs.require_macos_completion }}
-        run: |
-          echo "Analyze Changes: $ANALYZE_STATUS"
-          echo "Unit Tests (Linux/Windows): $TEST_STATUS"
-          echo "Unit Tests (macOS): $MACOS_TEST_STATUS"
-          echo "Quality Checks: $QUALITY_STATUS"
-          echo "Security Scan: $SECURITY_STATUS"
-          echo "Compiled Smoke (Linux/Windows): $COMPILED_STATUS"
-          echo "Compiled Smoke (macOS): $MACOS_COMPILED_STATUS"
-          echo "Strict macOS completion required: $REQUIRE_MACOS"
+        with:
+          script: |
+            const {
+              ANALYZE_STATUS,
+              TEST_STATUS,
+              MACOS_TEST_STATUS,
+              QUALITY_STATUS,
+              SECURITY_STATUS,
+              COMPILED_STATUS,
+              MACOS_COMPILED_STATUS,
+              REQUIRE_MACOS,
+              GITHUB_RUN_ATTEMPT,
+            } = process.env;
 
-          if [[ "$ANALYZE_STATUS" != "success" ]] || \
-             [[ "$TEST_STATUS" != "success" && "$TEST_STATUS" != "skipped" ]] || \
-             [[ "$QUALITY_STATUS" != "success" && "$QUALITY_STATUS" != "skipped" ]] || \
-             [[ "$SECURITY_STATUS" != "success" && "$SECURITY_STATUS" != "skipped" ]] || \
-             [[ "$COMPILED_STATUS" != "success" && "$COMPILED_STATUS" != "skipped" ]]; then
-            echo "❌ Fast feedback checks failed"
-            exit 1
-          fi
+            core.info(`Analyze Changes: ${ANALYZE_STATUS}`);
+            core.info(`Unit Tests (Linux/Windows): ${TEST_STATUS}`);
+            core.info(`Unit Tests (macOS): ${MACOS_TEST_STATUS}`);
+            core.info(`Quality Checks: ${QUALITY_STATUS}`);
+            core.info(`Security Scan: ${SECURITY_STATUS}`);
+            core.info(`Compiled Smoke (Linux/Windows): ${COMPILED_STATUS}`);
+            core.info(`Compiled Smoke (macOS): ${MACOS_COMPILED_STATUS}`);
+            core.info(`Strict macOS completion required: ${REQUIRE_MACOS}`);
 
-          # Real macOS test/build failures ALWAYS block merge on every PR.
-          if [[ "$MACOS_TEST_STATUS" != "success" && "$MACOS_TEST_STATUS" != "skipped" && "$MACOS_TEST_STATUS" != "cancelled" ]] || \
-             [[ "$MACOS_COMPILED_STATUS" != "success" && "$MACOS_COMPILED_STATUS" != "skipped" && "$MACOS_COMPILED_STATUS" != "cancelled" ]]; then
-            echo "❌ macOS checks failed"
-            exit 1
-          fi
+            const okOrSkipped = (s) => s === 'success' || s === 'skipped';
+            if (
+              ANALYZE_STATUS !== 'success' ||
+              !okOrSkipped(TEST_STATUS) ||
+              !okOrSkipped(QUALITY_STATUS) ||
+              !okOrSkipped(SECURITY_STATUS) ||
+              !okOrSkipped(COMPILED_STATUS)
+            ) {
+              core.setFailed('❌ Fast feedback checks failed');
+              return;
+            }
 
-          # 15m macOS queue cancellations block release PRs / verify-build / macos labeled PRs,
-          # and emit a visible warning on regular PRs so capacity outages don't deadlock merges.
-          if [[ "$MACOS_TEST_STATUS" == "cancelled" || "$MACOS_COMPILED_STATUS" == "cancelled" ]]; then
-            if [[ "$REQUIRE_MACOS" == "true" ]]; then
-              echo "❌ macOS check was cancelled on a strict macOS-required PR (release/verify-build/macos label)"
-              exit 1
-            fi
-            echo "::warning title=macOS Queue Cancellation::macOS job(s) were cancelled (likely 15m runner capacity limit). Linux and Windows passed; rerun macOS before release if macOS behavior changed."
-          fi
+            let attemptJobs = null;
+            async function loadAttemptJobs() {
+              if (attemptJobs !== null) return attemptJobs;
+              const resp = await github.rest.actions.listJobsForWorkflowRunAttempt({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                run_id: context.runId,
+                attempt_number: Number(GITHUB_RUN_ATTEMPT || '1'),
+                per_page: 100,
+              });
+              attemptJobs = resp.data.jobs || [];
+              return attemptJobs;
+            }
 
-          echo "✅ All fast feedback checks passed!"
+            async function classifyMacJob(jobDisplayName, status) {
+              if (status === 'success') return { ok: true, label: 'passed' };
+              if (status === 'skipped') return { ok: true, label: 'skipped' };
+
+              if (status !== 'cancelled' && status !== 'abandoned') {
+                return {
+                  ok: false,
+                  reason: `❌ macOS job '${jobDisplayName}' failed with status '${status}'`,
+                };
+              }
+
+              let job;
+              try {
+                const jobs = await loadAttemptJobs();
+                job = jobs.find((j) => j.name === jobDisplayName);
+              } catch (err) {
+                return {
+                  ok: false,
+                  reason: `❌ Failed to verify whether macOS job '${jobDisplayName}' started before '${status}': ${err.message}`,
+                };
+              }
+
+              const startedOnRunner =
+                !job ||
+                Boolean(job.runner_name) ||
+                (Array.isArray(job.steps) && job.steps.length > 0);
+              if (startedOnRunner) {
+                return {
+                  ok: false,
+                  reason: `❌ macOS job '${jobDisplayName}' was ${status} after starting on a runner (likely hung/timed out)`,
+                };
+              }
+
+              if (REQUIRE_MACOS === 'true') {
+                return {
+                  ok: false,
+                  reason: `❌ macOS job '${jobDisplayName}' was dropped in runner queue (${status}) on a strict macOS-required PR (release/verify-build/macos label)`,
+                };
+              }
+
+              core.warning(
+                `macOS job '${jobDisplayName}' was dropped in runner queue before starting (${status}). Linux and Windows passed; rerun macOS before release if macOS behavior changed.`,
+                { title: 'macOS Queue Drop' }
+              );
+              return {
+                ok: true,
+                label: '⚠️ dropped in runner queue before starting (non-blocking for this PR)',
+              };
+            }
+
+            const macUnit = await classifyMacJob('🧪 Unit Tests (macos-latest)', MACOS_TEST_STATUS);
+            const macCompiled = await classifyMacJob('🏗️ Compiled Smoke (macos)', MACOS_COMPILED_STATUS);
+
+            if (!macUnit.ok || !macCompiled.ok) {
+              for (const res of [macUnit, macCompiled]) {
+                if (!res.ok) core.error(res.reason);
+              }
+              core.setFailed('❌ macOS checks failed');
+              return;
+            }
+
+            core.setOutput('mac_unit_label', macUnit.label);
+            core.setOutput('mac_compiled_label', macCompiled.label);
+            core.info('✅ All fast feedback checks passed!');
 
       - name: Post PR Success Comment
         if: success() && github.event_name == 'pull_request'
         continue-on-error: true
         uses: actions/github-script@v9
+        env:
+          IS_DOC_ONLY: ${{ steps.doc-check.outputs.is_doc_only }}
+          UNIT_RESULT: ${{ needs.unit-tests.result }}
+          QUALITY_RESULT: ${{ needs.quality.result }}
+          SEC_RESULT: ${{ needs.security-scan.result }}
+          COMPILED_RESULT: ${{ needs.compiled-smoke.result }}
+          MAC_UNIT_LABEL: ${{ steps.verify.outputs.mac_unit_label || needs.unit-tests-macos.result }}
+          MAC_COMPILED_LABEL: ${{ steps.verify.outputs.mac_compiled_label || needs.compiled-smoke-macos.result }}
         with:
           script: |
-            const isDocOnly = '${{ steps.doc-check.outputs.is_doc_only }}' === 'true';
-            const unitResult = '${{ needs.unit-tests.result }}';
-            const macUnitResult = '${{ needs.unit-tests-macos.result }}';
-            const qualityResult = '${{ needs.quality.result }}';
-            const secResult = '${{ needs.security-scan.result }}';
-            const compiledResult = '${{ needs.compiled-smoke.result }}';
-            const macCompiledResult = '${{ needs.compiled-smoke-macos.result }}';
-
-            const fmtMac = (res) => res === 'success'
-              ? 'passed'
-              : (res === 'cancelled' ? '⚠️ cancelled in runner queue (non-blocking for this PR)' : res);
+            const isDocOnly = process.env.IS_DOC_ONLY === 'true';
+            const unitResult = process.env.UNIT_RESULT;
+            const qualityResult = process.env.QUALITY_RESULT;
+            const secResult = process.env.SEC_RESULT;
+            const compiledResult = process.env.COMPILED_RESULT;
+            const macUnitLabel = process.env.MAC_UNIT_LABEL;
+            const macCompiledLabel = process.env.MAC_COMPILED_LABEL;
 
             const unitLine = unitResult === 'success'
-              ? `- ✅ **Unit Tests** (Linux Xvfb, Windows; macOS: ${fmtMac(macUnitResult)})`
+              ? `- ✅ **Unit Tests** (Linux Xvfb, Windows; macOS: ${macUnitLabel})`
               : `- ⏭️ **Unit Tests** (${unitResult})`;
             const qualityLine = qualityResult === 'success'
               ? '- ✅ **Version & Test Count Sync** (`sync_version.py` / `sync_test_count.py --check`)'
@@ -423,7 +506,7 @@ jobs:
               ? '- ✅ **Security & Vulnerability Audit** (`pip-audit` / Dependency Review)'
               : `- ⏭️ **Security & Vulnerability Audit** (${secResult})`;
             const compiledLine = compiledResult === 'success'
-              ? `- ✅ **Compiled & Packaged Smoke** (Linux AppImage/DEB/RPM + E2E, Windows Setup/Portable; macOS DMG: ${fmtMac(macCompiledResult)})`
+              ? `- ✅ **Compiled & Packaged Smoke** (Linux AppImage/DEB/RPM + E2E, Windows Setup/Portable; macOS DMG: ${macCompiledLabel})`
               : '- ⏭️ **Compiled & Packaged Smoke** (skipped — add `verify-build` label to force)';
 
             const commentBody = isDocOnly

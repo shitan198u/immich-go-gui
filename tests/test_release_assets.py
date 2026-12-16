@@ -2,8 +2,11 @@
 
 from __future__ import annotations
 
+import pytest
+
 from scripts.verify_release_assets import (
     parse_sha256_manifest,
+    publish_release,
     verify_release_completeness,
 )
 
@@ -120,3 +123,17 @@ def test_parse_sha256_manifest_normalizes_paths_and_case() -> None:
         f"{'A' * 64} *./dist/Immich-Go-GUI-1.6.0-x86_64.AppImage\n"
     )
     assert parsed == {"Immich-Go-GUI-1.6.0-x86_64.AppImage": "a" * 64}
+
+
+def test_verify_release_completeness_rejects_missing_sha256_digest() -> None:
+    assets, checksum_texts = _sample_release_data("1.6.0")
+    for asset in assets:
+        if asset["name"].endswith(".dmg"):
+            asset.pop("digest", None)
+    errors = verify_release_completeness("1.6.0", assets, checksum_texts)
+    assert any("missing or unsupported sha256 digest" in err.lower() for err in errors)
+
+
+def test_publish_release_refuses_prerelease_on_stable_tag() -> None:
+    with pytest.raises(ValueError, match="stable production tag"):
+        publish_release("v1.6.0", prerelease=True)

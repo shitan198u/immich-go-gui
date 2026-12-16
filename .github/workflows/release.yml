@@ -64,10 +64,18 @@ jobs:
         id: set-version
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
           INPUT_VERSION: ${{ github.event.inputs.version }}
         shell: bash
         run: |
           set -euo pipefail
+          if [[ "${{ github.event_name }}" == "workflow_dispatch" && "${{ github.ref }}" == refs/tags/* ]]; then
+            if [[ "${{ github.ref_name }}" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+              echo "ERROR: Manual workflow_dispatch cannot target stable production tag '${{ github.ref_name }}'. Use a prerelease tag or dispatch from a branch." >&2
+              exit 1
+            fi
+          fi
+
           if [[ "${{ github.event_name }}" == "workflow_dispatch" && -n "$INPUT_VERSION" ]]; then
             VERSION="$INPUT_VERSION"
           else
@@ -85,7 +93,7 @@ jobs:
               IS_PRERELEASE="true"
             fi
           else
-            RELEASE_TAG="test-${VERSION}"
+            RELEASE_TAG="test-${VERSION}-r${{ github.run_id }}"
             IS_PRERELEASE="true"
           fi
 
@@ -177,6 +185,7 @@ jobs:
       - name: Upload platform assets to Draft release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
           RELEASE_TAG: ${{ needs.prepare-release.outputs.release_tag }}
           VERSION: ${{ needs.prepare-release.outputs.version }}
         shell: bash
@@ -210,6 +219,7 @@ jobs:
       - name: Verify All 10 Assets and Publish Release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
           RELEASE_TAG: ${{ needs.prepare-release.outputs.release_tag }}
           VERSION: ${{ needs.prepare-release.outputs.version }}
         run: python3 scripts/verify_release_assets.py --tag "$RELEASE_TAG" --version "$VERSION" --publish
@@ -230,6 +240,7 @@ jobs:
       - name: Verify All 10 Assets and Publish Prerelease
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
           RELEASE_TAG: ${{ needs.prepare-release.outputs.release_tag }}
           VERSION: ${{ needs.prepare-release.outputs.version }}
         run: python3 scripts/verify_release_assets.py --tag "$RELEASE_TAG" --version "$VERSION" --publish --prerelease

@@ -130,12 +130,17 @@ def verify_release_completeness(
                     continue
 
                 gh_digest = str(asset_meta.get("digest") or "").strip().lower()
-                if gh_digest.startswith("sha256:"):
-                    actual_hex = gh_digest.removeprefix("sha256:")
-                    if actual_hex != expected_hex:
-                        errors.append(
-                            f"SHA256 mismatch for {asset_name}: manifest={expected_hex} github={actual_hex}"
-                        )
+                if not gh_digest.startswith("sha256:"):
+                    errors.append(
+                        f"Missing or unsupported SHA256 digest for {asset_name}: {gh_digest or '<empty>'}"
+                    )
+                    continue
+
+                actual_hex = gh_digest.removeprefix("sha256:")
+                if actual_hex != expected_hex:
+                    errors.append(
+                        f"SHA256 mismatch for {asset_name}: manifest={expected_hex} github={actual_hex}"
+                    )
 
     return errors
 
@@ -190,6 +195,10 @@ def fetch_and_verify_release(tag: str, version: str) -> None:
 
 def publish_release(tag: str, *, prerelease: bool) -> None:
     """Promote Draft release *tag* to published (Latest or Prerelease)."""
+    if prerelease and re.fullmatch(r"v\d+\.\d+\.\d+", tag):
+        raise ValueError(
+            f"Refusing to publish stable production tag {tag!r} as a prerelease"
+        )
     cmd = ["release", "edit", tag, "--draft=false"]
     if prerelease:
         cmd.append("--prerelease")
