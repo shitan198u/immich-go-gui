@@ -95,7 +95,7 @@ jobs:
           bin_dir = Path(sys.argv[1])
           raw_ver = os.environ.get("INPUT_IMMICH_GO_VERSION", "").strip() or RECOMMENDED_IMMICH_GO_VERSION
           ver = clean_version(raw_ver)
-          url = BinaryManager().build_download_url(ver)
+          url = BinaryManager().get_download_url(ver)
           tgz_path = bin_dir / "immich-go.tar.gz"
           print(f"Downloading {url}...")
           urllib.request.urlretrieve(url, tgz_path)
