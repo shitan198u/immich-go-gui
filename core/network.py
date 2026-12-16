@@ -80,24 +80,23 @@ def test_immich_connection(
                 status_code=200,
                 server_version=version,
             )
-        elif status_code in (401, 403):
+        if status_code in (401, 403):
             return ConnectionTestResult(
                 ok=False,
                 message=f"Authentication failed (HTTP {status_code}). Please verify your API key.",
                 status_code=status_code,
             )
-        elif status_code == 404:
+        if status_code == 404:
             return ConnectionTestResult(
                 ok=False,
                 message="Server responded (HTTP 404), but the Immich API endpoint '/api/server/about' was not found.",
                 status_code=404,
             )
-        else:
-            return ConnectionTestResult(
-                ok=False,
-                message=f"Server returned status code {status_code}.",
-                status_code=status_code,
-            )
+        return ConnectionTestResult(
+            ok=False,
+            message=f"Server returned status code {status_code}.",
+            status_code=status_code,
+        )
 
     except requests.exceptions.SSLError:
         return ConnectionTestResult(

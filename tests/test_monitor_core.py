@@ -1245,3 +1245,17 @@ def test_profile_switch_activates_monitoring_when_previous_profile_disabled(
     finally:
         gui._force_close = True
         gui.close()
+
+
+def test_monitor_state_store_save_uses_shared_atomic_writer(tmp_path, monkeypatch):
+    from core.monitor_state import MonitorState, MonitorStateStore
+
+    monkeypatch.setenv("IMMICH_GO_GUI_CONFIG", str(tmp_path / "config.toml"))
+    state = MonitorState(last_run_result="success")
+    state.get_folder_state(str(tmp_path / "photos")).retry_count = 2
+
+    MonitorStateStore.save(state, "default")
+    loaded = MonitorStateStore.load("default")
+    assert loaded.last_run_result == "success"
+    key = str((tmp_path / "photos").resolve())
+    assert loaded.folders[key].retry_count == 2

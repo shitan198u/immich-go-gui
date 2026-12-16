@@ -125,10 +125,9 @@ class NetworkMonitor:
         """Get the current Wi-Fi SSID name."""
         if sys.platform.startswith("win"):
             return _get_ssid_windows()
-        elif sys.platform == "darwin":
+        if sys.platform == "darwin":
             return _get_ssid_macos()
-        else:
-            return _get_ssid_linux()
+        return _get_ssid_linux()
 
 
 def _get_ssid_macos() -> str | None:
@@ -145,7 +144,7 @@ def _get_ssid_macos() -> str | None:
             )
             for line in result.stdout.splitlines():
                 line = line.strip()
-                if line.startswith("SSID:") or line.startswith("SSID :"):
+                if line.startswith(("SSID:", "SSID :")):
                     ssid = line.split(":", 1)[1].strip()
                     if ssid:
                         return ssid

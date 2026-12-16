@@ -6,7 +6,7 @@ Pure Python module, Qt-free.
 import glob
 import os
 import re
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -69,19 +69,19 @@ def _parse_partial_date(date_str: str) -> tuple[datetime | None, str | None]:
 
     if _RE_YEAR.match(s):
         try:
-            return datetime(int(s), 1, 1, tzinfo=timezone.utc), None
+            return datetime(int(s), 1, 1, tzinfo=UTC), None
         except ValueError as e:
             return None, str(e)
     elif _RE_YEAR_MONTH.match(s):
         try:
             parts = s.split("-")
-            return datetime(int(parts[0]), int(parts[1]), 1, tzinfo=timezone.utc), None
+            return datetime(int(parts[0]), int(parts[1]), 1, tzinfo=UTC), None
         except ValueError as e:
             return None, str(e)
     elif _RE_YEAR_MONTH_DAY.match(s):
         try:
             parts = [int(x) for x in s.split("-")]
-            return datetime(parts[0], parts[1], parts[2], tzinfo=timezone.utc), None
+            return datetime(parts[0], parts[1], parts[2], tzinfo=UTC), None
         except ValueError as e:
             return None, str(e)
     else:

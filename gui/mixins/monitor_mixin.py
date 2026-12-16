@@ -420,39 +420,6 @@ class MonitorMixin:
                 candidate = candidate.replace(month=local.month - 1)
         return candidate
 
-    def _next_weekly_time(self, from_dt: datetime) -> datetime:
-        """Compute next weekly scheduled time (local wall-clock)."""
-        cfg = self.monitor_config
-        local = from_dt.astimezone()
-        days_ahead = cfg.weekly_day - local.weekday()
-        if days_ahead < 0:
-            days_ahead += 7
-        candidate = (local + timedelta(days=days_ahead)).replace(
-            hour=cfg.weekly_hour, minute=cfg.weekly_minute, second=0, microsecond=0
-        )
-        if candidate <= local:
-            candidate += timedelta(days=7)
-        return candidate
-
-    def _next_monthly_time(self, from_dt: datetime) -> datetime:
-        """Compute next monthly scheduled time (local wall-clock)."""
-        cfg = self.monitor_config
-        local = from_dt.astimezone()
-        target_day = max(1, min(cfg.monthly_rescan_day, 28))
-        candidate = local.replace(
-            day=target_day,
-            hour=cfg.monthly_rescan_hour,
-            minute=cfg.monthly_rescan_minute,
-            second=0,
-            microsecond=0,
-        )
-        if candidate <= local:
-            if local.month == 12:
-                candidate = candidate.replace(year=local.year + 1, month=1)
-            else:
-                candidate = candidate.replace(month=local.month + 1)
-        return candidate
-
     # ── Network ────────────────────────────────────────────
 
     def _on_network_tick(self) -> None:

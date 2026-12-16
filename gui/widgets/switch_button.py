@@ -42,10 +42,7 @@ class SwitchButton(QWidget):
         painter.setPen(QPen(border_color, 1))
         painter.setBrush(QBrush(bg_color))
         painter.drawRoundedRect(rect, 11, 11)
-        if self._checked:
-            circle_x = self.width() - 2 - 16
-        else:
-            circle_x = 2
+        circle_x = self.width() - 2 - 16 if self._checked else 2
         painter.setPen(Qt.PenStyle.NoPen)
         painter.setBrush(QBrush(circle_color))
         painter.drawEllipse(circle_x, 2, 16, 16)

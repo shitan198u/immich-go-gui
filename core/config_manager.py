@@ -183,10 +183,9 @@ def default_config_dir() -> Path:
     if sys.platform.startswith("win"):
         base = os.environ.get("APPDATA") or os.path.expanduser("~")
         return Path(base) / "immich-go-gui"
-    elif sys.platform.startswith("darwin"):
+    if sys.platform.startswith("darwin"):
         return Path.home() / "Library" / "Application Support" / "immich-go-gui"
-    else:
-        return Path.home() / ".config" / "immich-go-gui"
+    return Path.home() / ".config" / "immich-go-gui"
 
 
 def resolve_profile_name(
@@ -282,12 +281,6 @@ _config_load_warning: str | None = None
 def get_config_load_warning() -> str | None:
     """Return a user-facing warning if the last load_config() quarantined a corrupt file."""
     return _config_load_warning
-
-
-def reset_config_load_warning() -> None:
-    """Explicitly reset the config load warning."""
-    global _config_load_warning
-    _config_load_warning = None
 
 
 def load_config(path: Path | None = None, profile_name: str | None = None) -> AppConfig:
@@ -563,12 +556,12 @@ def save_secret_with_fallback(
             provider_used="config",
             message="OS keyring is unavailable. Secret was saved to local secrets file instead.",
         )
-    else:  # provider == "config"
-        secrets = load_secrets(target_secrets_path)
-        secrets[key] = value
-        save_secrets(secrets, target_secrets_path)
-        SecretStore.clear_secret(profile_name, key)
-        return SecretSaveResult(ok=True, provider_used="config")
+    # provider == "config"
+    secrets = load_secrets(target_secrets_path)
+    secrets[key] = value
+    save_secrets(secrets, target_secrets_path)
+    SecretStore.clear_secret(profile_name, key)
+    return SecretSaveResult(ok=True, provider_used="config")
 
 
 def get_api_key(config: AppConfig | None = None) -> str:

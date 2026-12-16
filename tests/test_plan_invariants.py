@@ -161,3 +161,26 @@ def test_collect_paths_expands_tilde_to_absolute():
     assert len(result) == 1
     assert os.path.isabs(result[0])
     assert "~" not in result[0]
+
+
+@pytest.mark.parametrize("tab_key", sorted(REGISTRY.tabs))
+def test_validate_state_and_light_agree_on_errors(tab_key):
+    """Full and lightweight validators produce identical errors on empty state."""
+    from core.command_builder import validate_state, validate_state_light
+
+    full = validate_state(tab_key, {}, {})
+    light = validate_state_light(tab_key, {}, {})
+    assert full.errors == light.errors
+    assert full.field_errors == light.field_errors
+
+
+def test_upload_immich_requires_explicit_source_url_scheme():
+    """Bare source URLs without http:// or https:// must be rejected before preflight."""
+    from core.command_builder import validate_state, validate_state_light
+
+    cfg = {"server": "https://dest.example", "api_key": "dest-key"}
+    tab = {"from-server": "src.example:2283", "from-api-key": "src-key"}
+    for validator in (validate_state, validate_state_light):
+        res = validator("upload-immich", cfg, tab)
+        assert not res.is_valid
+        assert res.errors
