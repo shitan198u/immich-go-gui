@@ -10,9 +10,9 @@ on:
   workflow_dispatch:
     inputs:
       immich_version:
-        description: "Immich server release tag or 'latest'"
+        description: "Immich server release tag or 'release'"
         required: false
-        default: "latest"
+        default: "release"
       immich_go_version:
         description: "immich-go version to test (defaults to RECOMMENDED_IMMICH_GO_VERSION)"
         required: false
@@ -106,7 +106,7 @@ jobs:
 
       - name: Provision Real Immich Docker Server
         env:
-          IMMICH_VERSION: ${{ inputs.immich_version }}
+          IMMICH_VERSION: ${{ inputs.immich_version || 'release' }}
         run: bash scripts/e2e/provision_immich.sh
 
       - name: Run Compiled App Real-Binary E2E Smoke Test

@@ -8,7 +8,7 @@ set -euo pipefail
 E2E_PROJECT="${E2E_PROJECT:-immich-gui-e2e}"
 E2E_INSTALL_DIR="${E2E_INSTALL_DIR:-/tmp/immich-gui-e2e-server}"
 E2E_PORT="${E2E_PORT:-2283}"
-IMMICH_VERSION="${IMMICH_VERSION:-latest}"
+IMMICH_VERSION="${IMMICH_VERSION:-release}"
 E2E_ADMIN_EMAIL="${E2E_ADMIN_EMAIL:-e2e-admin@example.com}"
 E2E_ADMIN_PASSWORD="${E2E_ADMIN_PASSWORD:-E2eTestPassword123!}"
 E2E_ADMIN_NAME="${E2E_ADMIN_NAME:-E2E Admin}"
@@ -22,7 +22,7 @@ Environment:
   E2E_PROJECT         Docker Compose project name (default: immich-gui-e2e)
   E2E_INSTALL_DIR     Directory for compose files and data (default: /tmp/immich-gui-e2e-server)
   E2E_PORT            Loopback port for Immich API (default: 2283)
-  IMMICH_VERSION      Immich release tag or 'latest' (default: latest)
+  IMMICH_VERSION      Immich release tag or 'release' (default: release)
   OUTPUT_FILE         Credentials env file path (default: <E2E_INSTALL_DIR>/e2eusers.env)
 EOF
 }
@@ -64,7 +64,7 @@ mkdir -p \
   "$E2E_INSTALL_DIR/ml-model-cache" \
   "$E2E_INSTALL_DIR/redis"
 
-if [[ "$IMMICH_VERSION" == "latest" ]]; then
+if [[ "$IMMICH_VERSION" == "latest" || "$IMMICH_VERSION" == "release" ]]; then
   BASE_URL="https://github.com/immich-app/immich/releases/latest/download"
 else
   BASE_URL="https://github.com/immich-app/immich/releases/download/${IMMICH_VERSION}"
@@ -74,13 +74,16 @@ echo "Downloading Immich ($IMMICH_VERSION) compose files to $E2E_INSTALL_DIR..."
 curl -fsSL "${BASE_URL}/docker-compose.yml" -o "$E2E_INSTALL_DIR/docker-compose.yml"
 curl -fsSL "${BASE_URL}/example.env" -o "$E2E_INSTALL_DIR/.env"
 
-if [[ "$IMMICH_VERSION" != "latest" ]]; then
+if [[ "$IMMICH_VERSION" != "latest" && "$IMMICH_VERSION" != "release" ]]; then
   if grep -q '^IMMICH_VERSION=' "$E2E_INSTALL_DIR/.env"; then
     sed -i.bak -E "s|^IMMICH_VERSION=.*|IMMICH_VERSION=${IMMICH_VERSION}|" "$E2E_INSTALL_DIR/.env"
     rm -f "$E2E_INSTALL_DIR/.env.bak"
   else
     printf '\nIMMICH_VERSION=%s\n' "$IMMICH_VERSION" >>"$E2E_INSTALL_DIR/.env"
   fi
+else
+  # Let example.env's IMMICH_VERSION (typically 'release') take effect
+  unset IMMICH_VERSION
 fi
 
 # Override paths to stay self-contained in E2E_INSTALL_DIR and bind API to loopback only.
