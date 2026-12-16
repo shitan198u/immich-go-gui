@@ -26,11 +26,12 @@ from core.command_builder import (
     mask_command_for_display,
 )
 from core.config_manager import (
+    SecretStore,
     default_config_path,
-    get_api_key,
+    get_secret_with_fallback,
     load_config,
+    save_secret_with_fallback,
     save_server_url,
-    set_api_key,
 )
 from core.network import normalize_server_url, test_immich_connection
 from core.terminal_launcher import _write_posix_env_file
@@ -236,6 +237,8 @@ def run_real_e2e_smoke(
             raise
 
     created_temp_media = False
+    e2e_profile = f"immich-e2e-smoke-{os.getpid()}"
+    e2e_secrets_path: Path | None = None
     try:
         # 1. Verify real immich-go binary responds to `version`
         ver_proc = subprocess.run(
@@ -271,26 +274,45 @@ def run_real_e2e_smoke(
                 f"status={bad_res.status_code}"
             )
 
-        # 3. Config & secret persistence roundtrip in isolated config dir
+        # 3. Config & secret persistence roundtrip in isolated config dir & profile
         save_server_url(clean_url)
         cfg = load_config()
-        set_api_key(api_key, cfg)
+        e2e_secrets_path = default_config_path().parent / f"{e2e_profile}.secrets.toml"
+        save_secret_with_fallback(
+            profile_name=e2e_profile,
+            key="api_key",
+            value=api_key,
+            provider=cfg.secrets_provider,
+            secrets_path=e2e_secrets_path,
+        )
         reloaded = load_config()
         if reloaded.server_url != clean_url:
             raise RuntimeError(
                 f"Config server_url roundtrip mismatch: {reloaded.server_url!r} != {clean_url!r}"
             )
-        if get_api_key(reloaded) != api_key:
+        reloaded_key = get_secret_with_fallback(
+            profile_name=e2e_profile,
+            key="api_key",
+            provider=reloaded.secrets_provider,
+            secrets_path=e2e_secrets_path,
+        )
+        if reloaded_key != api_key:
             raise RuntimeError("API key secret roundtrip mismatch")
         cfg_text = default_config_path().read_text(encoding="utf-8")
         if api_key in cfg_text:
             raise RuntimeError("API key leaked into config.toml")
 
-        # 4. Prepare sample media folder if not provided
+        # 4. Prepare sample media folder if not provided and ensure it has media files
         if media_dir is None:
             media_dir = Path(tempfile.mkdtemp(prefix="immich-e2e-media-"))
             created_temp_media = True
             create_sample_png(media_dir / "E2EAlbum", "e2e_sample.png")
+        elif not media_dir.is_dir() or not any(
+            p.is_file() for p in media_dir.rglob("*")
+        ):
+            raise RuntimeError(
+                f"IMMICH_E2E_MEDIA_DIR must be a non-empty directory of files: {media_dir}"
+            )
 
         config_state = {
             "server": clean_url,
@@ -302,7 +324,7 @@ def run_real_e2e_smoke(
             "folder-album": "FOLDER",
         }
         upload_adv = {
-            "concurrent-tasks": 2,
+            "concurrent-tasks": {"enabled": True, "value": 2},
         }
 
         _run_checked_scenario(
@@ -316,6 +338,8 @@ def run_real_e2e_smoke(
             advanced_state=upload_adv,
         )
 
+        baseline_count = verify_immich_has_assets(clean_url, api_key)
+
         _run_checked_scenario(
             name="upload-folder-real",
             tab_key="upload-folder",
@@ -327,10 +351,11 @@ def run_real_e2e_smoke(
             advanced_state=upload_adv,
         )
 
-        asset_count = verify_immich_has_assets(clean_url, api_key)
-        if asset_count < 1:
+        after_count = verify_immich_has_assets(clean_url, api_key)
+        if after_count <= baseline_count:
             raise RuntimeError(
-                "Real upload exited 0, but Immich server reports 0 assets"
+                f"Real upload exited 0, but Immich asset count did not increase "
+                f"(before={baseline_count}, after={after_count})"
             )
 
         _run_checked_scenario(
@@ -354,6 +379,9 @@ def run_real_e2e_smoke(
             dry_run=True,
         )
     finally:
+        SecretStore.clear_secret(e2e_profile, "api_key")
+        if e2e_secrets_path is not None:
+            e2e_secrets_path.unlink(missing_ok=True)
         if created_temp_media and media_dir is not None:
             shutil.rmtree(media_dir, ignore_errors=True)
         if temp_bin_dir is not None:

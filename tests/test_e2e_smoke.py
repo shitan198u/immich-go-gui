@@ -74,7 +74,9 @@ with receipt.open("a", encoding="utf-8") as fh:
     fh.write(json.dumps({{"args": args}}) + "\\n")
 
 if "upload" in args and "--dry-run" not in args:
-    Path({str(tmp_path / "uploaded.flag")!r}).write_text("1", encoding="utf-8")
+    flag = Path({str(tmp_path / "uploaded.count")!r})
+    prev = int(flag.read_text(encoding="utf-8")) if flag.exists() else 0
+    flag.write_text(str(prev + 1), encoding="utf-8")
 
 sys.exit(0)
 """
@@ -131,7 +133,13 @@ def test_run_real_e2e_smoke_end_to_end(tmp_path: Path, monkeypatch) -> None:
         if key != expected_key:
             return _FakeResponse(401, {"message": "Invalid API key"})
         if req_url.endswith("/api/search/metadata"):
-            items = [{"id": "asset-1"}] if (tmp_path / "uploaded.flag").exists() else []
+            count_file = tmp_path / "uploaded.count"
+            count = (
+                int(count_file.read_text(encoding="utf-8"))
+                if count_file.exists()
+                else 0
+            )
+            items = [{"id": f"asset-{i}"} for i in range(count)]
             return _FakeResponse(200, {"assets": {"items": items}})
         return _FakeResponse(404, {"message": "Not found"})
 
@@ -156,6 +164,41 @@ def test_run_real_e2e_smoke_end_to_end(tmp_path: Path, monkeypatch) -> None:
         for line in (tmp_path / "calls.jsonl").read_text(encoding="utf-8").splitlines()
     ]
     assert len(calls) >= 4
+    assert any(
+        "--concurrent-tasks=2" in " ".join(c)
+        or ("--concurrent-tasks" in c and "2" in c)
+        for c in calls
+    )
+
+
+def test_run_real_e2e_smoke_rejects_empty_media_dir(
+    tmp_path: Path, monkeypatch
+) -> None:
+    import pytest
+
+    expected_key = "e2e-test-key-999"
+    url = "http://127.0.0.1:2283"
+    fake_bin = _write_fake_immich_go(tmp_path, expected_key)
+    empty_dir = tmp_path / "empty_media"
+    empty_dir.mkdir()
+
+    monkeypatch.setattr(
+        requests,
+        "get",
+        lambda req_url, headers=None, **_kwargs: _FakeResponse(
+            200 if (headers or {}).get("x-api-key") == expected_key else 401,
+            {"version": "v1.132.0"},
+        ),
+    )
+    monkeypatch.setenv("IMMICH_GO_GUI_CONFIG", str(tmp_path / "cfg" / "config.toml"))
+
+    with pytest.raises(RuntimeError, match="non-empty directory"):
+        run_real_e2e_smoke(
+            server_url=url,
+            api_key=expected_key,
+            binary_path=str(fake_bin),
+            media_dir=empty_dir,
+        )
 
 
 def test_run_e2e_smoke_test_fails_when_env_missing(

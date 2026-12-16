@@ -43,9 +43,19 @@ compose() {
 
 if [[ "${1:-}" == "--cleanup" ]]; then
   if [[ -f "$E2E_INSTALL_DIR/docker-compose.yml" && -f "$E2E_INSTALL_DIR/docker-compose.e2e.yml" ]]; then
-    compose down --volumes --remove-orphans || true
+    if ! compose down --volumes --remove-orphans; then
+      echo "ERROR: docker compose teardown failed; keeping manifests in $E2E_INSTALL_DIR for retry" >&2
+      exit 1
+    fi
   fi
-  rm -rf "$E2E_INSTALL_DIR" 2>/dev/null || sudo rm -rf "$E2E_INSTALL_DIR" 2>/dev/null || true
+  if [[ -e "$E2E_INSTALL_DIR" ]]; then
+    if ! rm -rf "$E2E_INSTALL_DIR" 2>/dev/null; then
+      sudo rm -rf "$E2E_INSTALL_DIR" || {
+        echo "ERROR: failed to remove $E2E_INSTALL_DIR" >&2
+        exit 1
+      }
+    fi
+  fi
   echo "Cleaned up E2E Immich instance in $E2E_INSTALL_DIR"
   exit 0
 fi
@@ -121,8 +131,9 @@ compose up -d --force-recreate --remove-orphans
 IMMICH_URL="http://127.0.0.1:${E2E_PORT}"
 echo "Waiting for Immich API at ${IMMICH_URL}..."
 ready=false
-for _ in $(seq 1 150); do
-  if curl -sf "${IMMICH_URL}/api/server/ping" >/dev/null 2>&1; then
+deadline=$((SECONDS + 300))
+while ((SECONDS < deadline)); do
+  if curl -sf --connect-timeout 2 --max-time 5 "${IMMICH_URL}/api/server/ping" >/dev/null 2>&1; then
     ready=true
     break
   fi
