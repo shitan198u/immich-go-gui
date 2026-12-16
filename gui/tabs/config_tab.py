@@ -8,6 +8,7 @@ from PySide6.QtWidgets import (
     QPushButton,
     QSizePolicy,
     QSpinBox,
+    QTabWidget,
     QVBoxLayout,
     QWidget,
 )
@@ -19,7 +20,22 @@ from theme import THEME_DARK, THEME_LIGHT, THEME_SYSTEM
 
 
 def build_config_tab(host) -> QWidget:
+    root = QWidget()
+    root.setObjectName("SubTabPage")
+    root_lay = QVBoxLayout(root)
+    root_lay.setContentsMargins(24, 16, 24, 0)
+    root_lay.setSpacing(0)
+
+    config_tabs = QTabWidget()
+    config_tabs.setDocumentMode(True)
+    config_tabs.tabBar().setDrawBase(False)
+    host.config_tabs = config_tabs
+    root_lay.addWidget(config_tabs)
+
+    # ── Sub-tab 1: Server & Security ─────────────────────────
     page = BasePage()
+    page.layout.setContentsMargins(0, 16, 0, 24)
+    page.layout.setSpacing(20)
     host.inputs["config"] = {}
 
     card = Card("Immich Server Connection", required=True)
@@ -36,6 +52,8 @@ def build_config_tab(host) -> QWidget:
     host.api_key_edit = QLineEdit()
     host.api_key_edit.setEchoMode(QLineEdit.EchoMode.Password)
     host.api_key_edit.setPlaceholderText("Paste your Immich API key")
+    if hasattr(host, "_add_password_toggle"):
+        host._add_password_toggle(host.api_key_edit)
     host.inputs["config"]["api_key"] = host.api_key_edit
     form.add_row(
         "API Key",
@@ -107,6 +125,8 @@ def build_config_tab(host) -> QWidget:
     host.admin_api_key_edit = QLineEdit()
     host.admin_api_key_edit.setEchoMode(QLineEdit.EchoMode.Password)
     host.admin_api_key_edit.setPlaceholderText("Optional Immich Admin API key")
+    if hasattr(host, "_add_password_toggle"):
+        host._add_password_toggle(host.admin_api_key_edit)
     host.inputs["config"]["admin_api_key"] = host.admin_api_key_edit
     sec_form.add_row(
         "Admin API Key",
@@ -120,6 +140,56 @@ def build_config_tab(host) -> QWidget:
 
     card_sec.layout.addLayout(sec_form)
     page.addWidget(card_sec)
+    page.addStretch()
+    config_tabs.addTab(page, "Server && Security")
+
+    # ── Sub-tab 2: Binary & Updates ──────────────────────────
+    page_bin = BasePage()
+    page_bin.layout.setContentsMargins(0, 16, 0, 24)
+    page_bin.layout.setSpacing(20)
+
+    card2 = Card("Binary Management")
+    binary_form = FormSection()
+    host.lbl_binary_version = QLabel("Checking version…")
+    host.lbl_binary_version.setObjectName("FieldLabel")
+    host.lbl_binary_version.setWordWrap(True)
+    binary_form.add_row("Current Version", host.lbl_binary_version)
+
+    host.lbl_binary_path = ElidingLabel("", Qt.TextElideMode.ElideMiddle)
+    host.lbl_binary_path.setObjectName("Hint")
+    binary_form.add_row("Binary Path", host.lbl_binary_path)
+
+    host.btn_check_updates = QPushButton("Check for Updates")
+    host.btn_check_updates.clicked.connect(host.check_for_updates)
+    binary_form.add_row("", host.btn_check_updates)
+    card2.layout.addLayout(binary_form)
+
+    manual_form = FormSection()
+    host.manual_binary_edit = QLineEdit()
+    host.manual_binary_edit.setPlaceholderText(
+        "/usr/local/bin/immich-go  (leave empty to use managed binary)"
+    )
+    if hasattr(host, "_add_browse_file_action"):
+        host._add_browse_file_action(
+            host.manual_binary_edit, "Select immich-go Executable"
+        )
+    meta = load_binary_metadata()
+    if meta.get("manual_path"):
+        host.manual_binary_edit.setText(meta["manual_path"])
+    host.binary_debounce = QTimer()
+    host.binary_debounce.setSingleShot(True)
+    host.binary_debounce.setInterval(400)
+    host.binary_debounce.timeout.connect(host._on_manual_binary_changed)
+    host.manual_binary_edit.textChanged.connect(
+        lambda _text="": host.binary_debounce.start()
+    )
+    manual_form.add_row(
+        "Manual Binary Path",
+        host.manual_binary_edit,
+        "If set, this path is used instead of the managed binary.",
+    )
+    card2.layout.addLayout(manual_form)
+    page_bin.addWidget(card2)
 
     card_app = Card("Application")
     app_form = FormSection()
@@ -153,46 +223,14 @@ def build_config_tab(host) -> QWidget:
     releases_hint_layout.addWidget(releases_link)
     app_form.add_row("", releases_hint_container)
     card_app.layout.addLayout(app_form)
-    page.addWidget(card_app)
+    page_bin.addWidget(card_app)
+    page_bin.addStretch()
+    config_tabs.addTab(page_bin, "Binary && Updates")
 
-    card2 = Card("Binary Management")
-    binary_form = FormSection()
-    host.lbl_binary_version = QLabel("Checking version…")
-    host.lbl_binary_version.setObjectName("FieldLabel")
-    host.lbl_binary_version.setWordWrap(True)
-    binary_form.add_row("Current Version", host.lbl_binary_version)
-
-    host.lbl_binary_path = ElidingLabel("", Qt.TextElideMode.ElideMiddle)
-    host.lbl_binary_path.setObjectName("Hint")
-    binary_form.add_row("Binary Path", host.lbl_binary_path)
-
-    host.btn_check_updates = QPushButton("Check for Updates")
-    host.btn_check_updates.clicked.connect(host.check_for_updates)
-    binary_form.add_row("", host.btn_check_updates)
-    card2.layout.addLayout(binary_form)
-
-    manual_form = FormSection()
-    host.manual_binary_edit = QLineEdit()
-    host.manual_binary_edit.setPlaceholderText(
-        "/usr/local/bin/immich-go  (leave empty to use managed binary)"
-    )
-    meta = load_binary_metadata()
-    if meta.get("manual_path"):
-        host.manual_binary_edit.setText(meta["manual_path"])
-    host.binary_debounce = QTimer()
-    host.binary_debounce.setSingleShot(True)
-    host.binary_debounce.setInterval(400)
-    host.binary_debounce.timeout.connect(host._on_manual_binary_changed)
-    host.manual_binary_edit.textChanged.connect(
-        lambda _text="": host.binary_debounce.start()
-    )
-    manual_form.add_row(
-        "Manual Binary Path",
-        host.manual_binary_edit,
-        "If set, this path is used instead of the managed binary.",
-    )
-    card2.layout.addLayout(manual_form)
-    page.addWidget(card2)
+    # ── Sub-tab 3: Appearance & Behavior ─────────────────────
+    page_app = BasePage()
+    page_app.layout.setContentsMargins(0, 16, 0, 24)
+    page_app.layout.setSpacing(20)
 
     card3 = Card("Appearance")
     theme_form = FormSection()
@@ -206,7 +244,7 @@ def build_config_tab(host) -> QWidget:
         "System follows your operating system theme when supported by Qt.",
     )
     card3.layout.addLayout(theme_form)
-    page.addWidget(card3)
+    page_app.addWidget(card3)
 
     adv_card = Card("Advanced Configuration")
     adv_form = FormSection()
@@ -221,15 +259,16 @@ def build_config_tab(host) -> QWidget:
         ["auto", "gnome-terminal", "konsole", "xfce4-terminal", "xterm"]
     )
     host.inputs["config"]["preferred_terminal"] = host.preferred_terminal_combo
-    adv_form.add_row("Preferred Terminal", host.preferred_terminal_combo)
+    adv_form.addRow("Preferred Terminal", host.preferred_terminal_combo)
 
     adv_card.layout.addLayout(adv_form)
     adv_card.setVisible(False)
-    page.addWidget(adv_card)
+    page_app.addWidget(adv_card)
     host.adv_frames.append(adv_card)
+    page_app.addStretch()
+    config_tabs.addTab(page_app, "Appearance && Behavior")
 
     if hasattr(host, "_init_app_update_ui"):
         host._init_app_update_ui()
 
-    page.addStretch()
-    return page
+    return root

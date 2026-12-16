@@ -1,5 +1,6 @@
 from core import (
     SERVER_REQUIRED_TABS,
+    SERVERLESS_TABS,
     ValidationResult,
     collect_safety_warnings,
     is_lock_active,
@@ -77,41 +78,57 @@ class StatusMixin:
             self.lbl_running_warning.setVisible(False)
 
         last_test = getattr(self, "_last_conn_test_ok", None)
+        srv_widget = self.inputs.get("config", {}).get("server")
+        api_widget = self.inputs.get("config", {}).get("api_key")
+        srv_text = srv_widget.text().strip() if srv_widget else ""
+        key_text = api_widget.text().strip() if api_widget else ""
 
-        if last_test is False and active_tab in ("config", *SERVER_REQUIRED_TABS):
+        if active_tab in SERVERLESS_TABS:
+            self.status_card.set_server("ok", "Server: Not needed (local)")
+        elif last_test is False and active_tab in ("config", *SERVER_REQUIRED_TABS):
             self.status_card.set_server("err", "Server: Connection Failed")
-            if not is_running and active_tab in SERVER_REQUIRED_TABS:
-                self.btn_run.setEnabled(False)
-                self.btn_dry_run.setEnabled(False)
-        elif last_test is True and active_tab == "config":
+        elif last_test is True:
             self.status_card.set_server("ok", "Server: Connected")
-        elif active_tab == "config":
-            srv_widget = self.inputs.get("config", {}).get("server")
-            api_widget = self.inputs.get("config", {}).get("api_key")
-            srv_text = srv_widget.text().strip() if srv_widget else ""
-            key_text = api_widget.text().strip() if api_widget else ""
-            if srv_text and key_text:
-                self.status_card.set_server("ok", "Server: Configured")
-            else:
-                self.status_card.set_server("err", "Server: Not Set")
-        elif validation.warnings and not validation.errors:
-            self.status_card.set_server("warn", validation.warnings[0])
-            if not is_running:
-                self.btn_run.setEnabled(True)
-                self.btn_dry_run.setEnabled(True)
-        elif validation.is_valid:
-            self.status_card.set_server("ok", "Server: Ready")
-            if not is_running:
-                self.btn_run.setEnabled(True)
-                self.btn_dry_run.setEnabled(True)
+        elif srv_text and key_text:
+            self.status_card.set_server("ok", "Server: Configured")
         else:
-            first_error = (
-                validation.errors[0] if validation.errors else "Server: Not Set"
-            )
-            self.status_card.set_server("err", f"Server: {first_error}")
+            self.status_card.set_server("err", "Server: Not Set")
+
+        # Enable/disable footer action buttons and update concise footer readiness chip
+        if last_test is False and active_tab in SERVER_REQUIRED_TABS:
             if not is_running:
                 self.btn_run.setEnabled(False)
                 self.btn_dry_run.setEnabled(False)
+            self._set_footer_readiness("Server connection failed", "err")
+        elif active_tab in ("config", "monitor"):
+            self._set_footer_readiness("", "ok")
+        elif validation.errors:
+            if not is_running:
+                self.btn_run.setEnabled(False)
+                self.btn_dry_run.setEnabled(False)
+            self._set_footer_readiness(validation.errors[0], "err")
+        elif validation.warnings:
+            if not is_running:
+                self.btn_run.setEnabled(True)
+                self.btn_dry_run.setEnabled(True)
+            self._set_footer_readiness(validation.warnings[0], "warn")
+        else:
+            if not is_running:
+                self.btn_run.setEnabled(True)
+                self.btn_dry_run.setEnabled(True)
+            self._set_footer_readiness("Ready to preview or run", "ok")
+
+        # Update active advanced flags badge in header
+        if hasattr(self, "btn_active_adv"):
+            adv_state = self._collect_advanced_state(active_tab) or {}
+            active_cnt = sum(
+                1
+                for v in adv_state.values()
+                if isinstance(v, dict) and v.get("enabled")
+            )
+            self.btn_active_adv.setVisible(active_cnt > 0 and active_tab != "config")
+            if active_cnt > 0:
+                self.btn_active_adv.setText(f"{active_cnt} adv active")
 
         srv_edit = self.inputs.get("config", {}).get("server")
         srv = normalize_server_url(srv_edit.text()) if srv_edit else ""
@@ -125,3 +142,23 @@ class StatusMixin:
                 self.inputs[t]["target-server"].setText(
                     srv if srv else "Not Configured"
                 )
+
+    def _set_footer_readiness(self, text: str, tone: str) -> None:
+        lbl = getattr(self, "lbl_footer_status", None)
+        if lbl is None:
+            return
+        if (
+            getattr(self, "lbl_running_warning", None)
+            and self.lbl_running_warning.isVisible()
+        ):
+            lbl.setVisible(False)
+            return
+        lbl.setVisible(bool(text))
+        lbl.setText(text)
+        lbl.setToolTip(text)
+        if lbl.property("tone") != tone:
+            lbl.setProperty("tone", tone)
+            style = lbl.style()
+            if style is not None:
+                style.unpolish(lbl)
+                style.polish(lbl)
