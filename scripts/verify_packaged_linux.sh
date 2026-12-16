@@ -66,19 +66,59 @@ start_xvfb='
   done
 '
 
+apt_retry='
+  apt_install_pkgs() {
+    local attempt=1
+    while true; do
+      rm -rf /var/lib/apt/lists/*
+      if apt-get update -qq -o Acquire::Retries=5 && \
+         apt-get install -y -qq --no-install-recommends -o Acquire::Retries=5 "$@"; then
+        return 0
+      fi
+      if [ "$attempt" -ge 3 ]; then
+        echo "ERROR: apt-get install failed after $attempt attempts" >&2
+        return 1
+      fi
+      echo "WARN: apt-get attempt $attempt failed (mirror sync?), retrying in 5s..." >&2
+      attempt=$((attempt + 1))
+      sleep 5
+    done
+  }
+'
+
+dnf_retry='
+  dnf_install_pkgs() {
+    local attempt=1
+    while true; do
+      if dnf install -y -q --setopt=retries=5 "$@"; then
+        return 0
+      fi
+      if [ "$attempt" -ge 3 ]; then
+        echo "ERROR: dnf install failed after $attempt attempts" >&2
+        return 1
+      fi
+      echo "WARN: dnf install attempt $attempt failed, retrying in 5s..." >&2
+      attempt=$((attempt + 1))
+      dnf clean metadata -q || true
+      sleep 5
+    done
+  }
+'
+
 echo "=== 4, 5 & 6. Launching clean Ubuntu 22.04 (AppImage), Ubuntu 24.04 (.deb) & Fedora 41 (.rpm) containers in parallel ==="
 docker run --rm \
   -v "$PWD:/dist:ro" \
   -v "$SHOT_ABS_DIR:/shots" \
   -e APPIMAGE="$APPIMAGE" \
   -e START_XVFB="$start_xvfb" \
+  -e APT_RETRY="$apt_retry" \
   ubuntu:22.04 \
   bash -euo pipefail -c '
     export DEBIAN_FRONTEND=noninteractive
-    apt-get update -qq
+    eval "$APT_RETRY"
     # Intentionally omit libxkbcommon-x11-0, libxcb-cursor0, and extra xcb-* packages
     # so the AppImage must supply them from AppDir/usr/lib (matching AppImageHub).
-    apt-get install -y -qq --no-install-recommends \
+    apt_install_pkgs \
       xvfb libgl1 libegl1 libglib2.0-0 libdbus-1-3 libfontconfig1 libfreetype6 \
       libx11-6 libxcb1 libx11-xcb1 libxi6 libxrender1 libxext6 desktop-file-utils
     APPIMAGE_WORKDIR="$(mktemp -d /tmp/immich-appimage-XXXXXX)"
@@ -107,11 +147,12 @@ docker run --rm \
   -v "$SHOT_ABS_DIR:/shots" \
   -e DEB_FILE="$DEB_FILE" \
   -e START_XVFB="$start_xvfb" \
+  -e APT_RETRY="$apt_retry" \
   ubuntu:24.04 \
   bash -euo pipefail -c '
     export DEBIAN_FRONTEND=noninteractive
-    apt-get update -qq
-    apt-get install -y -qq --no-install-recommends \
+    eval "$APT_RETRY"
+    apt_install_pkgs \
       xvfb libxkbcommon-x11-0 libxcb-cursor0 libegl1 libgl1 \
       libxcb-xinerama0 libxcb-icccm4 libxcb-image0 libxcb-keysyms1 \
       libxcb-render-util0 libxcb-shape0 libx11-xcb1 libxext6 libxrender1 \
@@ -136,9 +177,11 @@ docker run --rm \
   -v "$SHOT_ABS_DIR:/shots" \
   -e RPM_FILE="$RPM_FILE" \
   -e START_XVFB="$start_xvfb" \
+  -e DNF_RETRY="$dnf_retry" \
   fedora:41 \
   bash -euo pipefail -c '
-    dnf install -y -q \
+    eval "$DNF_RETRY"
+    dnf_install_pkgs \
       xorg-x11-server-Xvfb libxkbcommon-x11 xcb-util-cursor xcb-util-wm \
       xcb-util-image xcb-util-keysyms xcb-util-renderutil libxcb \
       libglvnd-egl libglvnd-glx libX11-xcb fontconfig freetype dbus-libs glib2

@@ -29,7 +29,9 @@ def expected_platform_assets(version: str) -> dict[str, dict[str, Any]]:
                 re.compile(rf"^Immich-Go-GUI-{escaped}-x86_64\.AppImage$"),
                 re.compile(rf"^Immich-Go-GUI-{escaped}-Linux-x86_64\.deb$"),
                 re.compile(rf"^Immich-Go-GUI-{escaped}-Linux-x86_64\.rpm$"),
-                re.compile(rf"^Immich-Go-GUI-{escaped}-Linux-x86_64-Portable\.tar\.gz$"),
+                re.compile(
+                    rf"^Immich-Go-GUI-{escaped}-Linux-x86_64-Portable\.tar\.gz$"
+                ),
             ],
         },
         "windows": {
@@ -218,7 +220,9 @@ def main() -> int:
 
     try:
         fetch_and_verify_release(args.tag, args.version)
-        print(f"Verified all 10 expected assets and checksums for {args.tag} ({args.version}).")
+        print(
+            f"Verified all 10 expected assets and checksums for {args.tag} ({args.version})."
+        )
         if args.publish:
             publish_release(args.tag, prerelease=args.prerelease)
             mode = "prerelease" if args.prerelease else "latest"
