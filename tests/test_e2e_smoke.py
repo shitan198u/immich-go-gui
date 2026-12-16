@@ -28,12 +28,26 @@ class _FakeResponse:
         return self._payload
 
 
+def _write_executable_py(path_no_ext: Path, py_body: str) -> Path:
+    """Write a cross-platform test executable (shebang script on POSIX, .cmd wrapper on Windows)."""
+    if os.name == "nt":
+        py_path = path_no_ext.with_suffix(".py")
+        cmd_path = path_no_ext.with_suffix(".cmd")
+        py_path.write_text(py_body, encoding="utf-8")
+        cmd_path.write_text(
+            f'@echo off\r\n"{sys.executable}" "{py_path}" %*\r\n',
+            encoding="utf-8",
+        )
+        return cmd_path
+
+    path_no_ext.write_text(f"#!{sys.executable}\n{py_body}", encoding="utf-8")
+    os.chmod(path_no_ext, 0o755)
+    return path_no_ext
+
+
 def _write_fake_immich_go(tmp_path: Path, expected_key: str) -> Path:
-    script = tmp_path / "immich-go"
     receipt = tmp_path / "calls.jsonl"
-    script.write_text(
-        f"""#!{sys.executable}
-import json
+    body = f"""import json
 import os
 import sys
 from pathlib import Path
@@ -63,11 +77,8 @@ if "upload" in args and "--dry-run" not in args:
     Path({str(tmp_path / "uploaded.flag")!r}).write_text("1", encoding="utf-8")
 
 sys.exit(0)
-""",
-        encoding="utf-8",
-    )
-    os.chmod(script, 0o755)
-    return script
+"""
+    return _write_executable_py(tmp_path / "immich-go", body)
 
 
 def test_create_sample_png(tmp_path: Path) -> None:
@@ -79,17 +90,14 @@ def test_create_sample_png(tmp_path: Path) -> None:
 
 def test_execute_plan_via_launcher_env_injects_secret(tmp_path: Path) -> None:
     secret = "secret-e2e-token-123"
-    exe = tmp_path / "echo-check"
-    exe.write_text(
-        f"""#!{sys.executable}
-import os, sys
+    exe = _write_executable_py(
+        tmp_path / "echo-check",
+        f"""import os, sys
 assert os.environ.get("IMMICH_GO_UPLOAD_API_KEY") == {secret!r}
 assert {secret!r} not in " ".join(sys.argv)
 print("ok")
 """,
-        encoding="utf-8",
     )
-    os.chmod(exe, 0o755)
 
     media_dir = tmp_path / "media"
     media_dir.mkdir()
