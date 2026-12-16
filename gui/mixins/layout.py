@@ -552,6 +552,10 @@ class LayoutMixin:
         self.lbl_footer_status = QLabel("")
         self.lbl_footer_status.setObjectName("FooterReadiness")
         self.lbl_footer_status.setWordWrap(False)
+        self.lbl_footer_status.setMinimumWidth(0)
+        self.lbl_footer_status.setSizePolicy(
+            QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred
+        )
         footer_layout.addWidget(self.lbl_footer_status, 1)
 
         self.btn_dry_run = QPushButton("Preview (Dry Run)")

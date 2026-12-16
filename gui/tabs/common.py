@@ -29,8 +29,8 @@ _OPTION_TOOLTIPS: dict[str, dict[str, str]] = {
     "manage-burst": {
         "NoStack": "Upload all burst photos as separate assets.",
         "Stack": "Group burst photos into an Immich stack.",
-        "StackKeepRaw": "Stack burst photos and prefer RAW as the stack cover.",
-        "StackKeepJPEG": "Stack burst photos and prefer JPEG as the stack cover.",
+        "StackKeepRaw": "Stack burst photos and discard non-RAW frames when RAW exists.",
+        "StackKeepJPEG": "Stack burst photos and discard non-JPEG frames when JPEG exists.",
     },
     "manage-raw-jpeg": {
         "NoStack": "Keep RAW and JPEG files separate.",

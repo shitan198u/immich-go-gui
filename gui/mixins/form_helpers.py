@@ -261,6 +261,8 @@ class FormHelpersMixin:
 
         if not hasattr(self, "adv_rows"):
             self.adv_rows = {}
+        if not hasattr(self, "_adv_filter_callbacks"):
+            self._adv_filter_callbacks = {}
 
         effective_schema = schema_key or tab_key
         section_entries: list[tuple[QLabel, list[AdvancedFlagRow]]] = []
@@ -285,6 +287,7 @@ class FormHelpersMixin:
 
         search_edit.textChanged.connect(_apply_filter)
         btn_enabled_only.toggled.connect(_apply_filter)
+        self._adv_filter_callbacks[tab_key] = _apply_filter
 
         def _flag_category(def_) -> str:
             f = (def_.flag or def_.key).lower()
@@ -408,6 +411,7 @@ class FormHelpersMixin:
                         if row is not None:
                             row.set_state(state)
                     self._pending_monitor_advanced_state = None
+                    _apply_filter()
             _apply_filter()
             return rows
 
@@ -416,3 +420,14 @@ class FormHelpersMixin:
         else:
             _populate_rows()
         return card
+
+    def _refilter_advanced_flags(self, tab_key: str | None = None) -> None:
+        """Re-apply advanced flag search/enabled filters after programmatic state changes."""
+        callbacks = getattr(self, "_adv_filter_callbacks", {})
+        if tab_key is not None:
+            cb = callbacks.get(tab_key)
+            if cb is not None:
+                cb()
+            return
+        for cb in list(callbacks.values()):
+            cb()

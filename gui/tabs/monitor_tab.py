@@ -424,6 +424,7 @@ def build_monitor_tab(host) -> QWidget:
         if ssid_label is not None:
             ssid_label.setVisible(is_ssid)
 
+    host._sync_ssid_visibility = _sync_ssid_visibility
     host.network_policy_combo.currentIndexChanged.connect(
         lambda _idx=0: _sync_ssid_visibility()
     )

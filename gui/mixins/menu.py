@@ -276,3 +276,5 @@ class MenuMixin:
                         "value": row.def_.default,
                     }
                 )
+        if hasattr(self, "_refilter_advanced_flags"):
+            self._refilter_advanced_flags(tab_key)
