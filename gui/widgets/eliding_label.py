@@ -8,20 +8,34 @@ class ElidingLabel(QLabel):
         self._elide = elide
         self._full = text
         self._in_change_event = False
+        self._dirty = bool(text)
+        self._last_render_key = None
         self.setWordWrap(False)
-        self._refresh()
 
     def setText(self, text):
+        if text == self._full and not self._dirty:
+            return
         self._full = text
+        self._dirty = True
         self._refresh()
 
     def text(self):
         return self._full
 
-    def _refresh(self):
-        fm = self.fontMetrics()
+    def _refresh(self, *, visible_hint: bool = False):
+        if not (visible_hint or self.isVisible()):
+            self._dirty = True
+            return
         w = self.contentsRect().width() or self.width()
-        elided = fm.elidedText(self._full, self._elide, w) if w > 0 else self._full
+        render_key = (self._full, w, self._elide, self.font().key())
+        if not self._dirty and render_key == self._last_render_key:
+            return
+        if w > 0:
+            elided = self.fontMetrics().elidedText(self._full, self._elide, w)
+        else:
+            elided = self._full
+        self._last_render_key = render_key
+        self._dirty = False
         if QLabel.text(self) != elided:
             super().setText(elided)
 
@@ -53,7 +67,7 @@ class ElidingLabel(QLabel):
 
     def showEvent(self, e):
         super().showEvent(e)
-        self._refresh()
+        self._refresh(visible_hint=True)
 
     def changeEvent(self, e):
         if self._in_change_event:

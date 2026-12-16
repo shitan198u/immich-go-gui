@@ -1,6 +1,4 @@
 from PySide6.QtCore import QEvent, QSize, QTimer
-from PySide6.QtGui import QAction
-from PySide6.QtWidgets import QWidget
 
 from theme import (
     THEME_SYSTEM,
@@ -34,22 +32,16 @@ class ThemeMixin:
             return
         self._applied_theme = resolved
         self._applied_theme_mode = mode
-        clear_icon_cache()
-        if prev_theme is not None and prev_theme != resolved:
-            for widget in self.findChildren(QWidget):
-                try:
-                    widget.update()
-                except TypeError:
-                    pass
         self.refresh_sidebar_icons(resolved)
-        if hasattr(self, "activity_feed") and hasattr(
-            self.activity_feed, "refresh_theme"
-        ):
-            self.activity_feed.refresh_theme()
-        if hasattr(self, "progress_card") and hasattr(
-            self.progress_card, "refresh_theme"
-        ):
-            self.progress_card.refresh_theme()
+        if getattr(self, "_is_monitor_tab_built", lambda: True)():
+            if hasattr(self, "activity_feed") and hasattr(
+                self.activity_feed, "refresh_theme"
+            ):
+                self.activity_feed.refresh_theme()
+            if hasattr(self, "progress_card") and hasattr(
+                self.progress_card, "refresh_theme"
+            ):
+                self.progress_card.refresh_theme()
         self.update()
 
     def refresh_sidebar_icons(self, theme: str):
@@ -66,9 +58,20 @@ class ThemeMixin:
             if hasattr(btn, "icon_name") and btn.icon_name:
                 btn.setIcon(load_themed_icon(btn.icon_name, theme))
                 btn.setIconSize(QSize(18, 18))
-        for action in self.findChildren(QAction):
-            if hasattr(action, "icon_name") and action.icon_name:
-                action.setIcon(load_themed_icon(action.icon_name, theme))
+        themed_actions = getattr(self, "_themed_actions", None)
+        if themed_actions:
+            alive_actions = []
+            for action in themed_actions:
+                try:
+                    icon_name = getattr(action, "icon_name", None)
+                    if icon_name:
+                        action.setIcon(load_themed_icon(icon_name, theme))
+                    alive_actions.append(action)
+                except RuntimeError:
+                    # Underlying C++ QAction was destroyed with its parent widget.
+                    pass
+            if len(alive_actions) != len(themed_actions):
+                self._themed_actions = alive_actions
         if hasattr(self, "tray_manager") and hasattr(self, "monitor_config"):
             self.tray_manager.update_icon_style(
                 getattr(self.monitor_config, "tray_icon_style", "colorful"),

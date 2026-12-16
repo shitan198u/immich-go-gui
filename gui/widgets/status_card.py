@@ -19,8 +19,8 @@ class StatusCard(QFrame):
         lay = QVBoxLayout(self)
         lay.setContentsMargins(16, 16, 16, 16)
         lay.setSpacing(8)
-        self.dot_b, self.txt_b = self._row(lay, "Binary: …")
-        self.dot_s, self.txt_s = self._row(lay, "Server: Not Set")
+        self.dot_b, self.txt_b = self._row(lay, "")
+        self.dot_s, self.txt_s = self._row(lay, "")
         self.set_binary("err", "Binary: Checking…")
         self.set_server("err", "Server: Not Set")
 

@@ -111,6 +111,11 @@ class FormHelpersMixin:
             load_themed_icon("folder", theme), QLineEdit.ActionPosition.TrailingPosition
         )
         action.icon_name = "folder"
+        themed_actions = getattr(self, "_themed_actions", None)
+        if themed_actions is None:
+            themed_actions = []
+            self._themed_actions = themed_actions
+        themed_actions.append(action)
         action.triggered.connect(lambda: self._browse_into(line_edit, title))
         for child in line_edit.findChildren(QToolButton):
             child.setAutoRaise(True)

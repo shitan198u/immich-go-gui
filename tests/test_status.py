@@ -164,7 +164,9 @@ def test_close_event_clean_skips_save_prompt(gui, monkeypatch):
     assert event.isAccepted()
 
 
-def test_icon_cache_cleared_on_theme_switch(gui, monkeypatch):
+def test_icon_cache_preserved_on_theme_switch_and_cleared_on_screen_change(
+    gui, monkeypatch
+):
     cleared = {"n": 0}
 
     def fake_clear():
@@ -174,9 +176,10 @@ def test_icon_cache_cleared_on_theme_switch(gui, monkeypatch):
     monkeypatch.setattr(
         "gui.mixins.theme_mixin.apply_application_theme", lambda mode: "dark"
     )
-    monkeypatch.setattr(gui, "findChildren", lambda *a, **k: [])
     monkeypatch.setattr(gui, "refresh_sidebar_icons", lambda *_: None)
     gui.apply_theme("Dark")
+    assert cleared["n"] == 0
+    gui._on_screen_changed()
     assert cleared["n"] == 1
 
 
@@ -361,3 +364,21 @@ def test_weak_slot_releases_deleted_receiver():
     assert obj_ref() is None
     slot()
     assert calls == [True]
+
+
+def test_apply_application_theme_detaches_existing_stylesheet_first(qapp, monkeypatch):
+    from theme import apply_application_theme
+
+    calls = []
+    orig_set_ss = qapp.setStyleSheet
+
+    def tracked_set_ss(ss):
+        calls.append(ss)
+        return orig_set_ss(ss)
+
+    monkeypatch.setattr(qapp, "setStyleSheet", tracked_set_ss)
+    orig_set_ss("QWidget { color: red; }")
+    apply_application_theme("light", force=True)
+    assert calls[0] == ""
+    assert len(calls) == 2
+    assert calls[1] != ""

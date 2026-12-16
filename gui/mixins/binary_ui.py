@@ -1,7 +1,7 @@
 import os
 import sys
 
-from PySide6.QtCore import QObject, QRunnable, Qt, QThread, QThreadPool, Signal
+from PySide6.QtCore import QObject, QRunnable, Qt, QThread, QThreadPool, QTimer, Signal
 from PySide6.QtWidgets import (
     QDialog,
     QLabel,
@@ -124,14 +124,22 @@ class BinaryUIMixin:
             self._binary_version_signals.finished.connect(
                 self._on_binary_version_checked
             )
-        QThreadPool.globalInstance().start(
-            _BinaryVersionTask(
-                gen,
-                self.binary_manager,
-                self._binary_version_signals,
-                is_closing_fn=lambda: getattr(self, "_is_closing", False),
+
+        def _dispatch_binary_task() -> None:
+            if getattr(self, "_is_closing", False):
+                return
+            if getattr(self, "_binary_version_gen", 0) != gen:
+                return
+            QThreadPool.globalInstance().start(
+                _BinaryVersionTask(
+                    gen,
+                    self.binary_manager,
+                    self._binary_version_signals,
+                    is_closing_fn=lambda: getattr(self, "_is_closing", False),
+                )
             )
-        )
+
+        QTimer.singleShot(0, _dispatch_binary_task)
 
     def _on_binary_version_checked(self, gen: int, status, binary_path: str) -> None:
         if getattr(self, "_is_closing", False):

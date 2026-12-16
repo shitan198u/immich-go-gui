@@ -134,3 +134,45 @@ def test_bool_defaults_match_live_cli():
                 f"Tab {tab_key}: flag {flag_def.flag} default "
                 f"{flag_def.default!r} != CLI {tab_defaults[flag_def.flag]!r}"
             )
+
+
+def test_flag_registry_cache_hit_invalidation_and_corrupt_fallback(
+    tmp_path, monkeypatch
+):
+    import tomllib
+
+    from core.flag_registry import _FLAGS_TOML, _load_registry
+
+    cache_file = tmp_path / "flags_cache.json"
+    reg1 = _load_registry(_FLAGS_TOML, cache_path=cache_file)
+    assert cache_file.is_file()
+    assert reg1.tab_keys == REGISTRY.tab_keys
+
+    # Cache hit: must not invoke tomllib.load
+    def fail_tomllib(_fp):
+        raise AssertionError("tomllib.load should not be called on cache hit")
+
+    monkeypatch.setattr(tomllib, "load", fail_tomllib)
+    reg2 = _load_registry(_FLAGS_TOML, cache_path=cache_file)
+    assert reg2 == reg1
+
+    # Corrupt cache falls back cleanly to tomllib
+    monkeypatch.undo()
+    cache_file.write_text("{corrupt json", encoding="utf-8")
+    reg3 = _load_registry(_FLAGS_TOML, cache_path=cache_file)
+    assert reg3 == reg1
+
+    # Malformed cache with matching metadata but non-mapping sections (AttributeError)
+    import json
+
+    bad_payload = json.loads(cache_file.read_text(encoding="utf-8"))
+    bad_payload["tabs"] = []
+    cache_file.write_text(json.dumps(bad_payload), encoding="utf-8")
+    reg4 = _load_registry(_FLAGS_TOML, cache_path=cache_file)
+    assert reg4 == reg1
+
+    # Symlink cache is rejected and falls back cleanly to tomllib
+    link_cache = tmp_path / "symlink_cache.json"
+    link_cache.symlink_to(cache_file)
+    reg5 = _load_registry(_FLAGS_TOML, cache_path=link_cache)
+    assert reg5 == reg1

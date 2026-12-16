@@ -284,7 +284,7 @@ class WatcherStatusWidget(QFrame):
         self._status_text.setObjectName("WatcherStatusText")
         layout.addWidget(self._status_text)
         layout.addStretch()
-        self._set_dot_state("active")
+        self._status_dot.setProperty("state", "active")
 
     def _set_dot_state(self, state: str) -> None:
         """Update the dot's state property so the theme stylesheet applies."""

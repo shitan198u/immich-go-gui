@@ -1,7 +1,7 @@
 from pathlib import Path
 from typing import cast
 
-from PySide6.QtCore import QObject, QRunnable, QThreadPool, Signal
+from PySide6.QtCore import QObject, QRunnable, QThreadPool, QTimer, Signal
 from PySide6.QtWidgets import QMessageBox, QWidget
 
 from core import (
@@ -126,16 +126,25 @@ class PersistenceMixin:
                     self._on_startup_secrets_loaded
                 )
             secrets_path = default_secrets_path(prof_name)
-            QThreadPool.globalInstance().start(
-                _StartupSecretsTask(
-                    self._secrets_load_gen,
-                    prof_name,
-                    self._probe_keyring,
-                    self._startup_secrets_signals,
-                    secrets_path=secrets_path,
-                    is_closing_fn=lambda: getattr(self, "_is_closing", False),
+            load_gen = self._secrets_load_gen
+
+            def _dispatch_secrets_task() -> None:
+                if getattr(self, "_is_closing", False):
+                    return
+                if getattr(self, "_secrets_load_gen", 0) != load_gen:
+                    return
+                QThreadPool.globalInstance().start(
+                    _StartupSecretsTask(
+                        load_gen,
+                        prof_name,
+                        self._probe_keyring,
+                        self._startup_secrets_signals,
+                        secrets_path=secrets_path,
+                        is_closing_fn=lambda: getattr(self, "_is_closing", False),
+                    )
                 )
-            )
+
+            QTimer.singleShot(0, _dispatch_secrets_task)
         else:
             self._pending_secret_keys = set()
             secret_widgets = ("server", "api_key", "admin_api_key")
@@ -565,24 +574,49 @@ class PersistenceMixin:
     def _load_monitor_state(self) -> None:
         """Load monitor tab state from saved config into the UI widgets."""
         from core.monitor_config import MonitorConfigStore
-        from core.monitor_state import MonitorStateStore
-        from core.network_awareness import NetworkMonitor
 
         profile = getattr(self.app_config, "profile_name", "default")
         config = MonitorConfigStore.load(profile)
+        self.monitor_config = config
+        self._pending_monitor_config = config
 
-        if hasattr(self, "monitor_config") and hasattr(self, "_watcher"):
-            self._watcher.stop()
-            self.monitor_config = config
-            self._watcher.config = config
-            self._network_monitor = NetworkMonitor(
-                config.network_policy,
-                config.allowed_ssids,
-                server_url=getattr(self.app_config, "server_url", ""),
-            )
-            self.monitor_state = MonitorStateStore.load(profile)
+        if getattr(self, "_monitor_initialized", False):
+            watcher = getattr(self, "_watcher", None)
+            if watcher is not None:
+                watcher.stop()
+                watcher.config = config
+            if getattr(self, "_network_monitor", None) is not None:
+                from core.network_awareness import NetworkMonitor
+
+                self._network_monitor = NetworkMonitor(
+                    config.network_policy,
+                    config.allowed_ssids,
+                    server_url=getattr(self.app_config, "server_url", ""),
+                )
+            if (
+                getattr(self, "monitor_state", None) is not None
+                or config.monitor_enabled
+            ):
+                from core.monitor_state import MonitorStateStore
+
+                self.monitor_state = MonitorStateStore.load(profile)
             self._configure_monitor_activation()
 
+        if not getattr(self, "_is_monitor_tab_built", lambda: True)():
+            saved_adv = config.advanced_state
+            self._pending_monitor_advanced_state = (
+                dict(saved_adv) if isinstance(saved_adv, dict) else {}
+            )
+            if hasattr(self, "_sync_tray_minimize"):
+                self._sync_tray_minimize()
+            if hasattr(self, "_set_launch_on_startup"):
+                self._set_launch_on_startup(bool(config.launch_on_startup))
+            return
+
+        self._apply_monitor_config_to_widgets(config)
+
+    def _apply_monitor_config_to_widgets(self, config) -> None:
+        """Populate Monitor tab widgets from *config*."""
         monitor_data = config.to_dict()
         monitor_inputs = self.inputs.get("monitor", {})
 
@@ -719,6 +753,23 @@ class PersistenceMixin:
 
     def _save_monitor_state(self) -> None:
         """Save monitor tab state from the UI widgets to config."""
+        if not getattr(self, "_is_monitor_tab_built", lambda: True)():
+            cfg = getattr(self, "monitor_config", None)
+            if cfg is None:
+                return
+            try:
+                from core.monitor_config import MonitorConfigStore
+
+                profile = getattr(self.app_config, "profile_name", "default")
+                pending = getattr(self, "_pending_monitor_advanced_state", None)
+                if isinstance(pending, dict):
+                    cfg.advanced_state = dict(pending)
+                MonitorConfigStore.save(cfg, profile)
+            except (OSError, TypeError, ValueError):
+                if hasattr(self, "log"):
+                    self.log.exception("Failed to save monitor configuration")
+            return
+
         monitor_data = {}
 
         # Folders
@@ -822,7 +873,7 @@ class PersistenceMixin:
         # what was just persisted.
         if hasattr(self, "monitor_config"):
             self.monitor_config = config
-            if hasattr(self, "_watcher"):
+            if getattr(self, "_watcher", None) is not None:
                 self._watcher.config = config
             if hasattr(self, "_configure_monitor_activation"):
                 self._configure_monitor_activation()

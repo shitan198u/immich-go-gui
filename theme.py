@@ -179,6 +179,10 @@ def apply_application_theme(mode: str, *, force: bool = False) -> str:
     if not force and app.property("theme") == resolved and app.styleSheet():
         return resolved
     app.setProperty("theme", resolved)
+    if app.styleSheet():
+        # Detach the active stylesheet first so Qt does not cascade-repolish
+        # every widget twice while swapping palettes and rules.
+        app.setStyleSheet("")
     apply_base_palette(resolved)
     app.setStyleSheet(build_stylesheet(resolved))
     return resolved

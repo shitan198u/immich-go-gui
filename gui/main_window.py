@@ -41,7 +41,6 @@ from gui.mixins.profiles_ui import ProfilesUIMixin
 from gui.mixins.status import StatusMixin
 from gui.mixins.theme_mixin import ThemeMixin
 from gui.tabs.config_tab import build_config_tab
-from gui.tabs.monitor_tab import build_monitor_tab
 from gui.tray import TrayManager
 from theme import (
     THEME_SYSTEM,
@@ -49,6 +48,20 @@ from theme import (
     connect_system_theme_changes,
     normalize_theme_mode,
 )
+
+
+def _monitor_widget_property(name: str) -> property:
+    """Defer Monitor tab widget creation until first access on ImmichGoGUI."""
+
+    def _get(self):
+        if name not in self.__dict__:
+            self._ensure_monitor_tab_built()
+        return self.__dict__[name]
+
+    def _set(self, value):
+        self.__dict__[name] = value
+
+    return property(_get, _set)
 
 
 def build_windows_startup_command(
@@ -100,6 +113,33 @@ class ImmichGoGUI(
         "monitor",
     ]
 
+    _MONITOR_WIDGET_ATTRS = (
+        "progress_card",
+        "monitor_enabled_check",
+        "btn_monitor_run",
+        "btn_monitor_full",
+        "btn_monitor_pause",
+        "btn_monitor_cancel",
+        "folder_list",
+        "watcher_status",
+        "schedule_group",
+        "network_policy_combo",
+        "ssid_input",
+        "concurrency_spin",
+        "days_back_spin",
+        "debounce_spin",
+        "file_watcher_check",
+        "minimize_to_tray_check",
+        "start_minimized_check",
+        "launch_on_startup_check",
+        "tray_icon_style_combo",
+        "activity_feed",
+    )
+
+    for _attr in _MONITOR_WIDGET_ATTRS:
+        locals()[_attr] = _monitor_widget_property(_attr)
+    del _attr
+
     def __init__(self):
         super().__init__()
         self.setWindowTitle("Immich Go GUI")
@@ -115,14 +155,10 @@ class ImmichGoGUI(
 
         SecretStore.migrate_from_qsettings(self.settings)
 
-        from core.terminal_launcher import cleanup_stale_temp_dirs
-
-        cleanup_stale_temp_dirs()
         self._cleanup_timer = QTimer(self)
-        self._cleanup_timer.timeout.connect(
-            lambda: cleanup_stale_temp_dirs(max_age_hours=24)
-        )
+        self._cleanup_timer.timeout.connect(self._run_periodic_temp_cleanup)
         self._cleanup_timer.start(6 * 3600 * 1000)  # 6 hours
+        QTimer.singleShot(50, self._run_deferred_startup_cleanup)
 
         self._status_debounce = QTimer(self)
         self._status_debounce.setSingleShot(True)
@@ -155,7 +191,7 @@ class ImmichGoGUI(
         self.upload_page = self._build_upload_page()
         self.archive_page = self._build_archive_page()
         self.stack_tab = self._build_stack_page_slot()
-        self.monitor_tab = build_monitor_tab(self)
+        self.monitor_tab = self._build_monitor_page_slot()
 
         self.stacked_widget.addWidget(self.config_tab)
         self.stacked_widget.addWidget(self.upload_page)
@@ -207,7 +243,6 @@ class ImmichGoGUI(
                     "(GNOME Keyring, KWallet) for secure storage.",
                 )
 
-        cleanup_stale_locks()
         active_locks = scan_locks()
         self.active_lock_paths = {lock.lock_path for lock in active_locks}
         self.active_lock_path = active_locks[0].lock_path if active_locks else None
@@ -234,20 +269,39 @@ class ImmichGoGUI(
             self.monitor_config.monitor_enabled and self.monitor_config.minimize_to_tray
         )
         self._sync_tray_icon_style()
-        self.monitor_enabled_check.toggled.connect(self._on_monitor_enabled_toggled)
-        self.minimize_to_tray_check.toggled.connect(self._on_minimize_to_tray_toggled)
-        if hasattr(self, "tray_icon_style_combo"):
-            self.tray_icon_style_combo.currentIndexChanged.connect(
-                self._on_tray_icon_style_changed
-            )
-        self.launch_on_startup_check.toggled.connect(self._set_launch_on_startup)
-        self._set_launch_on_startup(self.launch_on_startup_check.isChecked())
+        self._set_launch_on_startup(bool(self.monitor_config.launch_on_startup))
         if (
             self.monitor_config.monitor_enabled
             and self.monitor_config.start_minimized
             and self.tray_manager.tray_available
         ):
             self.hide()
+
+    def _connect_monitor_tab_signals(self) -> None:
+        if getattr(self, "_monitor_signals_connected", False):
+            return
+        self._monitor_signals_connected = True
+        self.monitor_enabled_check.toggled.connect(self._on_monitor_enabled_toggled)
+        self.minimize_to_tray_check.toggled.connect(self._on_minimize_to_tray_toggled)
+        self.tray_icon_style_combo.currentIndexChanged.connect(
+            self._on_tray_icon_style_changed
+        )
+        self.launch_on_startup_check.toggled.connect(self._set_launch_on_startup)
+        if hasattr(self, "_connect_monitor_widget_signals"):
+            self._connect_monitor_widget_signals()
+
+    def _run_periodic_temp_cleanup(self) -> None:
+        from core.terminal_launcher import cleanup_stale_temp_dirs
+
+        cleanup_stale_temp_dirs(max_age_hours=24)
+
+    def _run_deferred_startup_cleanup(self) -> None:
+        if getattr(self, "_is_closing", False):
+            return
+        from core.terminal_launcher import cleanup_stale_temp_dirs
+
+        cleanup_stale_temp_dirs()
+        cleanup_stale_locks()
 
     def _on_monitor_enabled_toggled(self, enabled: bool) -> None:
         self.set_monitor_enabled(enabled)
@@ -278,9 +332,13 @@ class ImmichGoGUI(
         """Push the effective minimize-to-tray preference to the tray manager."""
         if not hasattr(self, "tray_manager"):
             return
+        minimize = (
+            self.minimize_to_tray_check.isChecked()
+            if getattr(self, "_is_monitor_tab_built", lambda: True)()
+            else bool(self.monitor_config.minimize_to_tray)
+        )
         self.tray_manager.set_minimize_to_tray(
-            self.monitor_config.monitor_enabled
-            and self.minimize_to_tray_check.isChecked()
+            self.monitor_config.monitor_enabled and minimize
         )
 
     def _shutdown_monitor_safely(self) -> None:

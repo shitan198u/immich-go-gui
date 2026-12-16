@@ -1128,3 +1128,120 @@ def test_network_monitor_set_server_url_updates_target(monkeypatch):
     nm.set_server_url("http://new:2283")
     assert nm.check_status() == NetworkStatus.ALLOWED
     assert seen == ["http://old:2283", "http://new:2283"]
+
+
+def test_monitor_tab_is_lazy_on_startup_and_materializes_on_access(
+    tmp_path, qtbot, monkeypatch
+):
+    from core.monitor_config import MonitorConfig, MonitorConfigStore
+    from gui import ImmichGoGUI
+
+    monkeypatch.setenv("IMMICH_GO_GUI_CONFIG", str(tmp_path / "config.toml"))
+    monkeypatch.setenv("IMMICH_GO_GUI_HEADLESS", "1")
+    load_calls = {"n": 0}
+    orig_load = MonitorConfigStore.load
+
+    def counting_load(profile="default"):
+        load_calls["n"] += 1
+        return orig_load(profile)
+
+    monkeypatch.setattr(MonitorConfigStore, "load", staticmethod(counting_load))
+    monkeypatch.setattr(ImmichGoGUI, "check_binary_version", lambda self: None)
+    monkeypatch.setattr(
+        ImmichGoGUI,
+        "load_configuration",
+        lambda self, **k: self._load_monitor_state(),
+    )
+    monkeypatch.setattr(ImmichGoGUI, "_probe_keyring", lambda self: True)
+
+    gui = ImmichGoGUI()
+    qtbot.addWidget(gui)
+    try:
+        assert gui._is_monitor_tab_built() is False
+        assert load_calls["n"] == 1
+        assert isinstance(gui.monitor_config, MonitorConfig)
+
+        # Accessing a monitor widget attribute materializes the tab transparently.
+        _ = gui.schedule_group
+        assert gui._is_monitor_tab_built() is True
+    finally:
+        gui._force_close = True
+        gui.close()
+
+
+def test_manual_run_buttons_initialize_backends_when_disabled(
+    tmp_path, qtbot, monkeypatch
+):
+    from gui import ImmichGoGUI
+
+    monkeypatch.setenv("IMMICH_GO_GUI_CONFIG", str(tmp_path / "config.toml"))
+    monkeypatch.setenv("IMMICH_GO_GUI_HEADLESS", "1")
+    monkeypatch.setattr(ImmichGoGUI, "check_binary_version", lambda self: None)
+    monkeypatch.setattr(
+        ImmichGoGUI,
+        "load_configuration",
+        lambda self, **k: self._load_monitor_state(),
+    )
+    monkeypatch.setattr(ImmichGoGUI, "_probe_keyring", lambda self: True)
+
+    gui = ImmichGoGUI()
+    qtbot.addWidget(gui)
+    try:
+        assert gui._monitor_runner_state is None
+        started = []
+        monkeypatch.setattr(
+            gui,
+            "_start_run",
+            lambda full_rescan=False, trigger="manual": started.append(
+                (full_rescan, trigger)
+            ),
+        )
+        folder = tmp_path / "photos"
+        folder.mkdir()
+        gui.monitor_config.folders = [str(folder)]
+
+        gui._on_run_now()
+        assert gui._monitor_runner_state is not None
+        assert started == [(False, "manual")]
+
+        gui._monitor_runner_state = None
+        gui._on_full_rescan()
+        assert gui._monitor_runner_state is not None
+        assert started == [(False, "manual"), (True, "manual-full")]
+    finally:
+        gui._force_close = True
+        gui.close()
+
+
+def test_profile_switch_activates_monitoring_when_previous_profile_disabled(
+    tmp_path, qtbot, monkeypatch
+):
+    from core.monitor_config import MonitorConfig, MonitorConfigStore
+    from gui import ImmichGoGUI
+
+    monkeypatch.setenv("IMMICH_GO_GUI_CONFIG", str(tmp_path / "config.toml"))
+    monkeypatch.setenv("IMMICH_GO_GUI_HEADLESS", "1")
+    monkeypatch.setattr(ImmichGoGUI, "check_binary_version", lambda self: None)
+    monkeypatch.setattr(
+        ImmichGoGUI,
+        "load_configuration",
+        lambda self, **k: self._load_monitor_state(),
+    )
+    monkeypatch.setattr(ImmichGoGUI, "_probe_keyring", lambda self: True)
+
+    gui = ImmichGoGUI()
+    qtbot.addWidget(gui)
+    try:
+        assert gui._watcher is None
+        assert gui._scheduler_timer.isActive() is False
+
+        cfg_b = MonitorConfig(monitor_enabled=True, file_watcher_enabled=False)
+        MonitorConfigStore.save(cfg_b, "work")
+        gui.app_config.profile_name = "work"
+        gui._load_monitor_state()
+
+        assert gui.monitor_config.monitor_enabled is True
+        assert gui._scheduler_timer.isActive() is True
+    finally:
+        gui._force_close = True
+        gui.close()
