@@ -294,7 +294,8 @@ def test_run_e2e_smoke_test_preserves_caller_config_file(
 ) -> None:
     caller_cfg = tmp_path / "desktop" / "config.toml"
     caller_cfg.parent.mkdir(parents=True)
-    caller_cfg.write_text('server_url = "https://prod.example.com"\n', encoding="utf-8")
+    original_text = 'server_url = "https://prod.example.com"\n'
+    caller_cfg.write_text(original_text, encoding="utf-8")
     monkeypatch.setenv("IMMICH_GO_GUI_CONFIG", str(caller_cfg))
 
     monkeypatch.setattr(
@@ -303,4 +304,4 @@ def test_run_e2e_smoke_test_preserves_caller_config_file(
     )
     assert app_module.run_e2e_smoke_test() == 0
     assert os.environ.get("IMMICH_GO_GUI_CONFIG") == str(caller_cfg)
-    assert "https://prod.example.com" in caller_cfg.read_text(encoding="utf-8")
+    assert caller_cfg.read_text(encoding="utf-8") == original_text
