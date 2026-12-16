@@ -580,18 +580,26 @@ class PersistenceMixin:
         self.monitor_config = config
         self._pending_monitor_config = config
 
-        if getattr(self, "_watcher", None) is not None:
-            from core.monitor_state import MonitorStateStore
-            from core.network_awareness import NetworkMonitor
+        if getattr(self, "_monitor_initialized", False):
+            watcher = getattr(self, "_watcher", None)
+            if watcher is not None:
+                watcher.stop()
+                watcher.config = config
+            if getattr(self, "_network_monitor", None) is not None:
+                from core.network_awareness import NetworkMonitor
 
-            self._watcher.stop()
-            self._watcher.config = config
-            self._network_monitor = NetworkMonitor(
-                config.network_policy,
-                config.allowed_ssids,
-                server_url=getattr(self.app_config, "server_url", ""),
-            )
-            self.monitor_state = MonitorStateStore.load(profile)
+                self._network_monitor = NetworkMonitor(
+                    config.network_policy,
+                    config.allowed_ssids,
+                    server_url=getattr(self.app_config, "server_url", ""),
+                )
+            if (
+                getattr(self, "monitor_state", None) is not None
+                or config.monitor_enabled
+            ):
+                from core.monitor_state import MonitorStateStore
+
+                self.monitor_state = MonitorStateStore.load(profile)
             self._configure_monitor_activation()
 
         if not getattr(self, "_is_monitor_tab_built", lambda: True)():

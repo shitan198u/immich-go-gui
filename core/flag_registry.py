@@ -11,6 +11,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import stat
 import sys
 import tempfile
 from dataclasses import dataclass, field
@@ -195,9 +196,42 @@ def _default_flag_cache_path(toml_path: Path) -> Path:
     return base / f"flags_registry_v{_CACHE_FORMAT_VERSION}_{digest}.json"
 
 
+def _is_trusted_cache_path(cache_path: Path, *, expect_file: bool) -> bool:
+    """Verify cache directory and optional cache file are private to current user."""
+    if not hasattr(os, "getuid"):
+        return True
+    uid = os.getuid()
+    targets = (cache_path.parent, cache_path) if expect_file else (cache_path.parent,)
+    for target in targets:
+        try:
+            st = os.lstat(target)
+        except OSError:
+            return False
+        if stat.S_ISLNK(st.st_mode):
+            return False
+        expected_dir = target == cache_path.parent
+        if expected_dir and not stat.S_ISDIR(st.st_mode):
+            return False
+        if not expected_dir and not stat.S_ISREG(st.st_mode):
+            return False
+        if st.st_uid != uid or (st.st_mode & 0o022) != 0:
+            return False
+    return True
+
+
 def _registry_from_payload(payload: dict[str, Any]) -> Registry:
+    tabs_raw = payload["tabs"]
+    flags_raw = payload["flags"]
+    secrets_raw = payload["secrets"]
+    if not (
+        isinstance(tabs_raw, dict)
+        and isinstance(flags_raw, dict)
+        and isinstance(secrets_raw, dict)
+    ):
+        raise TypeError("Registry cache sections must be mappings")
+
     tabs: dict[str, TabDef] = {}
-    for key, t in payload["tabs"].items():
+    for key, t in tabs_raw.items():
         tabs[key] = TabDef(
             key=key,
             command=tuple(t["command"]),
@@ -207,7 +241,7 @@ def _registry_from_payload(payload: dict[str, Any]) -> Registry:
         )
 
     flags: dict[str, tuple[FlagDef, ...]] = {}
-    for tab_key, entries in payload["flags"].items():
+    for tab_key, entries in flags_raw.items():
         flags[tab_key] = tuple(
             FlagDef(
                 key=e["key"],
@@ -229,17 +263,22 @@ def _registry_from_payload(payload: dict[str, Any]) -> Registry:
             for e in entries
         )
 
-    return Registry(tabs=tabs, flags=flags, secrets=payload["secrets"])
+    return Registry(tabs=tabs, flags=flags, secrets=secrets_raw)
 
 
 def _registry_to_payload(
-    registry: Registry, path: Path, mtime_ns: int, size: int
+    registry: Registry,
+    path: Path,
+    mtime_ns: int,
+    size: int,
+    toml_sha256: str,
 ) -> dict[str, Any]:
     return {
         "version": _CACHE_FORMAT_VERSION,
         "source": str(path),
         "mtime_ns": mtime_ns,
         "size": size,
+        "toml_sha256": toml_sha256,
         "tabs": {
             key: {
                 "command": list(t.command),
@@ -279,8 +318,13 @@ def _registry_to_payload(
 def _try_load_cached_registry(
     path: Path, mtime_ns: int, size: int, cache_path: Path
 ) -> Registry | None:
+    if not _is_trusted_cache_path(cache_path, expect_file=True):
+        return None
     try:
-        raw = json.loads(cache_path.read_text(encoding="utf-8"))
+        flags_open = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0)
+        fd = os.open(cache_path, flags_open)
+        with os.fdopen(fd, "r", encoding="utf-8") as f:
+            raw = json.load(f)
     except (OSError, json.JSONDecodeError, TypeError, ValueError):
         return None
     if not isinstance(raw, dict):
@@ -290,22 +334,36 @@ def _try_load_cached_registry(
         or raw.get("source") != str(path)
         or raw.get("mtime_ns") != mtime_ns
         or raw.get("size") != size
+        or not isinstance(raw.get("toml_sha256"), str)
     ):
         return None
     try:
+        toml_sha256 = hashlib.sha256(path.read_bytes()).hexdigest()
+    except OSError:
+        return None
+    if raw.get("toml_sha256") != toml_sha256:
+        return None
+    try:
         return _registry_from_payload(raw)
-    except (KeyError, TypeError, ValueError):
+    except (AttributeError, KeyError, TypeError, ValueError):
         return None
 
 
 def _write_cached_registry(
-    registry: Registry, path: Path, mtime_ns: int, size: int, cache_path: Path
+    registry: Registry,
+    path: Path,
+    mtime_ns: int,
+    size: int,
+    toml_sha256: str,
+    cache_path: Path,
 ) -> None:
     tmp_path: Path | None = None
     try:
-        cache_path.parent.mkdir(parents=True, exist_ok=True)
+        cache_path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+        if not _is_trusted_cache_path(cache_path, expect_file=False):
+            return
         payload = json.dumps(
-            _registry_to_payload(registry, path, mtime_ns, size),
+            _registry_to_payload(registry, path, mtime_ns, size, toml_sha256),
             separators=(",", ":"),
         )
         fd, tmp_name = tempfile.mkstemp(
@@ -346,6 +404,7 @@ def _load_registry(
 
     with path.open("rb") as f:
         raw = tomllib.load(f)
+    toml_sha256 = hashlib.sha256(path.read_bytes()).hexdigest()
 
     tabs: dict[str, TabDef] = {}
     for key, meta in raw.get("tabs", {}).items():
@@ -397,7 +456,9 @@ def _load_registry(
     secrets = raw.get("secrets", {})
     registry = Registry(tabs=tabs, flags=flags, secrets=secrets)
     if mtime_ns is not None and size is not None:
-        _write_cached_registry(registry, path, mtime_ns, size, resolved_cache)
+        _write_cached_registry(
+            registry, path, mtime_ns, size, toml_sha256, resolved_cache
+        )
     return registry
 
 

@@ -46,6 +46,7 @@ class MonitorMixin:
 
     def init_monitor(self) -> None:
         """Initialize the monitoring subsystem."""
+        self._monitor_initialized = True
         if getattr(self, "monitor_config", None) is None:
             self.monitor_config = self._load_monitor_config()
         self.monitor_state: MonitorState | None = None
@@ -524,6 +525,8 @@ class MonitorMixin:
 
     def _on_run_now(self) -> None:
         """Manual 'Run Now' button."""
+        self._ensure_monitor_backends()
+        assert self._monitor_runner_state is not None
         if self._monitor_runner_state.get_running():
             return
         self._sync_folders_from_ui()
@@ -536,6 +539,8 @@ class MonitorMixin:
 
     def _on_full_rescan(self) -> None:
         """Manual 'Full Rescan' button."""
+        self._ensure_monitor_backends()
+        assert self._monitor_runner_state is not None
         if self._monitor_runner_state.get_running():
             return
         self._sync_folders_from_ui()
@@ -548,9 +553,10 @@ class MonitorMixin:
 
     def _on_toggle_pause(self) -> None:
         """Toggle pause/resume."""
-        if not self._monitor_runner_state.get_running():
+        runner_state = getattr(self, "_monitor_runner_state", None)
+        if runner_state is None or not runner_state.get_running():
             return
-        if self._monitor_runner_state.get_paused():
+        if runner_state.get_paused():
             self._resume_uploads()
         else:
             self._pause_uploads("Manually paused")
@@ -560,10 +566,11 @@ class MonitorMixin:
         if hasattr(self, "_retry_timer"):
             self._retry_timer.stop()
         self._pending_retry = False
-        if not self._monitor_runner_state.get_running():
+        runner_state = getattr(self, "_monitor_runner_state", None)
+        if runner_state is None or not runner_state.get_running():
             return
-        self._monitor_runner_state.cancel_event.set()
-        self._monitor_runner_state.pause_event.set()  # unblock
+        runner_state.cancel_event.set()
+        runner_state.pause_event.set()  # unblock
         self._monitor_signals.log_entry.emit("", "Cancelling upload run...", "warn")
 
     @staticmethod
@@ -604,7 +611,8 @@ class MonitorMixin:
         if self._auto_pause_reason:
             self._pending_retry = True
             return
-        if self._monitor_runner_state.get_running():
+        runner_state = getattr(self, "_monitor_runner_state", None)
+        if runner_state is not None and runner_state.get_running():
             return
         self._pending_retry = False
         self._start_run(full_rescan=False, trigger="retry")

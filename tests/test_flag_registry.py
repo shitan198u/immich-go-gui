@@ -161,3 +161,18 @@ def test_flag_registry_cache_hit_invalidation_and_corrupt_fallback(
     cache_file.write_text("{corrupt json", encoding="utf-8")
     reg3 = _load_registry(_FLAGS_TOML, cache_path=cache_file)
     assert reg3 == reg1
+
+    # Malformed cache with matching metadata but non-mapping sections (AttributeError)
+    import json
+
+    bad_payload = json.loads(cache_file.read_text(encoding="utf-8"))
+    bad_payload["tabs"] = []
+    cache_file.write_text(json.dumps(bad_payload), encoding="utf-8")
+    reg4 = _load_registry(_FLAGS_TOML, cache_path=cache_file)
+    assert reg4 == reg1
+
+    # Symlink cache is rejected and falls back cleanly to tomllib
+    link_cache = tmp_path / "symlink_cache.json"
+    link_cache.symlink_to(cache_file)
+    reg5 = _load_registry(_FLAGS_TOML, cache_path=link_cache)
+    assert reg5 == reg1
