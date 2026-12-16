@@ -195,9 +195,9 @@ def fetch_and_verify_release(tag: str, version: str) -> None:
 
 def publish_release(tag: str, *, prerelease: bool) -> None:
     """Promote Draft release *tag* to published (Latest or Prerelease)."""
-    if prerelease and re.fullmatch(r"v\d+\.\d+\.\d+", tag):
+    if prerelease and tag.startswith("v") and "-" not in tag.removeprefix("v"):
         raise ValueError(
-            f"Refusing to publish stable production tag {tag!r} as a prerelease"
+            f"Refusing to publish non-prerelease tag {tag!r} as a prerelease"
         )
     cmd = ["release", "edit", tag, "--draft=false"]
     if prerelease:

@@ -135,5 +135,7 @@ def test_verify_release_completeness_rejects_missing_sha256_digest() -> None:
 
 
 def test_publish_release_refuses_prerelease_on_stable_tag() -> None:
-    with pytest.raises(ValueError, match="stable production tag"):
+    with pytest.raises(ValueError, match="non-prerelease tag"):
         publish_release("v1.6.0", prerelease=True)
+    with pytest.raises(ValueError, match="non-prerelease tag"):
+        publish_release("v1.6.0+build1", prerelease=True)

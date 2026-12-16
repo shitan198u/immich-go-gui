@@ -12,7 +12,7 @@ on:
       - 'v[0-9]*'
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  group: ${{ github.workflow }}-${{ github.ref }}-${{ github.event_name }}
   cancel-in-progress: false
 
 env:
@@ -65,35 +65,41 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GH_REPO: ${{ github.repository }}
+          EVENT_NAME: ${{ github.event_name }}
+          REF: ${{ github.ref }}
+          REF_NAME: ${{ github.ref_name }}
+          GIT_SHA: ${{ github.sha }}
+          RUN_ID: ${{ github.run_id }}
           INPUT_VERSION: ${{ github.event.inputs.version }}
         shell: bash
         run: |
           set -euo pipefail
-          if [[ "${{ github.event_name }}" == "workflow_dispatch" && "${{ github.ref }}" == refs/tags/* ]]; then
-            if [[ "${{ github.ref_name }}" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
-              echo "ERROR: Manual workflow_dispatch cannot target stable production tag '${{ github.ref_name }}'. Use a prerelease tag or dispatch from a branch." >&2
+          if [[ "$EVENT_NAME" == "workflow_dispatch" && "$REF" == refs/tags/* ]]; then
+            STRIPPED_TAG="${REF_NAME#v}"
+            if [[ "$REF_NAME" == v* && "$STRIPPED_TAG" != *"-"* ]]; then
+              echo "ERROR: Manual workflow_dispatch cannot target non-prerelease production tag '$REF_NAME'. Use a prerelease tag or dispatch from a branch." >&2
               exit 1
             fi
           fi
 
-          if [[ "${{ github.event_name }}" == "workflow_dispatch" && -n "$INPUT_VERSION" ]]; then
+          if [[ "$EVENT_NAME" == "workflow_dispatch" && -n "$INPUT_VERSION" ]]; then
             VERSION="$INPUT_VERSION"
           else
-            VERSION=${GITHUB_REF_NAME#v}
+            VERSION="${REF_NAME#v}"
             if [[ "$VERSION" == *"/"* ]] || [[ -z "$VERSION" ]]; then VERSION="1.0.0-test"; fi
           fi
           VERSION=$(echo "$VERSION" | tr -cd 'a-zA-Z0-9.-')
           if [ -z "$VERSION" ]; then VERSION="1.0.0-test"; fi
 
-          if [[ "${{ github.ref }}" == refs/tags/* ]]; then
-            RELEASE_TAG="${{ github.ref_name }}"
-            if [[ "${{ github.event_name }}" == "push" && "$VERSION" != *"-"* ]]; then
+          if [[ "$REF" == refs/tags/* ]]; then
+            RELEASE_TAG="$REF_NAME"
+            if [[ "$EVENT_NAME" == "push" && "$VERSION" != *"-"* ]]; then
               IS_PRERELEASE="false"
             else
               IS_PRERELEASE="true"
             fi
           else
-            RELEASE_TAG="test-${VERSION}-r${{ github.run_id }}"
+            RELEASE_TAG="test-${VERSION}-r${RUN_ID}"
             IS_PRERELEASE="true"
           fi
 
@@ -101,15 +107,21 @@ jobs:
           echo "release_tag=$RELEASE_TAG" >> "$GITHUB_OUTPUT"
           echo "is_prerelease=$IS_PRERELEASE" >> "$GITHUB_OUTPUT"
 
-          if ! gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
+          if gh release view "$RELEASE_TAG" --json isDraft >/dev/null 2>&1; then
+            IS_DRAFT=$(gh release view "$RELEASE_TAG" --json isDraft -q '.isDraft')
+            if [[ "$IS_DRAFT" != "true" ]]; then
+              echo "ERROR: Release '$RELEASE_TAG' is already published (isDraft=$IS_DRAFT); refusing to modify a published release." >&2
+              exit 1
+            fi
+          else
             CREATE_ARGS=(
               release create "$RELEASE_TAG"
               --draft
               --title "$RELEASE_TAG"
-              --notes "Automated build for $RELEASE_TAG (${{ github.sha }})."
+              --notes "Automated build for $RELEASE_TAG ($GIT_SHA)."
             )
-            if [[ "${{ github.ref }}" != refs/tags/* ]]; then
-              CREATE_ARGS+=(--target "${{ github.sha }}" --title "Test Build $RELEASE_TAG")
+            if [[ "$REF" != refs/tags/* ]]; then
+              CREATE_ARGS+=(--target "$GIT_SHA" --title "Test Build $RELEASE_TAG")
             fi
             if [[ "$IS_PRERELEASE" == "true" ]]; then
               CREATE_ARGS+=(--prerelease)
@@ -192,6 +204,11 @@ jobs:
         run: |
           set -euo pipefail
           for attempt in 1 2 3; do
+            IS_DRAFT=$(gh release view "$RELEASE_TAG" --json isDraft -q '.isDraft')
+            if [[ "$IS_DRAFT" != "true" ]]; then
+              echo "ERROR: Release '$RELEASE_TAG' is not a draft (isDraft=$IS_DRAFT); refusing to clobber a published release." >&2
+              exit 1
+            fi
             if gh release upload "$RELEASE_TAG" Immich-Go-GUI-$VERSION-* --clobber; then
               exit 0
             fi
