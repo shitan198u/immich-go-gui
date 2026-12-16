@@ -113,8 +113,8 @@ else
 fi
 
 echo "Downloading Immich ($IMMICH_VERSION) compose files to $E2E_INSTALL_DIR..."
-curl -fsSL "${BASE_URL}/docker-compose.yml" -o "$E2E_INSTALL_DIR/docker-compose.yml"
-curl -fsSL "${BASE_URL}/example.env" -o "$E2E_INSTALL_DIR/.env"
+curl --retry 5 --retry-delay 2 --retry-all-errors -fsSL "${BASE_URL}/docker-compose.yml" -o "$E2E_INSTALL_DIR/docker-compose.yml"
+curl --retry 5 --retry-delay 2 --retry-all-errors -fsSL "${BASE_URL}/example.env" -o "$E2E_INSTALL_DIR/.env"
 
 if [[ "$IMMICH_VERSION" != "latest" && "$IMMICH_VERSION" != "release" ]]; then
   if grep -q '^IMMICH_VERSION=' "$E2E_INSTALL_DIR/.env"; then
@@ -154,8 +154,84 @@ services:
     container_name: ${E2E_PROJECT}_postgres
 EOF
 
+GHCR_LOGGED_IN=false
+
+cleanup_ghcr_login() {
+  if [[ "$GHCR_LOGGED_IN" == "true" ]]; then
+    docker logout ghcr.io >/dev/null 2>&1 || true
+    GHCR_LOGGED_IN=false
+  fi
+}
+
+maybe_login_ghcr() {
+  local token="${GHCR_TOKEN:-}"
+  local actor="${GHCR_ACTOR:-${GITHUB_ACTOR:-x-access-token}}"
+  if [[ -z "$token" ]]; then
+    return 0
+  fi
+  trap cleanup_ghcr_login EXIT
+  if printf '%s\n' "$token" | docker login ghcr.io -u "$actor" --password-stdin >/dev/null 2>&1; then
+    GHCR_LOGGED_IN=true
+    echo "Authenticated to ghcr.io for image pulls."
+  else
+    echo "WARNING: docker login to ghcr.io failed; continuing with anonymous pulls." >&2
+  fi
+}
+
+pull_service_with_retry() {
+  local service="$1"
+  local max_attempts="${E2E_PULL_ATTEMPTS:-5}"
+  local delay=5
+  local attempt=1
+  local pull_output=""
+
+  while ((attempt <= max_attempts)); do
+    if pull_output="$(compose pull -q "$service" 2>&1)"; then
+      echo "Pulled image for service '$service'."
+      return 0
+    fi
+
+    printf '%s\n' "$pull_output" >&2
+    if [[ "$GHCR_LOGGED_IN" == "true" ]] && grep -qiE 'unauthorized|denied|authentication required|403 forbidden' <<<"$pull_output"; then
+      echo "WARNING: authenticated pull failed for '$service'; falling back to anonymous pull." >&2
+      cleanup_ghcr_login
+    fi
+
+    if ((attempt == max_attempts)); then
+      echo "ERROR: failed to pull service '$service' after ${max_attempts} attempts" >&2
+      return 1
+    fi
+
+    echo "Pull for '$service' failed (attempt ${attempt}/${max_attempts}); retrying in ${delay}s..." >&2
+    sleep "$delay"
+    delay=$((delay * 2))
+    attempt=$((attempt + 1))
+  done
+}
+
+pull_images_with_retry() {
+  local services_raw=""
+  local -a services=()
+  local line=""
+  if services_raw="$(compose config --services 2>/dev/null)" && [[ -n "$services_raw" ]]; then
+    while IFS= read -r line; do
+      [[ -n "$line" ]] && services+=("$line")
+    done <<<"$services_raw"
+  fi
+  if ((${#services[@]} == 0)); then
+    services=(database redis immich-machine-learning immich-server)
+  fi
+
+  local service
+  for service in "${services[@]}"; do
+    pull_service_with_retry "$service"
+  done
+}
+
 echo "Pulling Immich Docker images..."
-compose pull -q
+maybe_login_ghcr
+pull_images_with_retry
+cleanup_ghcr_login
 
 echo "Starting Immich stack on http://127.0.0.1:${E2E_PORT}..."
 compose up -d --force-recreate --remove-orphans
