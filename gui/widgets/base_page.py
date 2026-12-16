@@ -17,11 +17,12 @@ class BasePage(QWidget):
         self.scroll.setWidgetResizable(True)
         self.main_layout.addWidget(self.scroll)
         self.scroll_content = QWidget()
+        self.scroll_content.setObjectName("ScrollContent")
         self.scroll_layout = QHBoxLayout(self.scroll_content)
         self.scroll_layout.setContentsMargins(0, 0, 0, 0)
         self.scroll_layout.setSizeConstraint(QLayout.SizeConstraint.SetMinimumSize)
         self.container = QWidget()
-        self.container.setMaximumWidth(1480)
+        self.container.setMaximumWidth(920)
         self.container.setSizePolicy(
             QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred
         )

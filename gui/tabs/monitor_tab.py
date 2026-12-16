@@ -12,19 +12,19 @@ from PySide6.QtWidgets import (
     QCheckBox,
     QComboBox,
     QFrame,
-    QGroupBox,
     QHBoxLayout,
     QLabel,
     QLineEdit,
     QListWidget,
     QListWidgetItem,
     QPushButton,
-    QScrollArea,
     QSpinBox,
+    QTabWidget,
     QVBoxLayout,
     QWidget,
 )
 
+from gui.widgets import BasePage, Card, FormSection, spin_with_unit_label
 from gui.widgets.activity_feed import ActivityFeed, ProgressCard
 
 # (config value, display label) pairs for the network policy combo.
@@ -55,37 +55,60 @@ class FolderListWidget(QFrame):
 
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
-        layout.setSpacing(8)
+        layout.setSpacing(10)
 
         # Add folder row
         add_row = QHBoxLayout()
+        add_row.setSpacing(8)
         self._folder_input = QLineEdit()
         self._folder_input.setPlaceholderText(
             "C:\\Users\\You\\Pictures or /home/you/photos"
         )
-        add_row.addWidget(self._folder_input)
+        add_row.addWidget(self._folder_input, 1)
 
-        self._btn_browse = QPushButton("Browse...")
+        self._btn_browse = QPushButton("Browse…")
+        self._btn_browse.setCursor(Qt.CursorShape.PointingHandCursor)
         self._btn_browse.clicked.connect(self._browse_folder)
         add_row.addWidget(self._btn_browse)
 
-        self._btn_add = QPushButton("Add")
+        self._btn_add = QPushButton("Add Folder")
+        self._btn_add.setObjectName("BtnPreview")
+        self._btn_add.setCursor(Qt.CursorShape.PointingHandCursor)
         self._btn_add.clicked.connect(self._add_current)
         add_row.addWidget(self._btn_add)
         layout.addLayout(add_row)
 
-        # Folder list
+        # Empty state + Folder list
+        self._empty_label = QLabel(
+            "No folders watched yet. Browse or paste a folder path above and click Add Folder."
+        )
+        self._empty_label.setObjectName("WatchedEmptyHint")
+        self._empty_label.setWordWrap(True)
+        self._empty_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        layout.addWidget(self._empty_label)
+
         self._list = QListWidget()
-        self._list.setAlternatingRowColors(True)
+        self._list.setObjectName("WatchedFolderList")
+        self._list.setMinimumHeight(110)
+        self._list.setMaximumHeight(180)
+        self._list.itemSelectionChanged.connect(self._sync_list_ui)
         layout.addWidget(self._list)
 
         # Remove button
         btn_row = QHBoxLayout()
         self._btn_remove = QPushButton("Remove Selected")
+        self._btn_remove.setCursor(Qt.CursorShape.PointingHandCursor)
         self._btn_remove.clicked.connect(self._remove_selected)
         btn_row.addWidget(self._btn_remove)
         btn_row.addStretch()
         layout.addLayout(btn_row)
+        self._sync_list_ui()
+
+    def _sync_list_ui(self) -> None:
+        has_items = self._list.count() > 0
+        self._list.setVisible(has_items)
+        self._empty_label.setVisible(not has_items)
+        self._btn_remove.setEnabled(bool(self._list.selectedItems()))
 
     def _browse_folder(self) -> None:
         """Open folder browser dialog."""
@@ -109,6 +132,7 @@ class FolderListWidget(QFrame):
         item = QListWidgetItem(path)
         self._list.addItem(item)
         self._folder_input.clear()
+        self._sync_list_ui()
         self.folder_added.emit(path)
 
     def _remove_selected(self) -> None:
@@ -117,12 +141,14 @@ class FolderListWidget(QFrame):
             self.folder_removed.emit(item.text())
             row = self._list.row(item)
             self._list.takeItem(row)
+        self._sync_list_ui()
 
     def set_folders(self, folders: list[str]) -> None:
         """Replace all folders in the list."""
         self._list.clear()
         for f in folders:
             self._list.addItem(QListWidgetItem(f))
+        self._sync_list_ui()
 
     def get_folders(self) -> list[str]:
         """Get all folders currently in the list."""
@@ -133,7 +159,7 @@ class FolderListWidget(QFrame):
         return self._folder_input.text().strip()
 
 
-class ScheduleGroup(QGroupBox):
+class ScheduleGroup(QWidget):
     """Schedule configuration for weekly and monthly full scans."""
 
     schedule_changed = Signal()
@@ -149,15 +175,19 @@ class ScheduleGroup(QGroupBox):
     ]
 
     def __init__(self, parent: QWidget | None = None):
-        super().__init__("Schedule", parent)
+        super().__init__(parent)
 
         layout = QVBoxLayout(self)
-        layout.setSpacing(12)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(14)
 
         # Weekly
-        weekly_box = QGroupBox("Weekly Incremental Scan")
-        weekly_layout = QVBoxLayout(weekly_box)
+        weekly_lbl = QLabel("WEEKLY INCREMENTAL SCAN")
+        weekly_lbl.setObjectName("SectionLabel")
+        layout.addWidget(weekly_lbl)
+
         weekly_row = QHBoxLayout()
+        weekly_row.setSpacing(10)
 
         self._weekly_enabled = QCheckBox("Enabled")
         self._weekly_enabled.setChecked(True)
@@ -187,14 +217,15 @@ class ScheduleGroup(QGroupBox):
         self._weekly_minute.valueChanged.connect(lambda: self.schedule_changed.emit())
         weekly_row.addWidget(self._weekly_minute)
         weekly_row.addStretch()
-
-        weekly_layout.addLayout(weekly_row)
-        layout.addWidget(weekly_box)
+        layout.addLayout(weekly_row)
 
         # Monthly
-        monthly_box = QGroupBox("Monthly Full Rescan")
-        monthly_layout = QVBoxLayout(monthly_box)
+        monthly_lbl = QLabel("MONTHLY FULL RESCAN")
+        monthly_lbl.setObjectName("SectionLabel")
+        layout.addWidget(monthly_lbl)
+
         monthly_row = QHBoxLayout()
+        monthly_row.setSpacing(10)
 
         self._monthly_enabled = QCheckBox("Enabled")
         self._monthly_enabled.setChecked(True)
@@ -222,9 +253,7 @@ class ScheduleGroup(QGroupBox):
         self._monthly_minute.valueChanged.connect(lambda: self.schedule_changed.emit())
         monthly_row.addWidget(self._monthly_minute)
         monthly_row.addStretch()
-
-        monthly_layout.addLayout(monthly_row)
-        layout.addWidget(monthly_box)
+        layout.addLayout(monthly_row)
 
     def get_values(self) -> dict:
         return {
@@ -269,7 +298,7 @@ class WatcherStatusWidget(QFrame):
 
         self._status_dot = QLabel("●")
         self._status_dot.setObjectName("WatcherStatusDot")
-        self._status_dot.setFixedWidth(24)
+        self._status_dot.setFixedWidth(20)
         layout.addWidget(self._status_dot)
 
         self._status_text = QLabel("File watcher active — monitoring for changes")
@@ -301,45 +330,44 @@ class WatcherStatusWidget(QFrame):
 
 
 def build_monitor_tab(host) -> QWidget:
-    """Build the Monitor tab with all sub-components.
+    """Build the Monitor tab with all sub-components using the shared Card design."""
 
-    Args:
-        host: The ImmichGoGUI main window instance.
+    root = QWidget()
+    root.setObjectName("MonitorTab")
+    root_lay = QVBoxLayout(root)
+    root_lay.setContentsMargins(24, 16, 24, 0)
+    root_lay.setSpacing(0)
 
-    Returns:
-        The fully constructed monitor tab widget.
-    """
-
-    page = QWidget()
-    page.setObjectName("MonitorTab")
-
-    # Outer scroll area for the entire tab
-    scroll = QScrollArea()
-    scroll.setWidgetResizable(True)
-    scroll.setFrameShape(QFrame.Shape.NoFrame)
-
-    content = QWidget()
-    layout = QVBoxLayout(content)
-    layout.setContentsMargins(24, 16, 24, 16)
-    layout.setSpacing(16)
+    monitor_tabs = QTabWidget()
+    monitor_tabs.setDocumentMode(True)
+    monitor_tabs.tabBar().setDrawBase(False)
+    host.monitor_tabs = monitor_tabs
+    root_lay.addWidget(monitor_tabs)
 
     host.inputs["monitor"] = {}
 
-    # ── Progress Card ──────────────────────────────────────
-    host.progress_card = ProgressCard()
-    layout.addWidget(host.progress_card)
+    # ── Sub-tab 1: Overview & Activity ───────────────────────
+    overview_page = BasePage()
+    overview_page.layout.setContentsMargins(0, 16, 0, 24)
+    overview_page.layout.setSpacing(20)
 
-    # ── Controls ───────────────────────────────────────────
-    master_row = QHBoxLayout()
+    ctrl_card = Card("Backup Monitor")
+    top_row = QHBoxLayout()
+    top_row.setSpacing(16)
     host.monitor_enabled_check = QCheckBox("Enable Backup Monitor")
     host.monitor_enabled_check.setToolTip(
         "Master switch for scheduled backups and background monitoring. "
         "When enabled, the application remains available for system tray operation."
     )
     host.inputs["monitor"]["monitor_enabled"] = host.monitor_enabled_check
-    master_row.addWidget(host.monitor_enabled_check)
-    master_row.addStretch()
-    layout.addLayout(master_row)
+    top_row.addWidget(host.monitor_enabled_check)
+    top_row.addStretch()
+    host.watcher_status = WatcherStatusWidget()
+    top_row.addWidget(host.watcher_status)
+    ctrl_card.layout.addLayout(top_row)
+
+    host.progress_card = ProgressCard()
+    ctrl_card.layout.addWidget(host.progress_card)
 
     controls = QHBoxLayout()
     controls.setSpacing(8)
@@ -364,76 +392,91 @@ def build_monitor_tab(host) -> QWidget:
     controls.addWidget(host.btn_monitor_cancel)
 
     controls.addStretch()
-    layout.addLayout(controls)
+    ctrl_card.layout.addLayout(controls)
+    overview_page.addWidget(ctrl_card)
 
-    # ── Folder List ────────────────────────────────────────
+    folders_card = Card("Watched Folders")
     host.folder_list = FolderListWidget()
-    layout.addWidget(host.folder_list)
+    folders_card.layout.addWidget(host.folder_list)
+    overview_page.addWidget(folders_card)
 
-    # ── Watcher Status ─────────────────────────────────────
-    host.watcher_status = WatcherStatusWidget()
-    layout.addWidget(host.watcher_status)
+    activity_card = Card("Activity Log")
+    host.activity_feed = ActivityFeed()
+    host.activity_feed.setMinimumHeight(180)
+    activity_card.layout.addWidget(host.activity_feed)
+    overview_page.addWidget(activity_card)
 
-    # ── Schedule ───────────────────────────────────────────
+    overview_page.addStretch()
+    monitor_tabs.addTab(overview_page, "Overview && Activity")
+
+    # ── Sub-tab 2: Schedule & Settings ───────────────────────
+    settings_page = BasePage()
+    settings_page.layout.setContentsMargins(0, 16, 0, 24)
+    settings_page.layout.setSpacing(20)
+
+    sched_card = Card("Schedule")
     host.schedule_group = ScheduleGroup()
-    layout.addWidget(host.schedule_group)
+    sched_card.layout.addWidget(host.schedule_group)
+    settings_page.addWidget(sched_card)
 
-    # ── Network Policy ─────────────────────────────────────
-    net_group = QGroupBox("Network")
-    net_layout = QVBoxLayout(net_group)
-    net_row = QHBoxLayout()
-    net_row.addWidget(QLabel("Upload policy:"))
-
+    net_card = Card("Network Policy")
+    net_form = FormSection()
     host.network_policy_combo = QComboBox()
     for value, label in NETWORK_POLICY_OPTIONS:
         host.network_policy_combo.addItem(label, value)
     host.inputs["monitor"]["network_policy"] = host.network_policy_combo
-    net_row.addWidget(host.network_policy_combo)
-    net_row.addStretch()
-    net_layout.addLayout(net_row)
+    net_form.add_row("Upload Policy", host.network_policy_combo)
 
-    # SSID input (shown when SSID_ONLY selected)
-    ssid_row = QHBoxLayout()
-    ssid_row.addWidget(QLabel("Allowed SSIDs:"))
+    ssid_container = QWidget()
+    ssid_lay = QHBoxLayout(ssid_container)
+    ssid_lay.setContentsMargins(0, 0, 0, 0)
     host.ssid_input = QLineEdit()
     host.ssid_input.setPlaceholderText("MyHomeWiFi, OfficeWiFi")
     host.inputs["monitor"]["allowed_ssids"] = host.ssid_input
-    ssid_row.addWidget(host.ssid_input)
-    ssid_row.addStretch()
-    net_layout.addLayout(ssid_row)
+    ssid_lay.addWidget(host.ssid_input)
+    net_form.add_row("Allowed SSIDs", ssid_container)
+    ssid_label = net_form.labelForField(ssid_container)
 
-    layout.addWidget(net_group)
+    def _sync_ssid_visibility():
+        is_ssid = host.network_policy_combo.currentData() == "ssid_only"
+        ssid_container.setVisible(is_ssid)
+        if ssid_label is not None:
+            ssid_label.setVisible(is_ssid)
 
-    # ── Options ────────────────────────────────────────────
-    opts_group = QGroupBox("Options")
-    opts_layout = QVBoxLayout(opts_group)
-    opts_row1 = QHBoxLayout()
+    host._sync_ssid_visibility = _sync_ssid_visibility
+    host.network_policy_combo.currentIndexChanged.connect(
+        lambda _idx=0: _sync_ssid_visibility()
+    )
+    _sync_ssid_visibility()
 
-    opts_row1.addWidget(QLabel("Concurrency:"))
+    net_card.layout.addLayout(net_form)
+    settings_page.addWidget(net_card)
+
+    opts_card = Card("Options & System Tray")
+    opts_form = FormSection()
+
     host.concurrency_spin = QSpinBox()
     host.concurrency_spin.setRange(1, 16)
     host.concurrency_spin.setValue(4)
     host.inputs["monitor"]["concurrency"] = host.concurrency_spin
-    opts_row1.addWidget(host.concurrency_spin)
+    opts_form.add_row(
+        "Concurrency", spin_with_unit_label(host.concurrency_spin, "tasks")
+    )
 
-    opts_row1.addWidget(QLabel("Days back:"))
     host.days_back_spin = QSpinBox()
     host.days_back_spin.setRange(1, 365)
     host.days_back_spin.setValue(7)
     host.inputs["monitor"]["days_back"] = host.days_back_spin
-    opts_row1.addWidget(host.days_back_spin)
+    opts_form.add_row("Days Back", spin_with_unit_label(host.days_back_spin, "days"))
 
-    opts_row1.addWidget(QLabel("Watcher debounce (s):"))
     host.debounce_spin = QSpinBox()
     host.debounce_spin.setRange(5, 300)
     host.debounce_spin.setValue(30)
     host.inputs["monitor"]["debounce"] = host.debounce_spin
-    opts_row1.addWidget(host.debounce_spin)
+    opts_form.add_row(
+        "Watcher Debounce", spin_with_unit_label(host.debounce_spin, "sec")
+    )
 
-    opts_row1.addStretch()
-    opts_layout.addLayout(opts_row1)
-
-    # File watcher toggle
     host.file_watcher_check = QCheckBox("Enable real-time file watching")
     host.file_watcher_check.setToolTip(
         "Watch configured folders for changes and start incremental uploads. "
@@ -441,14 +484,14 @@ def build_monitor_tab(host) -> QWidget:
     )
     host.file_watcher_check.setChecked(True)
     host.inputs["monitor"]["file_watcher_enabled"] = host.file_watcher_check
-    opts_layout.addWidget(host.file_watcher_check)
+    opts_form.addRow("", host.file_watcher_check)
 
     host.minimize_to_tray_check = QCheckBox(
         "Close to system tray when monitor is enabled"
     )
     host.minimize_to_tray_check.setChecked(True)
     host.inputs["monitor"]["minimize_to_tray"] = host.minimize_to_tray_check
-    opts_layout.addWidget(host.minimize_to_tray_check)
+    opts_form.addRow("", host.minimize_to_tray_check)
 
     host.start_minimized_check = QCheckBox("Start minimized to tray")
     host.start_minimized_check.setToolTip(
@@ -456,45 +499,28 @@ def build_monitor_tab(host) -> QWidget:
         "Only applies when a system tray is available."
     )
     host.inputs["monitor"]["start_minimized"] = host.start_minimized_check
-    opts_layout.addWidget(host.start_minimized_check)
+    opts_form.addRow("", host.start_minimized_check)
 
     host.launch_on_startup_check = QCheckBox("Start monitor with Windows")
+    host.inputs["monitor"]["launch_on_startup"] = host.launch_on_startup_check
     if sys.platform != "win32":
         host.launch_on_startup_check.setEnabled(False)
-        host.launch_on_startup_check.setToolTip(
-            "Auto-start on logon is only supported on Windows."
-        )
-    host.inputs["monitor"]["launch_on_startup"] = host.launch_on_startup_check
-    opts_layout.addWidget(host.launch_on_startup_check)
+        host.launch_on_startup_check.setVisible(False)
+    else:
+        opts_form.addRow("", host.launch_on_startup_check)
 
-    tray_row = QHBoxLayout()
-    tray_row.addWidget(QLabel("Tray icon style:"))
     host.tray_icon_style_combo = QComboBox()
     for label, data in TRAY_ICON_STYLE_OPTIONS:
         host.tray_icon_style_combo.addItem(label, userData=data)
     host.inputs["monitor"]["tray_icon_style"] = host.tray_icon_style_combo
-    tray_row.addWidget(host.tray_icon_style_combo)
-    tray_row.addStretch()
-    opts_layout.addLayout(tray_row)
+    opts_form.add_row("Tray Icon Style", host.tray_icon_style_combo)
 
-    layout.addWidget(opts_group)
+    opts_card.layout.addLayout(opts_form)
+    settings_page.addWidget(opts_card)
 
-    # ── Advanced Flags (reuses upload-folder schema, stored under "monitor"
-    #    so the Upload tab's rows are not overwritten) ──────
     adv_card = host._build_advanced_flags_card("monitor", schema_key="upload-folder")
-    layout.addWidget(adv_card)
+    settings_page.addWidget(adv_card)
+    settings_page.addStretch()
+    monitor_tabs.addTab(settings_page, "Schedule && Settings")
 
-    # ── Activity Feed ──────────────────────────────────────
-    host.activity_feed = ActivityFeed()
-    host.activity_feed.setMinimumHeight(180)
-    layout.addWidget(host.activity_feed)
-
-    layout.addStretch()
-
-    scroll.setWidget(content)
-
-    outer = QVBoxLayout(page)
-    outer.setContentsMargins(0, 0, 0, 0)
-    outer.addWidget(scroll)
-
-    return page
+    return root

@@ -1,10 +1,13 @@
+from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
     QCheckBox,
     QComboBox,
     QHBoxLayout,
+    QLabel,
     QLineEdit,
     QPlainTextEdit,
     QSpinBox,
+    QVBoxLayout,
     QWidget,
 )
 
@@ -16,7 +19,8 @@ class AdvancedFlagRow(QWidget):
         super().__init__(parent)
         self.def_ = def_
 
-        self.enable = QCheckBox(f"--{def_.flag}")
+        display_label = getattr(def_, "label", "") or f"--{def_.flag}"
+        self.enable = QCheckBox(display_label)
         self.enable.setObjectName("AdvancedFlagEnable")
         self.enable.setChecked(False)
         tooltip = self.def_.hint or self.def_.label
@@ -24,17 +28,48 @@ class AdvancedFlagRow(QWidget):
 
         self.value_widget = self._create_value_widget()
         self.value_widget.setEnabled(False)
+        if self.def_.kind in ("int", "duration_minutes"):
+            self.value_widget.setMaximumWidth(140)
 
         self.enable.toggled.connect(self.value_widget.setEnabled)
 
-        layout = QHBoxLayout(self)
-        layout.setContentsMargins(0, 0, 0, 0)
-        layout.setSpacing(12)
-        layout.addWidget(self.enable, 0)
+        left_col = QWidget()
+        left_col.setFixedWidth(270)
+        left_lay = QVBoxLayout(left_col)
+        left_lay.setContentsMargins(0, 2, 0, 0)
+        left_lay.setSpacing(3)
+        left_lay.addWidget(self.enable)
+
+        if self.def_.flag:
+            flag_row = QHBoxLayout()
+            flag_row.setContentsMargins(24, 0, 0, 0)
+            flag_row.setSpacing(0)
+            tag = QLabel(f"--{self.def_.flag}")
+            tag.setObjectName("FlagTag")
+            flag_row.addWidget(tag, 0)
+            flag_row.addStretch(1)
+            left_lay.addLayout(flag_row)
+
+        right_col = QWidget()
+        right_lay = QVBoxLayout(right_col)
+        right_lay.setContentsMargins(0, 0, 0, 0)
+        right_lay.setSpacing(4)
         if self.def_.kind == "duration_minutes":
-            layout.addWidget(spin_with_unit_label(self.value_widget, "min"), 1)
+            right_lay.addWidget(spin_with_unit_label(self.value_widget, "min"))
         else:
-            layout.addWidget(self.value_widget, 1)
+            right_lay.addWidget(self.value_widget)
+
+        if self.def_.hint:
+            desc = QLabel(self.def_.hint)
+            desc.setObjectName("FlagDesc")
+            desc.setWordWrap(True)
+            right_lay.addWidget(desc)
+
+        layout = QHBoxLayout(self)
+        layout.setContentsMargins(0, 4, 0, 4)
+        layout.setSpacing(16)
+        layout.addWidget(left_col, 0, Qt.AlignmentFlag.AlignTop)
+        layout.addWidget(right_col, 1, Qt.AlignmentFlag.AlignTop)
 
     def _create_value_widget(self):
         kind = self.def_.kind

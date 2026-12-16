@@ -1,21 +1,20 @@
-from PySide6.QtWidgets import QLabel, QLineEdit, QWidget
+from PySide6.QtWidgets import QLineEdit, QWidget
 
 from gui.tabs.common import create_tab_page, finalize_tab_page
-from gui.widgets import Card, FormSection
+from gui.widgets import Card, FormSection, make_banner
 
 
 def build_upload_immich_tab(host) -> QWidget:
     page, lay = create_tab_page(host, "upload-immich")
 
-    banner = QLabel(
-        "ℹ️ Destination Immich Server is configured in the Configuration tab. Source Immich Server is configured below."
+    lay.addWidget(
+        make_banner(
+            "Destination Immich Server is configured in the Configuration tab. "
+            "Source Immich Server is configured below.",
+            tone="info",
+            theme=getattr(host, "_applied_theme", None),
+        )
     )
-    banner.setWordWrap(True)
-    banner.setStyleSheet(
-        "background-color: rgba(97, 175, 239, 0.12); padding: 10px 14px; "
-        "border-radius: 6px; border: 1px solid #61AFEF; font-size: 13px;"
-    )
-    lay.addWidget(banner)
 
     card = Card("Source Configuration", required=True)
     form = FormSection()
@@ -31,6 +30,8 @@ def build_upload_immich_tab(host) -> QWidget:
     t_api = QLineEdit()
     t_api.setEchoMode(QLineEdit.EchoMode.Password)
     t_api.setPlaceholderText("Source API Key")
+    if hasattr(host, "_add_password_toggle"):
+        host._add_password_toggle(t_api)
     host.inputs["upload-immich"]["from-api-key"] = t_api
     form.add_row(
         "Source API Key",

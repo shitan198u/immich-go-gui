@@ -736,11 +736,17 @@ class PersistenceMixin:
                     row = mon_rows.get(key)
                     if row is not None:
                         row.set_state(state)
+                if hasattr(self, "_refilter_advanced_flags"):
+                    self._refilter_advanced_flags("monitor")
+                if hasattr(self, "btn_run") and hasattr(self, "update_status"):
+                    self.update_status()
         finally:
             for widget in blocked:
                 widget.blockSignals(False)
 
         # Re-apply the intended final state once, with signals unblocked.
+        if hasattr(self, "_sync_ssid_visibility"):
+            self._sync_ssid_visibility()
         if hasattr(self, "_sync_tray_minimize"):
             self._sync_tray_minimize()
         if hasattr(self, "_set_launch_on_startup") and "launch_on_startup" in (

@@ -172,11 +172,13 @@ class ProgressCard(QFrame):
         self.file_label = QLabel("")
         self.file_label.setObjectName("Hint")
         self.file_label.setWordWrap(True)
+        self.file_label.setVisible(False)
         layout.addWidget(self.file_label)
 
         # Stats row
         self.stats_label = QLabel("")
         self.stats_label.setObjectName("Hint")
+        self.stats_label.setVisible(False)
         layout.addWidget(self.stats_label)
 
     def _apply_status_style(self) -> None:
@@ -203,7 +205,9 @@ class ProgressCard(QFrame):
         self._apply_status_style()
         self.folders_label.setText("Waiting for changes or scheduled run...")
         self.file_label.setText("")
+        self.file_label.setVisible(False)
         self.stats_label.setText("")
+        self.stats_label.setVisible(False)
 
     def set_running(
         self,
@@ -221,14 +225,18 @@ class ProgressCard(QFrame):
         self.folders_label.setText(f"Folder {completed} of {total}: {folder}")
         if current_file:
             self.file_label.setText(f"Uploading: {current_file}")
+            self.file_label.setVisible(True)
         else:
             self.file_label.setText("")
+            self.file_label.setVisible(False)
         parts = [f"{uploaded} uploaded"]
         if skipped:
             parts.append(f"{skipped} skipped")
         if failed:
             parts.append(f"{failed} failed")
-        self.stats_label.setText(" · ".join(parts))
+        stats_text = " · ".join(parts)
+        self.stats_label.setText(stats_text)
+        self.stats_label.setVisible(bool(stats_text))
 
     def set_paused(self, reason: str = "") -> None:
         self._status_tone = "paused"
@@ -246,4 +254,6 @@ class ProgressCard(QFrame):
         self._apply_status_style()
         self.folders_label.setText(f"{success} succeeded, {fail} failed")
         self.file_label.setText("")
+        self.file_label.setVisible(False)
         self.stats_label.setText("")
+        self.stats_label.setVisible(False)

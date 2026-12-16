@@ -13,21 +13,49 @@ from PySide6.QtWidgets import (
 
 from core.flag_registry import REGISTRY
 from gui.widgets import (
+    BasePage,
     Card,
     DroppableLineEdit,
     DroppablePlainTextEdit,
     FormSection,
 )
 
+_OPTION_TOOLTIPS: dict[str, dict[str, str]] = {
+    "folder-album": {
+        "NONE": "Do not create albums from folder names.",
+        "FOLDER": "Use the immediate parent folder name as the album name.",
+        "PATH": "Use the full relative folder path as the album name.",
+    },
+    "manage-burst": {
+        "NoStack": "Upload all burst photos as separate assets.",
+        "Stack": "Group burst photos into an Immich stack.",
+        "StackKeepRaw": "Stack burst photos and discard non-RAW frames when RAW exists.",
+        "StackKeepJPEG": "Stack burst photos and discard non-JPEG frames when JPEG exists.",
+    },
+    "manage-raw-jpeg": {
+        "NoStack": "Keep RAW and JPEG files separate.",
+        "KeepRaw": "Upload only the RAW file when a pair exists.",
+        "KeepJPG": "Upload only the JPEG file when a pair exists.",
+        "StackCoverRaw": "Stack RAW+JPEG pairs with RAW as the cover.",
+        "StackCoverJPG": "Stack RAW+JPEG pairs with JPEG as the cover.",
+    },
+    "manage-heic-jpeg": {
+        "NoStack": "Keep HEIC and JPEG files separate.",
+        "KeepHeic": "Upload only the HEIC file when a pair exists.",
+        "KeepJPG": "Upload only the JPEG file when a pair exists.",
+        "StackCoverHeic": "Stack HEIC+JPEG pairs with HEIC as the cover.",
+        "StackCoverJPG": "Stack HEIC+JPEG pairs with JPEG as the cover.",
+    },
+}
 
-def create_tab_page(host, tab_key: str) -> tuple[QWidget, QVBoxLayout]:
-    """Create a standard tab root widget, layout, and inputs dict entry."""
-    page = QWidget()
-    lay = QVBoxLayout(page)
-    lay.setContentsMargins(0, 16, 0, 0)
-    lay.setSpacing(24)
+
+def create_tab_page(host, tab_key: str) -> tuple[BasePage, QVBoxLayout]:
+    """Create a scrollable tab root widget, layout, and inputs dict entry."""
+    page = BasePage()
+    page.layout.setContentsMargins(0, 16, 0, 24)
+    page.layout.setSpacing(20)
     host.inputs[tab_key] = {}
-    return page, lay
+    return page, page.layout
 
 
 def add_source_path_card(
@@ -107,8 +135,13 @@ def add_album_options(
     options = _flag_options(tab_key, "folder-album", ("NONE", "FOLDER", "PATH"))
     c_album = QComboBox()
     c_album.addItems(options)
+    _apply_combo_option_tooltips(c_album, _OPTION_TOOLTIPS.get("folder-album", {}))
     host.inputs[tab_key]["folder-album"] = c_album
-    form.add_row("Album Organization", c_album)
+    form.add_row(
+        "Album Organization",
+        c_album,
+        "NONE: no albums  •  FOLDER: parent folder name  •  PATH: full relative path",
+    )
 
     t_album = QLineEdit()
     t_album.setPlaceholderText(into_album_placeholder)
@@ -154,6 +187,7 @@ def add_stack_combos(
     for key, label, fallback_opts in specs:
         combo = QComboBox()
         combo.addItems(_flag_options(tab_key, key, fallback_opts))
+        _apply_combo_option_tooltips(combo, _OPTION_TOOLTIPS.get(key, {}))
         host.inputs[tab_key][key] = combo
         form.add_row(label, combo)
 
@@ -204,6 +238,13 @@ def build_simple_archive_tab(
     card.layout.addLayout(form)
     lay.addWidget(card)
     return finalize_tab_page(host, lay, tab_key, page)
+
+
+def _apply_combo_option_tooltips(combo: QComboBox, tips: dict[str, str]) -> None:
+    for idx in range(combo.count()):
+        tip = tips.get(combo.itemText(idx))
+        if tip:
+            combo.setItemData(idx, tip, Qt.ItemDataRole.ToolTipRole)
 
 
 def _flag_options(tab_key: str, flag_key: str, fallback: tuple[str, ...]) -> list[str]:

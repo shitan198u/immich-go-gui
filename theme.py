@@ -1,4 +1,6 @@
+import atexit
 import os
+import tempfile
 import weakref
 from functools import lru_cache
 
@@ -117,9 +119,35 @@ _QSS_TEMPLATE: str | None = None
 _QSS_CACHE: dict[tuple[str, str], str] = {}
 
 
+_ICON_TEMP_DIR: tempfile.TemporaryDirectory | None = None
+
+
+def _get_qss_icon_dir() -> str:
+    global _ICON_TEMP_DIR
+    if _ICON_TEMP_DIR is None:
+        _ICON_TEMP_DIR = tempfile.TemporaryDirectory(prefix="immich_go_gui_icons_")
+        atexit.register(_ICON_TEMP_DIR.cleanup)
+    return _ICON_TEMP_DIR.name
+
+
+def _themed_qss_icon(icon_name: str, theme: str, color: str) -> str:
+    svg_path = os.path.join(_ASSETS_DIR, "icons", f"{icon_name}.svg")
+    if not os.path.exists(svg_path):
+        return ""
+    out_path = os.path.join(_get_qss_icon_dir(), f"{icon_name}_{theme}.svg")
+    if not os.path.exists(out_path):
+        with open(svg_path, encoding="utf-8") as f:
+            content = f.read().replace("currentColor", color)
+        with open(out_path, "w", encoding="utf-8") as f:
+            f.write(content)
+    return out_path.replace("\\", "/")
+
+
 def build_stylesheet(theme: str) -> str:
     global _QSS_TEMPLATE
     check_icon = os.path.join(_ASSETS_DIR, "icons", "check.svg").replace("\\", "/")
+    t = theme_tokens(theme)
+    chevron_down_icon = _themed_qss_icon("chevron-down", theme, t["text_muted"])
     cache_key = (theme, check_icon)
     cached = _QSS_CACHE.get(cache_key)
     if cached is not None:
@@ -128,8 +156,9 @@ def build_stylesheet(theme: str) -> str:
         qss_path = os.path.join(_ASSETS_DIR, "theme.qss")
         with open(qss_path, encoding="utf-8") as f:
             _QSS_TEMPLATE = f.read()
-    t = theme_tokens(theme)
-    qss = _QSS_TEMPLATE.format(**t, check_icon=check_icon)
+    qss = _QSS_TEMPLATE.format(
+        **t, check_icon=check_icon, chevron_down_icon=chevron_down_icon
+    )
     _QSS_CACHE[cache_key] = qss
     return qss
 

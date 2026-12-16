@@ -2,7 +2,7 @@ import webbrowser
 from pathlib import Path
 
 from PySide6.QtGui import QAction
-from PySide6.QtWidgets import QMessageBox
+from PySide6.QtWidgets import QMenu, QMessageBox
 
 from core import TESTED_IMMICH_GO_VERSION
 from core.profile_manager import active_profile_name, list_profiles
@@ -54,7 +54,7 @@ class MenuMixin:
         exit_action.triggered.connect(self.close)
         file_menu.addAction(exit_action)
 
-        self.profiles_menu = menu_bar.addMenu("Profiles")
+        self.profiles_menu = QMenu("Profiles", self)
         self.update_profiles_menu()
 
         help_menu = menu_bar.addMenu("Help")
@@ -276,3 +276,7 @@ class MenuMixin:
                         "value": row.def_.default,
                     }
                 )
+        if hasattr(self, "_refilter_advanced_flags"):
+            self._refilter_advanced_flags(tab_key)
+        if hasattr(self, "btn_run") and hasattr(self, "update_status"):
+            self.update_status()

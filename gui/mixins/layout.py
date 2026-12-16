@@ -12,6 +12,7 @@ from PySide6.QtWidgets import (
     QLineEdit,
     QPlainTextEdit,
     QPushButton,
+    QSizePolicy,
     QSpinBox,
     QStackedWidget,
     QTabWidget,
@@ -19,9 +20,8 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from core.profile_manager import active_profile_name
 from gui.widgets import (
-    BasePage,
-    NavGroup,
     NavItem,
     StatusCard,
     SwitchButton,
@@ -264,16 +264,22 @@ class LayoutMixin:
                 _ = self.adv_rows[tab_key]
 
     def _build_upload_page(self):
-        page = BasePage()
+        page = QWidget()
+        page.setObjectName("SubTabPage")
+        lay = QVBoxLayout(page)
+        lay.setContentsMargins(24, 16, 24, 0)
+        lay.setSpacing(0)
+
         self.upload_tabs = QTabWidget()
         self.upload_tabs.setDocumentMode(True)
+        self.upload_tabs.tabBar().setDrawBase(False)
 
         for key, title, _crumb in _UPLOAD_TABS:
             slot, slot_layout = _create_tab_slot()
             self.upload_tabs.addTab(slot, title)
             self._register_lazy_tab(key, slot_layout)
 
-        page.addWidget(self.upload_tabs)
+        lay.addWidget(self.upload_tabs)
         self.upload_tabs.currentChanged.connect(self._on_upload_tab_changed)
         return page
 
@@ -284,16 +290,22 @@ class LayoutMixin:
         self.update_status()
 
     def _build_archive_page(self):
-        page = BasePage()
+        page = QWidget()
+        page.setObjectName("SubTabPage")
+        lay = QVBoxLayout(page)
+        lay.setContentsMargins(24, 16, 24, 0)
+        lay.setSpacing(0)
+
         self.archive_tabs = QTabWidget()
         self.archive_tabs.setDocumentMode(True)
+        self.archive_tabs.tabBar().setDrawBase(False)
 
         for key, title, _crumb in _ARCHIVE_TABS:
             slot, slot_layout = _create_tab_slot()
             self.archive_tabs.addTab(slot, title)
             self._register_lazy_tab(key, slot_layout)
 
-        page.addWidget(self.archive_tabs)
+        lay.addWidget(self.archive_tabs)
         self.archive_tabs.currentChanged.connect(self._on_archive_tab_changed)
         return page
 
@@ -360,9 +372,60 @@ class LayoutMixin:
     def _build_sidebar(self):
         sidebar = QFrame()
         sidebar.setObjectName("Sidebar")
-        sidebar.setFixedWidth(260)
+        sidebar.setFixedWidth(250)
         sidebar_layout = QVBoxLayout(sidebar)
-        sidebar_layout.setContentsMargins(12, 16, 12, 16)
+        sidebar_layout.setContentsMargins(12, 14, 12, 14)
+        sidebar_layout.setSpacing(6)
+
+        self.btn_profile_pill = QPushButton()
+        self.btn_profile_pill.setObjectName("ProfilePill")
+        self.btn_profile_pill.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_profile_pill.setToolTip("Switch or manage configuration profiles")
+        self.btn_profile_pill.setSizePolicy(
+            QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed
+        )
+        self.btn_profile_pill.clicked.connect(self._open_profiles_popup)
+
+        pill_layout = QHBoxLayout(self.btn_profile_pill)
+        pill_layout.setContentsMargins(10, 8, 10, 8)
+        pill_layout.setSpacing(10)
+
+        self.profile_icon_label = QLabel()
+        self.profile_icon_label.setFixedSize(18, 18)
+        self.profile_icon_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.profile_icon_label.setAttribute(
+            Qt.WidgetAttribute.WA_TransparentForMouseEvents, True
+        )
+        pill_layout.addWidget(self.profile_icon_label)
+
+        pill_text_col = QVBoxLayout()
+        pill_text_col.setContentsMargins(0, 0, 0, 0)
+        pill_text_col.setSpacing(1)
+
+        pill_caption = QLabel("PROFILE")
+        pill_caption.setObjectName("ProfileCaption")
+        pill_caption.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
+        pill_text_col.addWidget(pill_caption)
+
+        self.profile_name_label = QLabel(active_profile_name())
+        self.profile_name_label.setObjectName("ProfileName")
+        self.profile_name_label.setAttribute(
+            Qt.WidgetAttribute.WA_TransparentForMouseEvents, True
+        )
+        pill_text_col.addWidget(self.profile_name_label)
+
+        pill_layout.addLayout(pill_text_col, 1)
+
+        self.profile_chevron_label = QLabel()
+        self.profile_chevron_label.setFixedSize(14, 14)
+        self.profile_chevron_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.profile_chevron_label.setAttribute(
+            Qt.WidgetAttribute.WA_TransparentForMouseEvents, True
+        )
+        pill_layout.addWidget(self.profile_chevron_label)
+
+        sidebar_layout.addWidget(self.btn_profile_pill)
+        sidebar_layout.addSpacing(8)
 
         self.btn_config = NavItem("Configuration", None)
         self.btn_config.icon_name = "settings"
@@ -370,42 +433,94 @@ class LayoutMixin:
         self.btn_config.clicked.connect(
             lambda: self.switch_tab(0, "configuration", self.btn_config)
         )
-        sidebar_layout.addWidget(NavGroup("", [self.btn_config]))
+        sidebar_layout.addWidget(self.btn_config)
+
+        divider = QFrame()
+        divider.setObjectName("SidebarDivider")
+        sidebar_layout.addWidget(divider)
 
         self.btn_upload = NavItem("Upload", None)
         self.btn_upload.icon_name = "upload"
         self.btn_upload.clicked.connect(
             lambda: self.switch_tab(1, "upload", self.btn_upload)
         )
-        sidebar_layout.addWidget(NavGroup("UPLOAD", [self.btn_upload]))
+        sidebar_layout.addWidget(self.btn_upload)
 
         self.btn_archive = NavItem("Archive", None)
         self.btn_archive.icon_name = "archive"
         self.btn_archive.clicked.connect(
             lambda: self.switch_tab(2, "archive", self.btn_archive)
         )
-        sidebar_layout.addWidget(NavGroup("ARCHIVE", [self.btn_archive]))
+        sidebar_layout.addWidget(self.btn_archive)
 
         self.btn_stack = NavItem("Stack Assets", None)
         self.btn_stack.icon_name = "layers"
         self.btn_stack.clicked.connect(
             lambda: self.switch_tab(3, "stack", self.btn_stack)
         )
-        sidebar_layout.addWidget(NavGroup("ORGANIZE", [self.btn_stack]))
+        sidebar_layout.addWidget(self.btn_stack)
 
         self.btn_monitor = NavItem("Monitor", None)
         self.btn_monitor.icon_name = "sync"
         self.btn_monitor.clicked.connect(
             lambda: self.switch_tab(4, "monitor", self.btn_monitor)
         )
-        sidebar_layout.addWidget(NavGroup("BACKUP", [self.btn_monitor]))
+        sidebar_layout.addWidget(self.btn_monitor)
 
         sidebar_layout.addStretch()
+
+        sidebar_divider = QFrame()
+        sidebar_divider.setObjectName("SidebarDivider")
+        sidebar_divider.setFrameShape(QFrame.Shape.HLine)
+        sidebar_divider.setFixedHeight(1)
+        sidebar_layout.addWidget(sidebar_divider)
+        sidebar_layout.addSpacing(8)
+
+        mode_card = QFrame()
+        mode_card.setObjectName("ModeCard")
+        mode_card.setToolTip(
+            "Simple mode hides advanced options and excludes them from the generated command."
+        )
+        mode_layout = QHBoxLayout(mode_card)
+        mode_layout.setContentsMargins(10, 8, 10, 8)
+        mode_layout.setSpacing(10)
+
+        mode_text_col = QVBoxLayout()
+        mode_text_col.setContentsMargins(0, 0, 0, 0)
+        mode_text_col.setSpacing(1)
+
+        mode_caption = QLabel("MODE")
+        mode_caption.setObjectName("ModeCaption")
+        mode_text_col.addWidget(mode_caption)
+
+        self.lbl_mode = QLabel("Simple")
+        self.lbl_mode.setObjectName("ModeLabel")
+        mode_text_col.addWidget(self.lbl_mode)
+
+        mode_layout.addLayout(mode_text_col, 1)
+
+        self.switch_advanced = SwitchButton()
+        self.switch_advanced.setToolTip(
+            "Simple mode hides advanced options and excludes them from the generated command."
+        )
+        self.switch_advanced.toggled.connect(self.toggle_advanced)
+        mode_layout.addWidget(self.switch_advanced)
+
+        sidebar_layout.addWidget(mode_card)
+        sidebar_layout.addSpacing(8)
 
         self.status_card = StatusCard()
         sidebar_layout.addWidget(self.status_card)
 
         self.main_layout.addWidget(sidebar)
+
+    def _open_profiles_popup(self):
+        if hasattr(self, "profiles_menu") and hasattr(self, "btn_profile_pill"):
+            self.profiles_menu.setMinimumWidth(self.btn_profile_pill.width())
+            pos = self.btn_profile_pill.mapToGlobal(
+                self.btn_profile_pill.rect().bottomLeft()
+            )
+            self.profiles_menu.popup(pos)
 
     def _build_content_area(self):
         content_frame = QFrame()
@@ -420,7 +535,7 @@ class LayoutMixin:
         header_layout.setContentsMargins(24, 0, 24, 0)
 
         title_box = QVBoxLayout()
-        self.lbl_app_name = QLabel("Immich Go GUI")
+        self.lbl_app_name = QLabel("Configuration")
         self.lbl_app_name.setObjectName("AppName")
         self.lbl_crumb = QLabel("configuration")
         self.lbl_crumb.setObjectName("Crumb")
@@ -430,18 +545,14 @@ class LayoutMixin:
         header_layout.addStretch()
 
         adv_box = QHBoxLayout()
-        self.lbl_mode = QLabel("Simple")
-        self.lbl_mode.setObjectName("ModeLabel")
-        self.lbl_mode.setToolTip(
-            "Simple mode hides advanced options and excludes them from the generated command."
-        )
-        adv_box.addWidget(self.lbl_mode)
-        self.switch_advanced = SwitchButton()
-        self.switch_advanced.setToolTip(
-            "Simple mode hides advanced options and excludes them from the generated command."
-        )
-        self.switch_advanced.toggled.connect(self.toggle_advanced)
-        adv_box.addWidget(self.switch_advanced)
+        adv_box.setSpacing(8)
+        self.btn_active_adv = QPushButton("")
+        self.btn_active_adv.setObjectName("ActiveAdvBadge")
+        self.btn_active_adv.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_active_adv.setVisible(False)
+        self.btn_active_adv.setToolTip("Click to view or edit enabled advanced flags")
+        self.btn_active_adv.clicked.connect(lambda: self.toggle_advanced(True))
+        adv_box.addWidget(self.btn_active_adv)
         header_layout.addLayout(adv_box)
 
         content_layout.addWidget(header)
@@ -451,19 +562,35 @@ class LayoutMixin:
 
         self.footer = QFrame()
         self.footer.setObjectName("FooterFrame")
-        self.footer.setFixedHeight(70)
+        self.footer.setFixedHeight(68)
         footer_layout = QHBoxLayout(self.footer)
         footer_layout.setContentsMargins(24, 0, 24, 0)
+        footer_layout.setSpacing(10)
 
         self.lbl_running_warning = QLabel(
-            "\u26a0\ufe0f Immich-Go is currently running in a terminal. "
+            "Immich-Go is currently running in a terminal. "
             "Close the terminal to run another command."
         )
         self.lbl_running_warning.setObjectName("RunningWarning")
         self.lbl_running_warning.setStyleSheet("color: #EAB308; font-weight: 500;")
         self.lbl_running_warning.setVisible(False)
         footer_layout.addWidget(self.lbl_running_warning)
-        footer_layout.addStretch()
+
+        self.lbl_footer_status = QLabel("")
+        self.lbl_footer_status.setObjectName("FooterReadiness")
+        self.lbl_footer_status.setWordWrap(False)
+        self.lbl_footer_status.setMinimumWidth(0)
+        self.lbl_footer_status.setSizePolicy(
+            QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred
+        )
+        footer_layout.addWidget(self.lbl_footer_status, 1)
+
+        self.btn_fix_config = QPushButton("Open Configuration →")
+        self.btn_fix_config.setObjectName("BtnFixConfig")
+        self.btn_fix_config.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_fix_config.setVisible(False)
+        self.btn_fix_config.clicked.connect(self._open_config_from_footer)
+        footer_layout.addWidget(self.btn_fix_config)
 
         self.btn_dry_run = QPushButton("Preview (Dry Run)")
         self.btn_dry_run.setObjectName("BtnPreview")
@@ -498,6 +625,8 @@ class LayoutMixin:
             w.setVisible(checked)
         if checked:
             self._ensure_advanced_built(self._get_active_tab_key())
+        if hasattr(self, "btn_run") and hasattr(self, "update_status"):
+            self.update_status()
 
     def switch_tab(self, index, crumb, btn):
         self.stacked_widget.setCurrentIndex(index)
@@ -533,5 +662,26 @@ class LayoutMixin:
                 srv if srv else "Not Configured"
             )
 
+    def _open_config_from_footer(self):
+        self.switch_tab(0, "configuration", self.btn_config)
+        if hasattr(self, "config_tabs"):
+            target_idx = getattr(self, "_footer_config_tab_index", 0)
+            self.config_tabs.setCurrentIndex(target_idx)
+
     def update_header_crumb(self, text):
         self.lbl_crumb.setText(text)
+        if not hasattr(self, "lbl_app_name"):
+            return
+        if text == "configuration":
+            title = "Configuration"
+        elif text.startswith("upload"):
+            title = "Upload Media"
+        elif text.startswith("archive"):
+            title = "Archive Media"
+        elif text == "stack":
+            title = "Stack Assets"
+        elif text == "monitor":
+            title = "Backup Monitor"
+        else:
+            title = "Immich Go GUI"
+        self.lbl_app_name.setText(title)
