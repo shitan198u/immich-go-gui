@@ -27,25 +27,34 @@
 # nuitka-project-if: {OS} == "Linux":
 #   nuitka-project: --standalone
 
+from __future__ import annotations
+
 import logging
 import sys
 from pathlib import Path
-
-from PySide6.QtCore import (
-    QCoreApplication,
-    QEvent,
-    QTimer,
-    QtMsgType,
-    qInstallMessageHandler,
-)
-from PySide6.QtGui import QFont, QIcon
-from PySide6.QtWidgets import QApplication, QMessageBox
+from typing import TYPE_CHECKING
 
 from core import default_config_dir
 from core.command_builder import build_plan_from_state
-from core.logging_config import setup_logging
-from gui import ImmichGoGUI
-from theme import set_fusion_style
+
+if TYPE_CHECKING:
+    from PySide6.QtWidgets import QApplication
+
+    from gui import ImmichGoGUI
+
+
+def __getattr__(name: str):
+    if name == "QTimer":
+        from PySide6.QtCore import QTimer
+
+        globals()["QTimer"] = QTimer
+        return QTimer
+    if name == "ImmichGoGUI":
+        from gui import ImmichGoGUI
+
+        globals()["ImmichGoGUI"] = ImmichGoGUI
+        return ImmichGoGUI
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
 
 def _install_exception_hook(log: logging.Logger | None = None) -> None:
@@ -69,6 +78,11 @@ def _install_exception_hook(log: logging.Logger | None = None) -> None:
             exc_info=(exc_type, exc_value, exc_tb),
         )
         try:
+            qtimer_cls = globals().get("QTimer")
+            if qtimer_cls is None:
+                from PySide6.QtCore import QTimer as qtimer_cls
+            from PySide6.QtWidgets import QApplication, QMessageBox
+
             if QApplication.instance() is not None:
 
                 def _show_dialog():
@@ -78,7 +92,7 @@ def _install_exception_hook(log: logging.Logger | None = None) -> None:
                         "An unexpected error occurred.\n\nSee the log file for details.",
                     )
 
-                QTimer.singleShot(0, _show_dialog)
+                qtimer_cls.singleShot(0, _show_dialog)
         except Exception:
             pass
         default_hook(exc_type, exc_value, exc_tb)
@@ -220,6 +234,8 @@ def run_terminal_smoke_test(timeout_seconds: float = 30.0) -> int:
     before_terminal_windows: set[int] = set()
 
     try:
+        from PySide6.QtWidgets import QApplication
+
         # 1. Initialize Qt (verifies PySide6 shared libraries & plugins load in standalone bundle)
         app = QApplication.instance()
         if app is None:
@@ -341,6 +357,10 @@ def run_terminal_smoke_test(timeout_seconds: float = 30.0) -> int:
 
 def _configure_qt_app(app: QApplication) -> None:
     """Apply shared application icon, Fusion style, and cross-platform fonts."""
+    from PySide6.QtGui import QFont, QIcon
+
+    from theme import set_fusion_style
+
     icon_path = Path(__file__).resolve().parent / "immich-go-gui.ico"
     if icon_path.is_file():
         app.setWindowIcon(QIcon(str(icon_path)))
@@ -470,6 +490,22 @@ def run_gui_smoke_test(
     import shutil
     import tempfile
 
+    from PySide6.QtCore import (
+        QCoreApplication,
+        QEvent,
+        QTimer,
+        QtMsgType,
+        qInstallMessageHandler,
+    )
+    from PySide6.QtWidgets import QApplication
+
+    from core.logging_config import setup_logging
+    from theme import set_fusion_style
+
+    gui_cls = globals().get("ImmichGoGUI")
+    if gui_cls is None:
+        from gui import ImmichGoGUI as gui_cls
+
     temp_cfg_dir: Path | None = None
     prev_cfg_env = os.environ.get("IMMICH_GO_GUI_CONFIG")
     prev_headless_env = os.environ.get("IMMICH_GO_GUI_HEADLESS")
@@ -527,7 +563,7 @@ def run_gui_smoke_test(
         else:
             set_fusion_style()
 
-        window = ImmichGoGUI()
+        window = gui_cls()
         window._force_close = True
         window.show()
 
@@ -602,6 +638,11 @@ if __name__ == "__main__":
         sys.exit(run_gui_smoke_test())
     if "--smoke-test-terminal" in sys.argv:
         sys.exit(run_terminal_smoke_test())
+
+    from PySide6.QtWidgets import QApplication
+
+    from core.logging_config import setup_logging
+    from gui import ImmichGoGUI
 
     log = setup_logging()
     _install_exception_hook(log)

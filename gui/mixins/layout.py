@@ -343,7 +343,51 @@ class LayoutMixin:
         self._register_lazy_tab("stack", slot_layout)
         return slot
 
+    def _build_monitor_page_slot(self) -> QWidget:
+        slot, slot_layout = _create_tab_slot()
+        self._monitor_slot_layout = slot_layout
+        self._monitor_tab_built = False
+        return slot
+
+    def _is_monitor_tab_built(self) -> bool:
+        return bool(getattr(self, "_monitor_tab_built", False))
+
+    def _ensure_monitor_tab_built(self) -> None:
+        if self._is_monitor_tab_built():
+            return
+        from gui.tabs.monitor_tab import build_monitor_tab
+
+        self._monitor_tab_built = True
+        widget = build_monitor_tab(self)
+        slot_layout = getattr(self, "_monitor_slot_layout", None)
+        if slot_layout is not None:
+            slot_layout.addWidget(widget)
+        if hasattr(self, "_connect_monitor_tab_signals"):
+            self._connect_monitor_tab_signals()
+        pending_cfg = getattr(self, "_pending_monitor_config", None) or getattr(
+            self, "monitor_config", None
+        )
+        if pending_cfg is not None and hasattr(
+            self, "_apply_monitor_config_to_widgets"
+        ):
+            self._apply_monitor_config_to_widgets(pending_cfg)
+        if hasattr(self, "_refresh_watcher_status"):
+            self._refresh_watcher_status()
+        if getattr(self, "_applied_theme", None) is not None:
+            if hasattr(self, "activity_feed") and hasattr(
+                self.activity_feed, "refresh_theme"
+            ):
+                self.activity_feed.refresh_theme()
+            if hasattr(self, "progress_card") and hasattr(
+                self.progress_card, "refresh_theme"
+            ):
+                self.progress_card.refresh_theme()
+
     def _on_main_tab_changed(self, index: int) -> None:
+        if index == 4:
+            self._ensure_monitor_tab_built()
+            self.update_status()
+            return
         tab_key = self._get_active_tab_key()
         self._ensure_tab_built(tab_key)
         self.update_status()

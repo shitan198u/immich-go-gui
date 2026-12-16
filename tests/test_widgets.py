@@ -251,3 +251,37 @@ def test_progress_card_refresh_theme_preserves_fields(qapp, qtbot):
     card.refresh_theme()
     assert "#97a1aa" in card.status_label.styleSheet().lower()
     assert card.folders_label.text() == prev_folders
+
+
+def test_eliding_label_defers_elision_until_shown_and_caches_refresh(
+    qtbot, monkeypatch
+):
+    elide_calls = {"n": 0}
+    label = ElidingLabel("A very long path/to/some/file/for/eliding")
+    qtbot.addWidget(label)
+    orig_fm = label.fontMetrics
+
+    class _CountingFM:
+        def __init__(self, fm):
+            self._fm = fm
+
+        def elidedText(self, *args, **kwargs):
+            elide_calls["n"] += 1
+            return self._fm.elidedText(*args, **kwargs)
+
+        def __getattr__(self, name):
+            return getattr(self._fm, name)
+
+    monkeypatch.setattr(label, "fontMetrics", lambda: _CountingFM(orig_fm()))
+    label.setText("Another long path/to/some/file/for/eliding")
+    assert elide_calls["n"] == 0
+
+    label.resize(120, 24)
+    label.show()
+    qtbot.waitExposed(label)
+    first_count = elide_calls["n"]
+    assert first_count >= 1
+
+    # Repeating _refresh without state change is a cached no-op.
+    label._refresh()
+    assert elide_calls["n"] == first_count

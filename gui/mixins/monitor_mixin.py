@@ -4,26 +4,23 @@ Wires together the file watcher, activity monitor, network awareness,
 folder runner, and scheduler into a cohesive backup subsystem.
 """
 
+from __future__ import annotations
+
 import os
 import threading
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from PySide6.QtCore import QObject, QTimer, Signal
 
-from core.activity_monitor import ActivityMonitor
-from core.config_manager import get_secret_with_fallback
-from core.folder_filters import is_within_folder
-from core.folder_runner import (
-    RunnerState,
-    UploadResult,
-    count_pending_files,
-    run_folder_upload,
-)
-from core.folder_watcher import FolderWatcher
-from core.monitor_config import MonitorConfig, MonitorConfigStore
-from core.monitor_state import MonitorState, MonitorStateStore
-from core.network_awareness import NetworkMonitor, NetworkStatus
+if TYPE_CHECKING:
+    from core.activity_monitor import ActivityMonitor
+    from core.folder_runner import RunnerState, UploadResult
+    from core.folder_watcher import FolderWatcher
+    from core.monitor_config import MonitorConfig
+    from core.monitor_state import MonitorState
+    from core.network_awareness import NetworkMonitor, NetworkStatus
 
 
 class MonitorSignals(QObject):
@@ -49,9 +46,10 @@ class MonitorMixin:
 
     def init_monitor(self) -> None:
         """Initialize the monitoring subsystem."""
-        self.monitor_config = self._load_monitor_config()
-        self.monitor_state = MonitorStateStore.load(self._monitor_profile_name())
-        self._monitor_runner_state = RunnerState()
+        if getattr(self, "monitor_config", None) is None:
+            self.monitor_config = self._load_monitor_config()
+        self.monitor_state: MonitorState | None = None
+        self._monitor_runner_state: RunnerState | None = None
         self._monitor_signals = MonitorSignals()
         self._monitor_thread: threading.Thread | None = None
         self._state_lock = threading.Lock()
@@ -60,18 +58,11 @@ class MonitorMixin:
         self._activity_pause_reason: str | None = None
         self._pending_retry: bool = False
 
-        # Watcher
-        self._watcher = FolderWatcher(
-            self.monitor_config,
-            on_batch_ready=self._on_watcher_batch_ready,
-        )
-        if hasattr(self, "watcher_status"):
-            self.watcher_status.set_inactive("Monitor disabled")
-        if hasattr(self, "file_watcher_check"):
-            self.file_watcher_check.toggled.connect(self._on_file_watcher_toggled)
-        if hasattr(self, "folder_list"):
-            self.folder_list.folder_added.connect(self._on_monitor_folder_changed)
-            self.folder_list.folder_removed.connect(self._on_monitor_folder_changed)
+        # Heavy backends (watchdog, network monitor, runner state) are created on demand
+        # when monitoring is enabled or a run/watch starts.
+        self._watcher: FolderWatcher | None = None
+        self._network_monitor: NetworkMonitor | None = None
+        self._activity_monitor: ActivityMonitor | None = None
 
         # Scheduler timer
         self._scheduler_timer = QTimer(self)
@@ -79,11 +70,6 @@ class MonitorMixin:
         self._scheduler_timer.timeout.connect(self._on_scheduler_tick)
 
         # Network check timer
-        self._network_monitor = NetworkMonitor(
-            self.monitor_config.network_policy,
-            self.monitor_config.allowed_ssids,
-            server_url=getattr(getattr(self, "app_config", None), "server_url", ""),
-        )
         self._network_timer = QTimer(self)
         self._network_timer.setInterval(60_000)  # 60 seconds
         self._network_timer.timeout.connect(self._on_network_tick)
@@ -106,7 +92,26 @@ class MonitorMixin:
         # widgets or runner state.
         self._monitor_signals.run_requested.connect(self._start_run)
 
-        # Connect buttons
+        if getattr(self, "_is_monitor_tab_built", lambda: True)():
+            self._connect_monitor_widget_signals()
+            if hasattr(self, "watcher_status"):
+                self.watcher_status.set_inactive("Monitor disabled")
+
+        # Start monitoring activation after the initial window show when enabled.
+        if self.monitor_config.monitor_enabled:
+            QTimer.singleShot(0, self._configure_monitor_activation)
+        else:
+            self._configure_monitor_activation()
+
+    def _connect_monitor_widget_signals(self) -> None:
+        if getattr(self, "_monitor_widget_signals_connected", False):
+            return
+        self._monitor_widget_signals_connected = True
+        if hasattr(self, "file_watcher_check"):
+            self.file_watcher_check.toggled.connect(self._on_file_watcher_toggled)
+        if hasattr(self, "folder_list"):
+            self.folder_list.folder_added.connect(self._on_monitor_folder_changed)
+            self.folder_list.folder_removed.connect(self._on_monitor_folder_changed)
         if hasattr(self, "btn_monitor_run"):
             self.btn_monitor_run.clicked.connect(self._on_run_now)
         if hasattr(self, "btn_monitor_full"):
@@ -116,11 +121,30 @@ class MonitorMixin:
         if hasattr(self, "btn_monitor_cancel"):
             self.btn_monitor_cancel.clicked.connect(self._on_cancel)
 
-        # Start monitoring activation after the initial window show when enabled.
-        if self.monitor_config.monitor_enabled:
-            QTimer.singleShot(0, self._configure_monitor_activation)
-        else:
-            self._configure_monitor_activation()
+    def _ensure_monitor_backends(self) -> None:
+        if getattr(self, "monitor_state", None) is None:
+            from core.monitor_state import MonitorStateStore
+
+            self.monitor_state = MonitorStateStore.load(self._monitor_profile_name())
+        if getattr(self, "_monitor_runner_state", None) is None:
+            from core.folder_runner import RunnerState
+
+            self._monitor_runner_state = RunnerState()
+        if getattr(self, "_watcher", None) is None:
+            from core.folder_watcher import FolderWatcher
+
+            self._watcher = FolderWatcher(
+                self.monitor_config,
+                on_batch_ready=self._on_watcher_batch_ready,
+            )
+        if getattr(self, "_network_monitor", None) is None:
+            from core.network_awareness import NetworkMonitor
+
+            self._network_monitor = NetworkMonitor(
+                self.monitor_config.network_policy,
+                self.monitor_config.allowed_ssids,
+                server_url=getattr(getattr(self, "app_config", None), "server_url", ""),
+            )
 
     def _monitor_profile_name(self) -> str:
         """Active profile name used for monitor config/state persistence."""
@@ -129,10 +153,14 @@ class MonitorMixin:
 
     def _load_monitor_config(self) -> MonitorConfig:
         """Load monitor config from saved state or defaults."""
+        from core.monitor_config import MonitorConfigStore
+
         return MonitorConfigStore.load(self._monitor_profile_name())
 
     def _save_monitor_config(self) -> None:
         """Persist monitor config."""
+        from core.monitor_config import MonitorConfigStore
+
         MonitorConfigStore.save(self.monitor_config, self._monitor_profile_name())
 
     def _start_watcher(self) -> None:
@@ -146,18 +174,25 @@ class MonitorMixin:
         if not self.monitor_config.folders:
             self._set_watcher_inactive("No folders configured")
             return
+        self._ensure_monitor_backends()
+        assert self._watcher is not None
         try:
             self._watcher.start()
-            if hasattr(self, "watcher_status") and self._watcher.running:
+            if self._is_monitor_tab_ui_built() and self._watcher.running:
                 self.watcher_status.set_active(len(self.monitor_config.folders))
-            elif hasattr(self, "watcher_status"):
+            elif self._is_monitor_tab_ui_built():
                 self.watcher_status.set_inactive("No folders configured")
         except Exception as e:
-            if hasattr(self, "watcher_status"):
+            if self._is_monitor_tab_ui_built():
                 self.watcher_status.set_error(f"Watcher error: {e}")
 
+    def _is_monitor_tab_ui_built(self) -> bool:
+        return getattr(self, "_is_monitor_tab_built", lambda: True)() and hasattr(
+            self, "watcher_status"
+        )
+
     def _set_watcher_inactive(self, reason: str) -> None:
-        if hasattr(self, "watcher_status"):
+        if self._is_monitor_tab_ui_built():
             self.watcher_status.set_inactive(reason)
 
     def _refresh_watcher_status(self) -> None:
@@ -187,7 +222,7 @@ class MonitorMixin:
 
     def _configure_monitor_activation(self) -> None:
         """Apply the master monitor switch to background services."""
-        if hasattr(self, "_watcher") and self._watcher.running:
+        if getattr(self, "_watcher", None) is not None and self._watcher.running:
             self._watcher.stop()
         if hasattr(self, "_activity_monitor") and self._activity_monitor:
             self._activity_monitor.stop()
@@ -197,6 +232,9 @@ class MonitorMixin:
             self._sync_auto_pause_state()
 
         if self.monitor_config.monitor_enabled:
+            from core.activity_monitor import ActivityMonitor
+
+            self._ensure_monitor_backends()
             self._start_watcher()
             self._start_scheduler()
             self._start_network_monitor()
@@ -216,7 +254,7 @@ class MonitorMixin:
             if hasattr(self, "_retry_timer"):
                 self._retry_timer.stop()
             self._pending_retry = False
-            if hasattr(self, "_watcher"):
+            if getattr(self, "_watcher", None) is not None:
                 self._watcher.stop()
             self._set_watcher_inactive("Monitor disabled")
 
@@ -260,6 +298,11 @@ class MonitorMixin:
         # Queue files by folder
         from collections import defaultdict
 
+        from core.folder_filters import is_within_folder
+        from core.monitor_state import MonitorStateStore
+
+        self._ensure_monitor_backends()
+        assert self.monitor_state is not None
         by_folder: defaultdict[str, list[str]] = defaultdict(list)
         for f in files:
             # Find which watched folder this file belongs to (boundary-safe:
@@ -290,6 +333,8 @@ class MonitorMixin:
         compares it against a persisted "last handled" marker so that every
         occurrence fires exactly once, even across restarts.
         """
+        self._ensure_monitor_backends()
+        assert self._monitor_runner_state is not None
         if self._monitor_runner_state.get_running():
             return
         if self._auto_pause_reason:
@@ -331,6 +376,8 @@ class MonitorMixin:
 
     def _mark_triggered(self, kind: str, occurrence: datetime) -> None:
         """Persist that this occurrence has been handled."""
+        from core.monitor_state import MonitorStateStore
+
         stamp = occurrence.astimezone(UTC).isoformat()
         with self._state_lock:
             if kind == "weekly":
@@ -409,7 +456,8 @@ class MonitorMixin:
 
     def _on_network_tick(self) -> None:
         """Check network status off the GUI thread to avoid UI stalls."""
-        if not hasattr(self, "_network_monitor"):
+        self._ensure_monitor_backends()
+        if not getattr(self, "_network_monitor", None):
             return
 
         def _check_task():
@@ -432,6 +480,8 @@ class MonitorMixin:
 
     def _on_network_status_checked(self, status: NetworkStatus) -> None:
         """Process network status result on the main GUI thread."""
+        from core.network_awareness import NetworkStatus
+
         if status == NetworkStatus.ALLOWED:
             if getattr(self, "_network_pause_reason", None):
                 self._network_pause_reason = None
@@ -592,6 +642,8 @@ class MonitorMixin:
 
     def _start_run(self, full_rescan: bool = False, trigger: str = "manual") -> None:
         """Start a batch upload run across all folders."""
+        self._ensure_monitor_backends()
+        assert self._monitor_runner_state is not None
         if self._monitor_runner_state.get_running():
             return
         if hasattr(self, "_retry_timer"):
@@ -668,6 +720,8 @@ class MonitorMixin:
         if not server_url and hasattr(self, "app_config"):
             server_url = self.app_config.server_url or ""
         if not api_key and hasattr(self, "app_config"):
+            from core.config_manager import get_secret_with_fallback
+
             api_key = get_secret_with_fallback(
                 profile_name=self._monitor_profile_name(),
                 key="api_key",
@@ -685,6 +739,9 @@ class MonitorMixin:
     ) -> None:
         """Thread target: upload all folders with parallelism."""
         from concurrent.futures import ThreadPoolExecutor, as_completed
+
+        from core.folder_runner import UploadResult
+        from core.monitor_state import MonitorStateStore
 
         state = self.monitor_state
         cfg = self.monitor_config
@@ -849,6 +906,12 @@ class MonitorMixin:
         client_timeout_minutes: int = 60,
     ) -> UploadResult:
         """Run upload for a single folder."""
+        from core.folder_runner import (
+            UploadResult,
+            count_pending_files,
+            run_folder_upload,
+        )
+
         if rs.cancel_event.is_set():
             result = UploadResult()
             result.success = False
@@ -969,14 +1032,15 @@ class MonitorMixin:
 
     def shutdown_monitor(self) -> None:
         """Clean shutdown of the monitor subsystem."""
-        self._monitor_runner_state.cancel_event.set()
-        self._monitor_runner_state.pause_event.set()
+        if getattr(self, "_monitor_runner_state", None) is not None:
+            self._monitor_runner_state.cancel_event.set()
+            self._monitor_runner_state.pause_event.set()
         self._scheduler_timer.stop()
         self._network_timer.stop()
         if hasattr(self, "_retry_timer"):
             self._retry_timer.stop()
         self._pending_retry = False
-        if hasattr(self, "_watcher"):
+        if getattr(self, "_watcher", None) is not None:
             self._watcher.stop()
         if hasattr(self, "_activity_monitor") and self._activity_monitor:
             self._activity_monitor.stop()
@@ -985,5 +1049,8 @@ class MonitorMixin:
             self._monitor_thread.join(timeout=10)
         if hasattr(self, "tray_manager"):
             self.tray_manager.shutdown()
-        with self._state_lock:
-            MonitorStateStore.save(self.monitor_state, self._monitor_profile_name())
+        if getattr(self, "monitor_state", None) is not None:
+            from core.monitor_state import MonitorStateStore
+
+            with self._state_lock:
+                MonitorStateStore.save(self.monitor_state, self._monitor_profile_name())

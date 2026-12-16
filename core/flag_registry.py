@@ -8,12 +8,17 @@ SERVER_REQUIRED_TABS, SERVERLESS_TABS.
 
 from __future__ import annotations
 
-import tomllib
+import hashlib
+import json
+import os
+import sys
+import tempfile
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Literal
 
 _FLAGS_TOML = Path(__file__).resolve().parent / "flags.toml"
+_CACHE_FORMAT_VERSION = 1
 
 AdvancedFlagKind = Literal[
     "bool",
@@ -174,7 +179,171 @@ class Registry:
         return flag_name.lstrip("-") in self._allowed_flags.get(tab_key, frozenset())
 
 
-def _load_registry(path: Path = _FLAGS_TOML) -> Registry:
+def _default_flag_cache_path(toml_path: Path) -> Path:
+    cfg_env = os.environ.get("IMMICH_GO_GUI_CONFIG", "").strip()
+    if cfg_env:
+        base = Path(cfg_env).expanduser().parent / "cache"
+    elif sys.platform == "win32":
+        local = os.environ.get("LOCALAPPDATA") or str(Path.home() / "AppData" / "Local")
+        base = Path(local) / "ImmichGoGUI" / "Cache"
+    elif sys.platform == "darwin":
+        base = Path.home() / "Library" / "Caches" / "ImmichGoGUI"
+    else:
+        xdg = os.environ.get("XDG_CACHE_HOME") or str(Path.home() / ".cache")
+        base = Path(xdg) / "immich-go-gui"
+    digest = hashlib.sha256(str(toml_path).encode("utf-8")).hexdigest()[:12]
+    return base / f"flags_registry_v{_CACHE_FORMAT_VERSION}_{digest}.json"
+
+
+def _registry_from_payload(payload: dict[str, Any]) -> Registry:
+    tabs: dict[str, TabDef] = {}
+    for key, t in payload["tabs"].items():
+        tabs[key] = TabDef(
+            key=key,
+            command=tuple(t["command"]),
+            section=t["section"],
+            server_required=bool(t["server_required"]),
+            serverless=bool(t["serverless"]),
+        )
+
+    flags: dict[str, tuple[FlagDef, ...]] = {}
+    for tab_key, entries in payload["flags"].items():
+        flags[tab_key] = tuple(
+            FlagDef(
+                key=e["key"],
+                flag=e["flag"],
+                label=e["label"],
+                kind=e["kind"],
+                mode=e["mode"],
+                default=e["default"],
+                options=tuple(e["options"]),
+                placeholder=e["placeholder"],
+                hint=e["hint"],
+                secret_env=e["secret_env"],
+                allow_empty=bool(e["allow_empty"]),
+                hidden=bool(e["hidden"]),
+                min_val=e["min_val"],
+                max_val=e["max_val"],
+                warn_values={k: v for k, v in e["warn_values"]},
+            )
+            for e in entries
+        )
+
+    return Registry(tabs=tabs, flags=flags, secrets=payload["secrets"])
+
+
+def _registry_to_payload(
+    registry: Registry, path: Path, mtime_ns: int, size: int
+) -> dict[str, Any]:
+    return {
+        "version": _CACHE_FORMAT_VERSION,
+        "source": str(path),
+        "mtime_ns": mtime_ns,
+        "size": size,
+        "tabs": {
+            key: {
+                "command": list(t.command),
+                "section": t.section,
+                "server_required": t.server_required,
+                "serverless": t.serverless,
+            }
+            for key, t in registry.tabs.items()
+        },
+        "flags": {
+            tab_key: [
+                {
+                    "key": d.key,
+                    "flag": d.flag,
+                    "label": d.label,
+                    "kind": d.kind,
+                    "mode": d.mode,
+                    "default": d.default,
+                    "options": list(d.options),
+                    "placeholder": d.placeholder,
+                    "hint": d.hint,
+                    "secret_env": d.secret_env,
+                    "allow_empty": d.allow_empty,
+                    "hidden": d.hidden,
+                    "min_val": d.min_val,
+                    "max_val": d.max_val,
+                    "warn_values": [[k, v] for k, v in d.warn_values.items()],
+                }
+                for d in defs
+            ]
+            for tab_key, defs in registry.flags.items()
+        },
+        "secrets": registry.secrets,
+    }
+
+
+def _try_load_cached_registry(
+    path: Path, mtime_ns: int, size: int, cache_path: Path
+) -> Registry | None:
+    try:
+        raw = json.loads(cache_path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError, TypeError, ValueError):
+        return None
+    if not isinstance(raw, dict):
+        return None
+    if (
+        raw.get("version") != _CACHE_FORMAT_VERSION
+        or raw.get("source") != str(path)
+        or raw.get("mtime_ns") != mtime_ns
+        or raw.get("size") != size
+    ):
+        return None
+    try:
+        return _registry_from_payload(raw)
+    except (KeyError, TypeError, ValueError):
+        return None
+
+
+def _write_cached_registry(
+    registry: Registry, path: Path, mtime_ns: int, size: int, cache_path: Path
+) -> None:
+    tmp_path: Path | None = None
+    try:
+        cache_path.parent.mkdir(parents=True, exist_ok=True)
+        payload = json.dumps(
+            _registry_to_payload(registry, path, mtime_ns, size),
+            separators=(",", ":"),
+        )
+        fd, tmp_name = tempfile.mkstemp(
+            dir=cache_path.parent,
+            prefix=f".{cache_path.name}.",
+            suffix=".tmp",
+        )
+        tmp_path = Path(tmp_name)
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            f.write(payload)
+        os.replace(tmp_path, cache_path)
+    except OSError:
+        if tmp_path is not None:
+            try:
+                tmp_path.unlink(missing_ok=True)
+            except OSError:
+                pass
+
+
+def _load_registry(
+    path: Path = _FLAGS_TOML, *, cache_path: Path | None = None
+) -> Registry:
+    try:
+        st = path.stat()
+        mtime_ns, size = st.st_mtime_ns, st.st_size
+    except OSError:
+        mtime_ns, size = None, None
+
+    resolved_cache = (
+        cache_path if cache_path is not None else _default_flag_cache_path(path)
+    )
+    if mtime_ns is not None and size is not None:
+        cached = _try_load_cached_registry(path, mtime_ns, size, resolved_cache)
+        if cached is not None:
+            return cached
+
+    import tomllib
+
     with path.open("rb") as f:
         raw = tomllib.load(f)
 
@@ -226,7 +395,10 @@ def _load_registry(path: Path = _FLAGS_TOML) -> Registry:
         flags[tab_key] = tuple(defs)
 
     secrets = raw.get("secrets", {})
-    return Registry(tabs=tabs, flags=flags, secrets=secrets)
+    registry = Registry(tabs=tabs, flags=flags, secrets=secrets)
+    if mtime_ns is not None and size is not None:
+        _write_cached_registry(registry, path, mtime_ns, size, resolved_cache)
+    return registry
 
 
 # Module-level singleton — loaded once at import.

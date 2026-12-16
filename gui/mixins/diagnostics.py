@@ -1,5 +1,3 @@
-import tomllib
-import zipfile
 from pathlib import Path
 
 from PySide6.QtCore import QUrl
@@ -19,6 +17,8 @@ from core.version import get_app_version as _gui_version
 
 def _redact_diagnostics_toml(text: str) -> str:
     """Return TOML text with secret-like values redacted for diagnostics export."""
+    import tomllib
+
     try:
         data = tomllib.loads(text)
     except Exception:
@@ -78,6 +78,8 @@ class DiagnosticsMixin:
         meta_path = Path(METADATA_PATH)
 
         try:
+            import zipfile
+
             with zipfile.ZipFile(dest, "w", compression=zipfile.ZIP_DEFLATED) as zf:
                 summary = [
                     f"gui_version={_gui_version()}",

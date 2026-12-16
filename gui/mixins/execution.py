@@ -7,12 +7,9 @@ from PySide6.QtWidgets import QMessageBox
 from core import (
     CommandPlan,
     build_plan_from_state,
-    create_lock,
     get_binary_path,
     load_binary_metadata,
-    release_lock,
 )
-from core.terminal_launcher import launch_external_terminal
 
 
 class ExecutionMixin:
@@ -82,6 +79,9 @@ class ExecutionMixin:
         summary = f"{plan.tab_key}"
         if plan.argv:
             summary = " ".join(plan.argv[:3])
+
+        from core import create_lock, release_lock
+        from core.terminal_launcher import launch_external_terminal
 
         lock_path = create_lock(
             tab_key=plan.tab_key,
