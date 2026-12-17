@@ -8,6 +8,7 @@ from pathlib import Path
 
 from PySide6.QtGui import QAction, QIcon
 from PySide6.QtWidgets import QApplication, QMenu, QSystemTrayIcon
+from shiboken6 import isValid
 
 
 class TrayManager:
@@ -18,6 +19,7 @@ class TrayManager:
         self._app_icon_path = app_icon_path
         self._fallback_icon_path = fallback_icon_path
         self._icon_style = "colorful"
+        self._is_shutdown = False
         self._app_icon = self._resolve_icon(app_icon_path, fallback_icon_path)
         self._applied_tray_icon_key: tuple[str, str | None] | None = (
             ("colorful", None)
@@ -121,8 +123,12 @@ class TrayManager:
     ) -> None:
         """Update tray icon to colorful or themed monochrome mode."""
         self._icon_style = style
-        if hasattr(self, "_style_actions") and style in self._style_actions:
-            self._style_actions[style].setChecked(True)
+        if getattr(self, "_is_shutdown", False) or not isValid(self._tray):
+            return
+        style_actions = getattr(self, "_style_actions", {})
+        action = style_actions.get(style)
+        if action is not None and isValid(action):
+            action.setChecked(True)
         if style == "colorful":
             key: tuple[str, str | None] = ("colorful", None)
             if getattr(self, "_applied_tray_icon_key", None) == key:
@@ -166,7 +172,10 @@ class TrayManager:
 
     def set_status(self, text: str) -> None:
         """Update tray tooltip and status menu item."""
-        self._status_action.setText(f"Status: {text}")
+        if getattr(self, "_is_shutdown", False) or not isValid(self._tray):
+            return
+        if isValid(self._status_action):
+            self._status_action.setText(f"Status: {text}")
         self._tray.setToolTip(f"Immich-Go GUI — {text}")
 
     def set_minimize_to_tray(self, enabled: bool) -> None:
@@ -207,6 +216,13 @@ class TrayManager:
 
     def shutdown(self) -> None:
         """Clean up the tray icon."""
-        self._tray.hide()
-        if self._tray.contextMenu():
-            self._tray.contextMenu().deleteLater()
+        self._is_shutdown = True
+        if hasattr(self, "_style_actions"):
+            self._style_actions.clear()
+        if isValid(self._tray):
+            self._tray.hide()
+            menu = self._tray.contextMenu()
+            if menu is not None:
+                self._tray.setContextMenu(None)
+                if isValid(menu):
+                    menu.deleteLater()
