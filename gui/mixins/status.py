@@ -50,6 +50,9 @@ class StatusMixin:
     def _reset_conn_test_state(self):
         self._last_conn_test_ok = None
         self._conn_test_gen = getattr(self, "_conn_test_gen", 0) + 1
+        debounce = getattr(self, "_conn_test_debounce", None)
+        if debounce is not None:
+            debounce.stop()
         self._schedule_status_update()
 
     def _schedule_status_update(self):

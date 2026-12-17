@@ -1,4 +1,4 @@
-from PySide6.QtWidgets import QMessageBox
+from PySide6.QtWidgets import QLineEdit, QMessageBox
 
 from core.profile_manager import (
     active_profile_name,
@@ -151,3 +151,46 @@ def test_profile_switch_both_tracks_dirty_single_prompt(gui, monkeypatch):
     gui.switch_profile("work")
     assert len(prompts) == 1
     assert saved["n"] == 1
+
+
+def test_profile_switch_resets_password_visibility_and_conn_state(
+    gui, tmp_path, monkeypatch
+):
+    cfg_dir = tmp_path / "cfg"
+    monkeypatch.setenv("IMMICH_GO_GUI_CONFIG", str(cfg_dir / "config.toml"))
+    monkeypatch.setenv("IMMICH_GO_GUI_HEADLESS", "1")
+    monkeypatch.setattr(gui, "_probe_keyring", lambda: False)
+    create_profile("work")
+
+    gui.load_configuration()
+    # Switch to Upload task tab where server-required status displays "Connected".
+    gui.stacked_widget.setCurrentIndex(1)
+
+    # Simulate revealed secrets and a passing connection test on profile A.
+    for edit in (gui.api_key_edit, gui.admin_api_key_edit):
+        toggle_action = next(
+            act for act in edit.actions() if getattr(act, "icon_name", None) == "eye"
+        )
+        toggle_action.trigger()
+        assert edit.echoMode() == QLineEdit.EchoMode.Normal
+        assert toggle_action.icon_name == "eye-off"
+
+    gui._last_conn_test_ok = True
+    prev_gen = getattr(gui, "_conn_test_gen", 0)
+    gui.update_status()
+    assert gui.status_card.txt_s.text() == "Server: Connected"
+
+    # Switch to profile B -> secrets re-mask and cached connection state clears.
+    gui._mark_configuration_clean()
+    gui._mark_server_details_clean()
+    gui.switch_profile("work")
+
+    for edit in (gui.api_key_edit, gui.admin_api_key_edit):
+        assert edit.echoMode() == QLineEdit.EchoMode.Password
+        toggle_actions = [act for act in edit.actions() if hasattr(act, "icon_name")]
+        assert any(act.icon_name == "eye" for act in toggle_actions)
+        assert not any(act.icon_name == "eye-off" for act in toggle_actions)
+
+    assert gui._last_conn_test_ok is None
+    assert getattr(gui, "_conn_test_gen", 0) > prev_gen
+    assert gui.status_card.txt_s.text() != "Server: Connected"

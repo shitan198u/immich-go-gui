@@ -153,3 +153,17 @@ def test_verify_release_completeness_rejects_unexpected_extra_asset() -> None:
     )
     errors = verify_release_completeness("1.6.0", assets, checksum_texts)
     assert any("unexpected extra asset" in err.lower() for err in errors)
+
+
+def test_verify_release_completeness_rejects_duplicate_macos_dmg() -> None:
+    assets, checksum_texts = _sample_release_data("1.6.0")
+    assets.append(
+        {
+            "name": "Immich-Go-GUI-1.6.0-macOS-x86_64.dmg",
+            "size": 1024,
+            "state": "uploaded",
+            "digest": "sha256:" + ("e" * 64),
+        }
+    )
+    errors = verify_release_completeness("1.6.0", assets, checksum_texts)
+    assert any("multiple macos deliverables" in err.lower() for err in errors)
