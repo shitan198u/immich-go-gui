@@ -168,6 +168,7 @@ class FolderWatcher:
         self._queue.set_callback(on_batch_ready)
         self._observer = None
         self._watched_folders: dict[str, WatchedFolder] = {}
+        self._skipped_folders: list[str] = []
         self._running = False
         self._lock = threading.Lock()
 
@@ -175,6 +176,16 @@ class FolderWatcher:
     def running(self) -> bool:
         with self._lock:
             return self._running
+
+    @property
+    def watched_count(self) -> int:
+        with self._lock:
+            return len(self._watched_folders)
+
+    @property
+    def skipped_folders(self) -> list[str]:
+        with self._lock:
+            return list(self._skipped_folders)
 
     def start(self) -> None:
         """Start watching all configured folders."""
@@ -194,6 +205,7 @@ class FolderWatcher:
                 return
 
             self._watched_folders.clear()
+            self._skipped_folders.clear()
             for folder_path in self.config.folders:
                 resolved = str(Path(folder_path).resolve())
                 if os.path.isdir(resolved):
@@ -202,6 +214,7 @@ class FolderWatcher:
                         resolved, filter_rules
                     )
                 else:
+                    self._skipped_folders.append(folder_path)
                     _log.warning("Watch folder does not exist: %s", folder_path)
 
             if not self._watched_folders:

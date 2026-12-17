@@ -242,7 +242,7 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Verify All 10 Assets and Publish Release
+      - name: Verify All 11 Assets and Publish Release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GH_REPO: ${{ github.repository }}
@@ -263,7 +263,7 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Verify All 10 Assets and Publish Prerelease
+      - name: Verify All 11 Assets and Publish Prerelease
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GH_REPO: ${{ github.repository }}

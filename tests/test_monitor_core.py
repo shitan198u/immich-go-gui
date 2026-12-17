@@ -1268,3 +1268,32 @@ def test_monitor_state_store_save_uses_shared_atomic_writer(tmp_path, monkeypatc
     assert loaded.last_run_result == "success"
     key = str((tmp_path / "photos").resolve())
     assert loaded.folders[key].retry_count == 2
+
+
+def test_folder_watcher_reports_watched_and_skipped_counts(tmp_path, qapp):
+    from core.folder_watcher import FolderWatcher
+    from core.monitor_config import MonitorConfig
+    from gui.tabs.monitor_tab import WatcherStatusWidget
+
+    valid_dir = tmp_path / "valid"
+    valid_dir.mkdir()
+    missing_dir = tmp_path / "missing-or-ungranted"
+
+    cfg = MonitorConfig(
+        monitor_enabled=True,
+        file_watcher_enabled=True,
+        folders=[str(valid_dir), str(missing_dir)],
+    )
+    watcher = FolderWatcher(cfg, lambda _files: None)
+    watcher.start()
+    try:
+        assert watcher.running is True
+        assert watcher.watched_count == 1
+        assert watcher.skipped_folders == [str(missing_dir)]
+
+        status_widget = WatcherStatusWidget()
+        status_widget.set_active(watcher.watched_count, len(watcher.skipped_folders))
+        assert "1 folder(s)" in status_widget._status_text.text()
+        assert "1 inaccessible/skipped" in status_widget._status_text.text()
+    finally:
+        watcher.stop()

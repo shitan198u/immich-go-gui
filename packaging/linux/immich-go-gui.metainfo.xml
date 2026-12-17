@@ -41,5 +41,24 @@
   <provides>
     <binary>Immich-Go-GUI</binary>
   </provides>
+  <screenshots>
+    <screenshot type="default">
+      <caption>Configure the Immich server connection, keyring storage, and managed immich-go binary</caption>
+      <image>https://raw.githubusercontent.com/shitan198u/immich-go-gui/master/docs/assets/screenshot-1.png</image>
+    </screenshot>
+    <screenshot>
+      <caption>Select a folder or ZIP archive to upload and configure album and stacking options</caption>
+      <image>https://raw.githubusercontent.com/shitan198u/immich-go-gui/master/docs/assets/screenshot-2.png</image>
+    </screenshot>
+    <screenshot>
+      <caption>Preview the generated immich-go command before running it</caption>
+      <image>https://raw.githubusercontent.com/shitan198u/immich-go-gui/master/docs/assets/screenshot-3.png</image>
+    </screenshot>
+  </screenshots>
+  <releases>
+    <release version="1.6.0" date="2026-12-17">
+      <url type="details">https://github.com/shitan198u/immich-go-gui/releases/tag/v1.6.0</url>
+    </release>
+  </releases>
   <content_rating type="oars-1.1"/>
 </component>

@@ -25,6 +25,9 @@ trap cleanup_portable EXIT
 
 tar -xzf "$TARBALL" -C "$PORTABLE_DIR"
 test -x "$PORTABLE_DIR/Immich-Go-GUI"
+test -x "$PORTABLE_DIR/usr/bin/Immich-Go-GUI"
+test -f "$PORTABLE_DIR/usr/lib/libxkbcommon-x11.so.0"
+test -f "$PORTABLE_DIR/usr/lib/libxcb-cursor.so.0"
 QT_QPA_PLATFORM=offscreen "$PORTABLE_DIR/Immich-Go-GUI" --self-test
 IMMICH_GO_GUI_HEADLESS=1 xvfb-run -a "$PORTABLE_DIR/Immich-Go-GUI" \
   --smoke-test-gui --smoke-screenshot "$SHOT_ABS_DIR/linux-portable.png"
@@ -41,6 +44,36 @@ IMMICH_GO_GUI_HEADLESS=1 xvfb-run -a "./$APPIMAGE" --appimage-extract-and-run \
   --smoke-test-gui --smoke-screenshot "$SHOT_ABS_DIR/linux-appimage.png"
 test -s "$SHOT_ABS_DIR/linux-appimage.png"
 IMMICH_GO_GUI_HEADLESS=1 xvfb-run -a "./$APPIMAGE" --appimage-extract-and-run --smoke-test-terminal
+
+echo "=== 3b. Flatpak bundle installation & runtime smoke tests (.flatpak) ==="
+FLATPAK_FILE="Immich-Go-GUI-$VERSION-Linux-x86_64.flatpak"
+test -s "$FLATPAK_FILE"
+FLATPAK_ID="io.github.shitan198u.immich-go-gui"
+if flatpak info --user "$FLATPAK_ID" >/dev/null 2>&1; then
+  echo "ERROR: $FLATPAK_ID is already installed for --user; refusing to overwrite or uninstall an existing installation." >&2
+  exit 1
+fi
+FLATPAK_OWNED=0
+cleanup_flatpak() {
+  if [ "$FLATPAK_OWNED" -eq 1 ]; then
+    FLATPAK_OWNED=0
+    flatpak uninstall --user -y --noninteractive "$FLATPAK_ID"
+  fi
+}
+flatpak install --user -y --noninteractive "$FLATPAK_FILE"
+FLATPAK_OWNED=1
+trap cleanup_flatpak EXIT
+flatpak info --user "$FLATPAK_ID" >/dev/null
+QT_QPA_PLATFORM=offscreen xvfb-run -a -s "-screen 0 1280x900x24" flatpak run "$FLATPAK_ID" --self-test
+IMMICH_GO_GUI_HEADLESS=1 xvfb-run -a -s "-screen 0 1280x900x24" flatpak run \
+  --filesystem="$SHOT_ABS_DIR" \
+  "$FLATPAK_ID" --smoke-test-gui --smoke-screenshot "$SHOT_ABS_DIR/linux-flatpak.png"
+test -s "$SHOT_ABS_DIR/linux-flatpak.png"
+IMMICH_GO_GUI_HEADLESS=1 xvfb-run -a -s "-screen 0 1280x900x24" flatpak run \
+  --env=LIBGL_ALWAYS_SOFTWARE=1 \
+  "$FLATPAK_ID" --smoke-test-terminal
+cleanup_flatpak
+trap - EXIT
 
 if ! command -v docker >/dev/null 2>&1; then
   echo "ERROR: docker is required to test .deb and .rpm installation in clean containers" >&2

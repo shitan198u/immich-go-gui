@@ -39,10 +39,14 @@ from core.run_engine import prepare_pty_environment
 
 
 def create_sample_png(dest_dir: Path, filename: str = "e2e_sample.png") -> Path:
-    """Create a minimal valid 8x8 RGB PNG file using only the Python stdlib."""
+    """Create a minimal valid 8x8 RGB PNG file using only the Python stdlib.
+
+    Uses fresh random RGB pixels per call so sequential E2E runs against a
+    shared Immich server are not silently deduplicated by asset checksum.
+    """
     dest_dir.mkdir(parents=True, exist_ok=True)
     width, height = 8, 8
-    raw_rows = b"".join(b"\x00" + (b"\x20\x90\xd0" * width) for _ in range(height))
+    raw_rows = b"".join(b"\x00" + os.urandom(width * 3) for _ in range(height))
 
     def _chunk(tag: bytes, data: bytes) -> bytes:
         crc = zlib.crc32(tag + data) & 0xFFFFFFFF
@@ -296,7 +300,10 @@ def run_real_e2e_smoke(
         if media_dir is None:
             media_dir = Path(tempfile.mkdtemp(prefix="immich-e2e-media-"))
             created_temp_media = True
-            create_sample_png(media_dir / "E2EAlbum", "e2e_sample.png")
+            create_sample_png(
+                media_dir / "E2EAlbum",
+                f"e2e_sample_{os.urandom(4).hex()}.png",
+            )
         elif not media_dir.is_dir() or not any(
             p.is_file() for p in media_dir.rglob("*")
         ):

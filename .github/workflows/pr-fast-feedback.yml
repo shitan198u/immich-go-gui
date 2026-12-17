@@ -95,7 +95,11 @@ jobs:
 
           # Trigger compiled Nuitka + packaged container smoke tests explicitly on release-please PRs,
           # verify-build label, or changes to entrypoint, core/, gui/, packaging, assets, or build workflows.
+<<<<<<< HEAD
           COMPILED_FILES=$(echo "$CHANGED_FILES" | grep -E '^(app\.py|theme\.py|pyproject\.toml|uv\.lock|core/|gui/|crates/|packaging/|assets/|scripts/(verify_packaged_linux\.sh|collect_appimage_libs\.py|e2e/)|\.github/actions/build-and-verify/|\.github/workflows/(release|pr-fast-feedback)\.yml)' || true)
+=======
+          COMPILED_FILES=$(echo "$CHANGED_FILES" | grep -E '^(app\.py|theme\.py|pyproject\.toml|uv\.lock|core/|gui/|packaging/|assets/|scripts/(build_flatpak\.sh|verify_packaged_linux\.sh|collect_appimage_libs\.py|e2e/)|\.github/actions/build-and-verify/|\.github/workflows/(release|pr-fast-feedback)\.yml)' || true)
+>>>>>>> 35d3904 (feat(packaging): build and verify official Flatpak bundle)
 
           if [[ "$HAS_VERIFY_LABEL" == "true" ]] || [[ "$IS_RELEASE_PR" == "true" ]] || [[ -n "$COMPILED_FILES" ]]; then
             echo "🏗️ Compiled & packaged build smoke verification required"

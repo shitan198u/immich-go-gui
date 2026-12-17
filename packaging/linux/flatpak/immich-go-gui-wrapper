@@ -1,0 +1,11 @@
+#!/bin/sh
+set -eu
+
+HERE="/app/opt/immich-go-gui"
+if [ "${LD_LIBRARY_PATH+set}" = "set" ]; then
+  export IMMICH_GO_GUI_ORIG_LD_LIBRARY_PATH="$LD_LIBRARY_PATH"
+else
+  export IMMICH_GO_GUI_UNSET_LD_LIBRARY_PATH=1
+fi
+export LD_LIBRARY_PATH="${HERE}/usr/lib${LD_LIBRARY_PATH:+:${LD_LIBRARY_PATH}}"
+exec "${HERE}/usr/bin/Immich-Go-GUI" "$@"

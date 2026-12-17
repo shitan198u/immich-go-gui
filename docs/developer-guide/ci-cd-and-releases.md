@@ -17,7 +17,7 @@ Pull requests go directly to `master`. Use **squash merge** when appropriate to 
 | PR Fast Feedback | `.github/workflows/pr-fast-feedback.yml` | PR to `master` | Per-OS consolidated unit tests & conditional compiled/packaged smoke (`verify`, `verify-macos`), version/test-count sync, security audit |
 | CodeQL | `.github/workflows/codeql.yml` | Push/PR/schedule | Python security scanning |
 | Release Please | `.github/workflows/release-please.yml` | Push to `master` | Automated version bump PR |
-| Release Build | `.github/workflows/release.yml` | Tag `v[0-9]*` or manual | Pytest gate, Draft creation (`isDraft` guarded), parallel OS builds/verification, 10-asset + SHA-256 completeness gate (`production-release` approval for `v*` push tags), and atomic publish |
+| Release Build | `.github/workflows/release.yml` | Tag `v[0-9]*` or manual | Pytest gate, Draft creation (`isDraft` guarded), parallel OS builds/verification, 11-asset + SHA-256 completeness gate (`production-release` approval for `v*` push tags), and atomic publish |
 | Manual Prerelease | `.github/workflows/manual-prerelease.yml` | Manual dispatch | Pre-release builds (ignores non-`vX.Y.Z` tags such as `test-*` when computing baseline) |
 | Docs | `.github/workflows/docs.yml` | Tag `v[0-9]*` or manual | MkDocs build, link check, GitHub Pages deploy |
 
@@ -28,7 +28,7 @@ Configuration files:
 - `.github/release-please-config.json`
 - `.github/.release-please-manifest.json`
 
-When merging to `master`, Release Please opens a version bump PR (`release-please--*`). On merge (requiring `secrets.RELEASE_PLEASE_TOKEN` PAT — workflow fails fast if missing instead of falling back to `GITHUB_TOKEN`), it pushes the `v[0-9]*` git tag (`force-tag-creation: true`) and opens a **Draft** GitHub Release (`draft: true`). `release.yml` prepares the Draft release (rejecting manual `workflow_dispatch` on non-prerelease `v*` tags, isolating manual branch dispatches under `test-{VERSION}-r{RUN_ID}`, and refusing to modify or overwrite already-published releases where `isDraft != true`), compiles and uploads all 3 platforms independently (`fail-fast: false`), verifies all **10 expected assets** (`7` deliverables + `3` `SHA256SUMS.txt` manifests) plus required `sha256:` digests via `scripts/verify_release_assets.py`, and waits for `production-release` environment approval before running `gh release edit --draft=false --latest`.
+When merging to `master`, Release Please opens a version bump PR (`release-please--*`). On merge (requiring `secrets.RELEASE_PLEASE_TOKEN` PAT — workflow fails fast if missing instead of falling back to `GITHUB_TOKEN`), it pushes the `v[0-9]*` git tag (`force-tag-creation: true`) and opens a **Draft** GitHub Release (`draft: true`). `release.yml` prepares the Draft release (rejecting manual `workflow_dispatch` on non-prerelease `v*` tags, isolating manual branch dispatches under `test-{VERSION}-r{RUN_ID}`, and refusing to modify or overwrite already-published releases where `isDraft != true`), compiles and uploads all 3 platforms independently (`fail-fast: false`), verifies all **11 expected assets** (`8` deliverables + `3` `SHA256SUMS.txt` manifests) plus required `sha256:` digests via `scripts/verify_release_assets.py`, and waits for `production-release` environment approval before running `gh release edit --draft=false --latest`.
 
 To recover an incomplete or failed `v*` production tag release, re-run the original tag-push workflow run once fixes are ready — never manually dispatch `workflow_dispatch` against a stable `v*` tag (both `prepare-release` and `scripts/verify_release_assets.py` reject non-prerelease `v*` tags for `--prerelease`).
 
@@ -44,7 +44,7 @@ Built with Nuitka (directives embedded at top of `app.py`):
 |----------|---------|
 | Windows | Setup `.exe`, portable `.exe` |
 | macOS | `.dmg` app bundle |
-| Linux | AppImage, `.deb`, `.rpm`, `.tar.gz` |
+| Linux | AppImage, `.deb`, `.rpm`, `.tar.gz`, `.flatpak` |
 
 ### Artifact Naming Convention
 
@@ -65,8 +65,10 @@ Examples:
 |----------|--------|
 | Windows | `packaging/windows/installer.iss` (Inno Setup) |
 | Linux DEB/RPM | `packaging/linux/nfpm.yaml` |
+| Linux Flatpak | `packaging/linux/flatpak/io.github.shitan198u.immich-go-gui.yml` |
 | Linux desktop entry | `packaging/linux/immich-go-gui.desktop` |
 
+| Linux Flatpak build | `scripts/build_flatpak.sh` |
 | Linux verification | `scripts/verify_packaged_linux.sh` |
 | Reusable build/verify action | `.github/actions/build-and-verify/action.yml` |
 
@@ -82,7 +84,7 @@ Examples:
 
 | Platform | Deliverables verified | Container / Installer checks |
 |----------|-----------------------|------------------------------|
-| **Linux** | Standalone `app.dist`, portable `.tar.gz`, `.AppImage`, `.deb`, `.rpm` | `scripts/verify_packaged_linux.sh` runs `--self-test`, `--smoke-test-gui --smoke-screenshot`, and `--smoke-test-terminal` on standalone, portable, and AppImage builds under `xvfb-run`, then runs `.AppImage` in a minimal `ubuntu:22.04` container (without host xcb/xkbcommon packages) alongside `.deb` in `ubuntu:24.04` and `.rpm` in `fedora:41` Docker containers concurrently under `Xvfb`. |
+| **Linux** | Standalone `app.dist`, portable `.tar.gz`, `.AppImage`, `.flatpak`, `.deb`, `.rpm` | `scripts/verify_packaged_linux.sh` runs `--self-test`, `--smoke-test-gui --smoke-screenshot`, and `--smoke-test-terminal` on standalone, portable, AppImage, and installed `.flatpak` builds under `xvfb-run`, then runs `.AppImage` in a minimal `ubuntu:22.04` container (without host xcb/xkbcommon packages) alongside `.deb` in `ubuntu:24.04` and `.rpm` in `fedora:41` Docker containers concurrently under `Xvfb`. |
 | **Windows** | Standalone `.exe`, portable `.zip`, Inno Setup installer | Runs `--self-test`, `--smoke-test-gui` (with `IMMICH_GO_GUI_SMOKE_SCREENSHOT`), and `--smoke-test-terminal` on standalone and portable builds; silently installs (`/VERYSILENT`), launches the installed binary, and verifies silent uninstall (`unins000.exe`). |
 | **macOS** | `.app` bundle, `.dmg` disk image | Validates `Info.plist` with `plutil`, runs `--self-test` and `--smoke-test-gui --smoke-screenshot` with `IMMICH_GO_GUI_HEADLESS=1`, mounts the `.dmg` via `hdiutil attach`, copies the `.app` out, and launches the copied bundle. |
 

@@ -62,7 +62,24 @@ runs:
       shell: bash
       run: |
         sudo apt-get update
-        sudo apt-get install -y libxkbcommon-x11-0 libxcb-cursor0 xvfb libegl1 libgl1 libxcb-xinerama0 libxcb-icccm4 libxcb-image0 libxcb-keysyms1 libxcb-render-util0 libxcb-shape0 rpm desktop-file-utils
+        sudo apt-get install -y libxkbcommon-x11-0 libxcb-cursor0 xvfb libegl1 libgl1 libxcb-xinerama0 libxcb-icccm4 libxcb-image0 libxcb-keysyms1 libxcb-render-util0 libxcb-shape0 rpm desktop-file-utils flatpak flatpak-builder appstream
+
+    - name: Setup Flatpak Runtime
+      if: inputs.os-name == 'linux'
+      shell: bash
+      run: |
+        set -euo pipefail
+        flatpak remote-add --user --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
+        attempt=1
+        until flatpak install --user -y --noninteractive flathub org.freedesktop.Platform//26.08 org.freedesktop.Sdk//26.08; do
+          if [ "$attempt" -ge 3 ]; then
+            echo "ERROR: failed to install Freedesktop 26.08 Flatpak runtime/SDK after $attempt attempts" >&2
+            exit 1
+          fi
+          echo "WARN: flatpak install attempt $attempt failed, retrying in 5s..." >&2
+          attempt=$((attempt + 1))
+          sleep 5
+        done
 
     - name: Setup Ccache
       uses: hendrikmuhs/ccache-action@c8eb9d11a6190c4bad1cf7dbe822b648672895ae # v1.2.27
@@ -323,6 +340,19 @@ runs:
       shell: bash
       run: |
         uv run python -m nuitka --output-filename=Immich-Go-GUI app.py
+        if [ -f app.dist/app.bin ]; then mv app.dist/app.bin app.dist/Immich-Go-GUI; fi
+        if [ -f app.dist/app ]; then mv app.dist/app app.dist/Immich-Go-GUI; fi
+
+    - name: Stage Linux Runtime Libraries
+      if: inputs.os-name == 'linux'
+      shell: bash
+      run: |
+        rm -rf AppDir
+        mkdir -p AppDir/usr/bin AppDir/usr/lib
+        cp -r app.dist/* AppDir/usr/bin/
+        uv run python scripts/collect_appimage_libs.py --bin-dir AppDir/usr/bin --lib-dir AppDir/usr/lib
+        test -f AppDir/usr/lib/libxkbcommon-x11.so.0 || { echo "ERROR: AppDir/usr/lib is missing libxkbcommon-x11.so.0"; exit 1; }
+        test -f AppDir/usr/lib/libxcb-cursor.so.0 || { echo "ERROR: AppDir/usr/lib is missing libxcb-cursor.so.0"; exit 1; }
 
     - name: Create Linux Portable Archive
       if: inputs.os-name == 'linux'
@@ -330,10 +360,26 @@ runs:
       env:
         BUILD_VERSION: ${{ inputs.version }}
       run: |
-        if [ -f app.dist/app.bin ]; then mv app.dist/app.bin app.dist/Immich-Go-GUI; fi
-        if [ -f app.dist/app ]; then mv app.dist/app app.dist/Immich-Go-GUI; fi
-        echo "To launch the application, double-click the file named Immich-Go-GUI, or run ./Immich-Go-GUI in the terminal. You do not need to install anything else." > app.dist/README.txt
-        tar -czvf "Immich-Go-GUI-$BUILD_VERSION-Linux-x86_64-Portable.tar.gz" -C app.dist .
+        PORTABLE_STAGE="$(mktemp -d /tmp/immich-portable-stage-XXXXXX)"
+        trap 'rm -rf "$PORTABLE_STAGE"' EXIT
+        mkdir -p "$PORTABLE_STAGE/usr"
+        cp -a AppDir/usr/bin "$PORTABLE_STAGE/usr/bin"
+        cp -a AppDir/usr/lib "$PORTABLE_STAGE/usr/lib"
+        cat << 'EOF' > "$PORTABLE_STAGE/Immich-Go-GUI"
+        #!/bin/sh
+        set -eu
+        HERE="$(dirname "$(readlink -f "$0")")"
+        if [ "${LD_LIBRARY_PATH+set}" = "set" ]; then
+          export IMMICH_GO_GUI_ORIG_LD_LIBRARY_PATH="$LD_LIBRARY_PATH"
+        else
+          export IMMICH_GO_GUI_UNSET_LD_LIBRARY_PATH=1
+        fi
+        export LD_LIBRARY_PATH="${HERE}/usr/lib${LD_LIBRARY_PATH:+:${LD_LIBRARY_PATH}}"
+        exec "${HERE}/usr/bin/Immich-Go-GUI" "$@"
+        EOF
+        chmod 755 "$PORTABLE_STAGE/Immich-Go-GUI"
+        echo "To launch the application, double-click the file named Immich-Go-GUI, or run ./Immich-Go-GUI in the terminal. You do not need to install anything else." > "$PORTABLE_STAGE/README.txt"
+        tar -czvf "Immich-Go-GUI-$BUILD_VERSION-Linux-x86_64-Portable.tar.gz" -C "$PORTABLE_STAGE" .
 
     - name: Build Linux AppImage
       if: inputs.os-name == 'linux'
@@ -342,12 +388,7 @@ runs:
         BUILD_VERSION: ${{ inputs.version }}
         APPIMAGETOOL_VERSION: ${{ inputs.appimagetool-version }}
       run: |
-        rm -rf AppDir
-        mkdir -p AppDir/usr/bin AppDir/usr/lib AppDir/usr/share/metainfo AppDir/usr/share/applications AppDir/usr/share/icons/hicolor/512x512/apps
-        cp -r app.dist/* AppDir/usr/bin/
-        uv run python scripts/collect_appimage_libs.py --bin-dir AppDir/usr/bin --lib-dir AppDir/usr/lib
-        test -f AppDir/usr/lib/libxkbcommon-x11.so.0 || { echo "ERROR: AppDir/usr/lib is missing libxkbcommon-x11.so.0"; exit 1; }
-        test -f AppDir/usr/lib/libxcb-cursor.so.0 || { echo "ERROR: AppDir/usr/lib is missing libxcb-cursor.so.0"; exit 1; }
+        mkdir -p AppDir/usr/share/metainfo AppDir/usr/share/applications AppDir/usr/share/icons/hicolor/512x512/apps
 
         cp immich-go-gui.png AppDir/
         cp immich-go-gui.png AppDir/usr/share/icons/hicolor/512x512/apps/immich-go-gui.png
@@ -373,6 +414,14 @@ runs:
         wget -q "https://github.com/AppImage/appimagetool/releases/download/${APPIMAGETOOL_VERSION}/appimagetool-x86_64.AppImage" -O appimagetool
         chmod +x appimagetool
         ./appimagetool --appimage-extract-and-run AppDir "Immich-Go-GUI-$BUILD_VERSION-x86_64.AppImage"
+
+    - name: Build Linux Flatpak
+      if: inputs.os-name == 'linux'
+      shell: bash
+      env:
+        BUILD_VERSION: ${{ inputs.version }}
+      run: |
+        bash scripts/build_flatpak.sh "$BUILD_VERSION" AppDir
 
     - name: Install nFPM
       if: inputs.os-name == 'linux'
@@ -475,6 +524,28 @@ runs:
         set +a
         export IMMICH_GO_GUI_HEADLESS=1
         QT_QPA_PLATFORM=offscreen app.dist/Immich-Go-GUI --smoke-test-e2e
+
+        FLATPAK_BUNDLE="Immich-Go-GUI-${{ inputs.version }}-Linux-x86_64.flatpak"
+        FLATPAK_ID="io.github.shitan198u.immich-go-gui"
+        if flatpak info --user "$FLATPAK_ID" >/dev/null 2>&1; then
+          echo "ERROR: $FLATPAK_ID is already installed for --user; refusing to overwrite existing installation." >&2
+          exit 1
+        fi
+        FLATPAK_OWNED=0
+        cleanup_e2e_flatpak() {
+          if [ "$FLATPAK_OWNED" -eq 1 ]; then
+            FLATPAK_OWNED=0
+            flatpak uninstall --user -y --noninteractive "$FLATPAK_ID"
+          fi
+        }
+        flatpak install --user -y --noninteractive "$FLATPAK_BUNDLE"
+        FLATPAK_OWNED=1
+        trap cleanup_e2e_flatpak EXIT
+        # IMMICH_E2E_URL, IMMICH_E2E_API_KEY, and IMMICH_GO_GUI_HEADLESS are
+        # exported above; flatpak run inherits them without placing secrets in argv.
+        QT_QPA_PLATFORM=offscreen flatpak run "$FLATPAK_ID" --smoke-test-e2e
+        cleanup_e2e_flatpak
+        trap - EXIT
 
     - name: Collect Immich Server Logs on Failure
       if: failure() && inputs.os-name == 'linux' && inputs.run-real-e2e == 'true'

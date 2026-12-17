@@ -54,6 +54,13 @@ class SecretStore:
     SERVICE_NAME = "immich-go-gui"
 
     @staticmethod
+    def _service_name() -> str:
+        """Return keyring service name, isolated for Flatpak installs."""
+        if is_flatpak():
+            return f"{SecretStore.SERVICE_NAME}-flatpak"
+        return SecretStore.SERVICE_NAME
+
+    @staticmethod
     def _make_keyring_user(profile_name: str, key: str) -> str:
         return f"{profile_name}:{key}"
 
@@ -63,12 +70,18 @@ class SecretStore:
     ) -> bool:
         if _keyring_disabled():
             return False
+        service_name = SecretStore._service_name()
         user = SecretStore._make_keyring_user(profile_name, key)
         try:
-            _get_keyring().set_password(SecretStore.SERVICE_NAME, user, value)
+            _get_keyring().set_password(service_name, user, value)
         except Exception:
             return False
-        if clear_legacy and profile_name == "default" and key == "api_key":
+        if (
+            clear_legacy
+            and not is_flatpak()
+            and profile_name == "default"
+            and key == "api_key"
+        ):
             try:
                 _get_keyring().delete_password(
                     SecretStore.SERVICE_NAME, "immich_api_key"
@@ -88,17 +101,18 @@ class SecretStore:
     def get_secret(profile_name: str, key: str) -> str:
         if _keyring_disabled():
             return ""
+        service_name = SecretStore._service_name()
         user = SecretStore._make_keyring_user(profile_name, key)
         with _secret_store_lock:
             try:
-                val = _get_keyring().get_password(SecretStore.SERVICE_NAME, user)
+                val = _get_keyring().get_password(service_name, user)
                 if val:
                     return val
             except Exception:
                 pass
 
-            # Legacy compatibility for default profile api_key
-            if profile_name == "default" and key == "api_key":
+            # Legacy compatibility for default profile api_key (native installs only)
+            if not is_flatpak() and profile_name == "default" and key == "api_key":
                 try:
                     legacy_val = _get_keyring().get_password(
                         SecretStore.SERVICE_NAME, "immich_api_key"
@@ -109,9 +123,7 @@ class SecretStore:
                             "default", "api_key", legacy_val, clear_legacy=False
                         ):
                             # Verify read back before deleting old key
-                            verified = _get_keyring().get_password(
-                                SecretStore.SERVICE_NAME, user
-                            )
+                            verified = _get_keyring().get_password(service_name, user)
                             if verified == legacy_val:
                                 try:
                                     _get_keyring().delete_password(
@@ -129,13 +141,14 @@ class SecretStore:
     def clear_secret(profile_name: str, key: str) -> None:
         if _keyring_disabled():
             return
+        service_name = SecretStore._service_name()
         user = SecretStore._make_keyring_user(profile_name, key)
         with _secret_store_lock:
             try:
-                _get_keyring().delete_password(SecretStore.SERVICE_NAME, user)
+                _get_keyring().delete_password(service_name, user)
             except Exception:
                 pass
-            if profile_name == "default" and key == "api_key":
+            if not is_flatpak() and profile_name == "default" and key == "api_key":
                 try:
                     _get_keyring().delete_password(
                         SecretStore.SERVICE_NAME, "immich_api_key"
@@ -221,6 +234,33 @@ class SecretStore:
     @staticmethod
     def clear_api_key() -> None:
         SecretStore.clear_secret("default", "api_key")
+
+
+FLATPAK_INFO_PATH = Path("/.flatpak-info")
+DEFAULT_FLATPAK_APP_ID = "io.github.shitan198u.immich-go-gui"
+
+
+def is_flatpak() -> bool:
+    """Return True when running inside a Flatpak sandbox."""
+    return bool(os.environ.get("FLATPAK_ID", "").strip()) or FLATPAK_INFO_PATH.is_file()
+
+
+def flatpak_app_id() -> str | None:
+    """Return the active Flatpak application ID when sandboxed, else None."""
+    env_id = os.environ.get("FLATPAK_ID", "").strip()
+    if env_id:
+        return env_id
+    if not FLATPAK_INFO_PATH.is_file():
+        return None
+    try:
+        for line in FLATPAK_INFO_PATH.read_text(encoding="utf-8").splitlines():
+            if line.startswith("name="):
+                app_id = line.split("=", 1)[1].strip()
+                if app_id:
+                    return app_id
+    except OSError:
+        pass
+    return DEFAULT_FLATPAK_APP_ID
 
 
 def default_config_dir() -> Path:

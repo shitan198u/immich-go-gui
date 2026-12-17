@@ -1,15 +1,15 @@
-from pathlib import Path
-
 from PySide6.QtCore import QUrl
 from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import QFileDialog, QMessageBox
 
 from core import (
-    METADATA_PATH,
     TESTED_IMMICH_GO_VERSION,
     default_config_dir,
     default_config_path,
+    default_metadata_path,
+    flatpak_app_id,
     get_config_load_warning,
+    is_flatpak,
 )
 from core.profile_manager import profile_dir
 from core.version import get_app_version as _gui_version
@@ -75,7 +75,7 @@ class DiagnosticsMixin:
 
         cfg_dir = default_config_dir()
         log_dir = cfg_dir / "logs"
-        meta_path = Path(METADATA_PATH)
+        meta_path = default_metadata_path()
 
         try:
             import zipfile
@@ -85,6 +85,11 @@ class DiagnosticsMixin:
                     f"gui_version={_gui_version()}",
                     f"cli_target_version={TESTED_IMMICH_GO_VERSION}",
                 ]
+                if is_flatpak():
+                    summary.append("flatpak=true")
+                    summary.append(
+                        f"flatpak_id={flatpak_app_id() or 'io.github.shitan198u.immich-go-gui'}"
+                    )
                 warning = get_config_load_warning()
                 if warning:
                     summary.append(f"config_load_warning={warning}")

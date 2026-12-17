@@ -309,6 +309,7 @@ def test_windows_installer_iss_metadata():
     assert re.search(r"^VersionInfoCompany\s*=\s*.+$", content, re.MULTILINE)
 
 
+<<<<<<< HEAD
 def test_alacritty_pty_crate_and_nuitka_bundling_present():
     """Verify crates/alacritty_pty exists, is wired in pyproject.toml and app.py Nuitka pragmas."""
     crate_dir = REPO_ROOT / "crates" / "alacritty_pty"
@@ -333,3 +334,93 @@ def test_dev_immich_harness_uses_isolated_defaults():
     assert 'DEV_PORT="${DEV_PORT:-22840}"' in content
     assert "XDG_CONFIG_HOME" in content
     assert "provision_immich.sh" in content
+=======
+def test_flatpak_manifest_and_wrappers():
+    """Verify Flatpak manifest, wrappers, and sandbox permissions invariants."""
+    import yaml
+
+    flatpak_dir = LINUX_PKG_ROOT / "flatpak"
+    manifest_path = flatpak_dir / "io.github.shitan198u.immich-go-gui.yml"
+    gui_wrapper = flatpak_dir / "immich-go-gui-wrapper"
+    term_wrapper = flatpak_dir / "alacritty-wrapper"
+
+    assert manifest_path.is_file(), f"Missing {manifest_path}"
+    assert gui_wrapper.is_file(), f"Missing {gui_wrapper}"
+    assert term_wrapper.is_file(), f"Missing {term_wrapper}"
+
+    manifest = yaml.safe_load(manifest_path.read_text(encoding="utf-8"))
+    assert isinstance(manifest, dict)
+    assert manifest.get("id") == "io.github.shitan198u.immich-go-gui"
+    assert manifest.get("runtime") == "org.freedesktop.Platform"
+    assert str(manifest.get("runtime-version")) == "26.08"
+    assert manifest.get("default-branch") == "stable"
+    assert manifest.get("command") == "immich-go-gui"
+
+    finish_args = set(manifest.get("finish-args", []))
+    expected_args = {
+        "--share=network",
+        "--share=ipc",
+        "--socket=wayland",
+        "--socket=fallback-x11",
+        "--device=dri",
+        "--talk-name=org.freedesktop.secrets",
+        "--filesystem=home",
+        "--env=QT_QPA_PLATFORMTHEME=xdgdesktopportal",
+    }
+    assert expected_args <= finish_args, (
+        f"Missing required finish-args: {expected_args - finish_args}"
+    )
+    assert "--socket=x11" not in finish_args
+    assert "--persist=.immich-go-gui" not in finish_args
+    for disallowed_fs in (
+        "--filesystem=/mnt:ro",
+        "--filesystem=/media:ro",
+        "--filesystem=/run/media:ro",
+    ):
+        assert disallowed_fs not in finish_args
+
+    for module in manifest.get("modules", []):
+        for source in module.get("sources", []):
+            sha256 = source.get("sha256")
+            if sha256 is not None:
+                assert re.fullmatch(r"[0-9a-f]{64}", str(sha256)), (
+                    f"Invalid SHA-256 digest in {manifest_path}: {sha256!r}"
+                )
+
+    wrapper_text = gui_wrapper.read_text(encoding="utf-8")
+    assert "IMMICH_GO_GUI_ORIG_LD_LIBRARY_PATH" in wrapper_text
+    assert "IMMICH_GO_GUI_UNSET_LD_LIBRARY_PATH" in wrapper_text
+
+    term_text = term_wrapper.read_text(encoding="utf-8")
+    assert "/app/opt/alacritty/usr/bin/alacritty" in term_text
+
+
+def test_flatpak_build_and_verify_wiring():
+    """Verify build_flatpak.sh and Linux verification script wire Flatpak bundles."""
+    build_sh = (REPO_ROOT / "scripts" / "build_flatpak.sh").read_text(encoding="utf-8")
+    assert "Immich-Go-GUI-$VERSION-Linux-x86_64.flatpak" in build_sh
+    assert "--default-branch=stable" in build_sh
+    assert "flatpak build-bundle" in build_sh
+
+    verify_sh = (REPO_ROOT / "scripts" / "verify_packaged_linux.sh").read_text(
+        encoding="utf-8"
+    )
+    assert "Immich-Go-GUI-$VERSION-Linux-x86_64.flatpak" in verify_sh
+    assert "--smoke-test-terminal" in verify_sh
+    assert "usr/lib/libxkbcommon-x11.so.0" in verify_sh
+
+    action_yml = (
+        REPO_ROOT / ".github" / "actions" / "build-and-verify" / "action.yml"
+    ).read_text(encoding="utf-8")
+    assert "org.freedesktop.Platform//26.08" in action_yml
+    assert "PORTABLE_STAGE/usr/lib" in action_yml
+
+    import xml.etree.ElementTree as ET
+
+    for meta_name in ("immich-go-gui.metainfo.xml", "immich-go-gui.appdata.xml"):
+        root = ET.parse(LINUX_PKG_ROOT / meta_name).getroot()
+        assert root.findall("./screenshots/screenshot"), (
+            f"Missing screenshots in {meta_name}"
+        )
+        assert root.findall("./releases/release"), f"Missing releases in {meta_name}"
+>>>>>>> 35d3904 (feat(packaging): build and verify official Flatpak bundle)

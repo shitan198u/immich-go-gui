@@ -76,9 +76,19 @@ uv run scripts/generate_diff_bundle.py
 
 Useful for sharing changes with reviewers or AI assistants without exposing the full repository.
 
+## build_flatpak.sh
+
+Packages the compiled `AppDir` payload and bundled `alacritty` terminal into a self-contained single-file `.flatpak` bundle (`Immich-Go-GUI-<version>-Linux-x86_64.flatpak`) targeting `org.freedesktop.Platform//26.08`.
+
+**Usage:**
+
+```bash
+scripts/build_flatpak.sh <version> [app_dir]
+```
+
 ## verify_packaged_linux.sh
 
-Verifies compiled Linux binaries and packaged deliverables in clean containers after Nuitka and `nfpm` builds complete.
+Verifies compiled Linux binaries and packaged deliverables locally and in clean containers after Nuitka, Flatpak, and `nfpm` builds complete.
 
 **Usage:**
 
@@ -88,7 +98,7 @@ scripts/verify_packaged_linux.sh <version> [screenshot_dir]
 
 **What it does:**
 
-1. Runs `--self-test`, `--smoke-test-gui --smoke-screenshot`, and `--smoke-test-terminal` under `xvfb-run` on `app.dist/Immich-Go-GUI`, extracted `.tar.gz`, and `.AppImage` (`--appimage-extract-and-run`).
+1. Runs `--self-test`, `--smoke-test-gui --smoke-screenshot`, and `--smoke-test-terminal` under `xvfb-run` on `app.dist/Immich-Go-GUI`, extracted `.tar.gz`, `.AppImage` (`--appimage-extract-and-run`), and the user-installed `.flatpak` bundle.
 2. Starts minimal `ubuntu:22.04` (AppImage), `ubuntu:24.04` (`.deb`), and `fedora:41` (`.rpm`) Docker containers concurrently, launches Xvfb on `:99`, and runs `--self-test` plus `--smoke-test-gui --smoke-screenshot` inside each container.
 
 ## collect_appimage_libs.py

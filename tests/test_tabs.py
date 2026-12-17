@@ -178,3 +178,35 @@ def test_gp_simple_card_has_restored_checkboxes(gui):
 def test_upload_immich_simple_mode_has_no_from_favorite_widget(gui):
     """A1: from-favorite must NOT be a simple-mode widget (it's advanced-only)."""
     assert "from-favorite" not in gui.inputs.get("upload-immich", {})
+
+
+def test_config_tab_flatpak_sandbox_options(monkeypatch, qapp, tmp_path):
+    """Inside Flatpak, Preferred Terminal shows sandboxed Alacritty options."""
+    from unittest.mock import patch
+
+    from PySide6.QtWidgets import QLabel
+
+    from core import default_binary_base_dir, default_config_dir
+    from gui import ImmichGoGUI
+
+    monkeypatch.setenv("FLATPAK_ID", "io.github.shitan198u.immich-go-gui")
+    monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path / "flatpak-data"))
+    with (
+        patch.object(ImmichGoGUI, "check_binary_version"),
+        patch.object(ImmichGoGUI, "_probe_keyring", return_value=True),
+        patch.object(ImmichGoGUI, "load_configuration"),
+    ):
+        win = ImmichGoGUI()
+    try:
+        items = [
+            win.preferred_terminal_combo.itemText(i)
+            for i in range(win.preferred_terminal_combo.count())
+        ]
+        assert items == ["auto", "alacritty"]
+        hints = [lbl.text() for lbl in win.findChildren(QLabel)]
+        assert any("Flatpak sandbox active" in text for text in hints)
+        assert any(str(default_config_dir()) in text for text in hints)
+        assert any(str(default_binary_base_dir()) in text for text in hints)
+    finally:
+        win._force_close = True
+        win.close()
