@@ -316,7 +316,6 @@ jobs:
           version: 1.0.0-pr.${{ github.event.pull_request.number || github.run_number }}
           screenshot-dir: ${{ runner.temp }}/smoke-screenshots
           run-real-e2e: false
-          github-token: ${{ github.token }}
 
       - name: Upload PR GUI smoke screenshots
         if: always()

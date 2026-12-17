@@ -21,7 +21,7 @@ class ProfilesUIMixin:
         if hasattr(self, "btn_profile_pill"):
             self.btn_profile_pill.setAccessibleName(f"Profile: {active}")
 
-    def _prompt_profile_switch_saves(self, active: str) -> bool:
+    def _prompt_profile_switch_saves(self) -> bool:
         """Return True to continue switching, False to cancel."""
         reply = self._prompt_save_pending_configuration("switching profile")
         if reply is None:
@@ -38,7 +38,7 @@ class ProfilesUIMixin:
             return
 
         if self.has_unsaved_server_details() or self.has_unsaved_changes():
-            if not self._prompt_profile_switch_saves(active):
+            if not self._prompt_profile_switch_saves():
                 self.update_profiles_menu()
                 return
 

@@ -382,3 +382,39 @@ def test_apply_application_theme_detaches_existing_stylesheet_first(qapp, monkey
     assert calls[0] == ""
     assert len(calls) == 2
     assert calls[1] != ""
+
+
+def test_add_browse_action_uses_applied_theme_when_system(gui, qtbot, monkeypatch):
+    from PySide6.QtWidgets import QLineEdit
+
+    edit = QLineEdit()
+    qtbot.addWidget(edit)
+    seen = []
+
+    monkeypatch.setattr(gui, "theme_mode", "system")
+    monkeypatch.setattr(gui, "_applied_theme", "light")
+    monkeypatch.setattr(
+        "gui.mixins.form_helpers.load_themed_icon",
+        lambda name, theme: (
+            seen.append((name, theme)),
+            gui.style().standardIcon(gui.style().StandardPixmap.SP_DirIcon),
+        )[1],
+    )
+    gui._add_browse_action(edit, "Select folder")
+    assert seen == [("folder", "light")]
+
+
+def test_sync_target_server_labels_normalizes_url(gui):
+    srv_edit = gui.inputs["config"]["server"]
+    orig_srv = srv_edit.text()
+    try:
+        gui.stacked_widget.setCurrentIndex(3)
+        srv_edit.setText("immich.example.com:2283/")
+        gui._sync_target_server_labels(("stack",))
+        assert (
+            gui.inputs["stack"]["target-server"].text()
+            == "http://immich.example.com:2283"
+        )
+    finally:
+        srv_edit.setText(orig_srv)
+        gui._sync_target_server_labels()

@@ -79,22 +79,7 @@ QPushButton#NavBtn:checked {{
     border: 1px solid {accent};
 }}
 
-QLabel#NavTitle {{
-    font-family: "Consolas", monospace;
-    font-size: 10px;
-    font-weight: 600;
-    color: {text_faint};
-    padding: 0 12px;
-    margin-top: 16px;
-}}
-
 /* Status area */
-#StatusFrame {{
-    border-top: 1px solid {border};
-    padding: 16px;
-    background-color: {sidebar};
-}}
-
 QFrame#StatusCard {{
     background-color: {surface_alt};
     border: 1px solid {border};
@@ -104,20 +89,6 @@ QFrame#StatusCard {{
 QLabel#StatusText {{
     font-size: 12px;
     color: {text_muted};
-}}
-
-QPushButton#ActionLink {{
-    color: {accent};
-    background: transparent;
-    border: none;
-    font-size: 11px;
-    font-family: "Consolas", monospace;
-    text-align: left;
-    padding: 0;
-}}
-
-QPushButton#ActionLink:hover {{
-    color: {accent_hover};
 }}
 
 /* Cards */
@@ -144,17 +115,6 @@ QLabel#ReqBadge {{
     border-radius: 4px;
     font-family: "Segoe UI", sans-serif;
     font-weight: normal;
-}}
-
-QLabel#Subhead {{
-    font-family: "Consolas", monospace;
-    font-size: 11px;
-    color: {text_faint};
-    letter-spacing: 0.4px;
-    margin-top: 16px;
-    margin-bottom: 8px;
-    border-top: 1px solid {border};
-    padding-top: 12px;
 }}
 
 QLabel#FieldLabel {{
