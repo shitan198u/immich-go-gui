@@ -47,6 +47,8 @@ class ProfilesUIMixin:
             self.load_configuration()
             self.update_profiles_menu()
             self.update_window_title()
+            if hasattr(self, "update_status"):
+                self.update_status()
         except Exception as e:
             QMessageBox.critical(self, "Error Switching Profile", str(e))
 
@@ -138,5 +140,7 @@ class ProfilesUIMixin:
                 self.load_configuration()
                 self.update_profiles_menu()
                 self.update_window_title()
+                if hasattr(self, "update_status"):
+                    self.update_status()
             except Exception as e:
                 QMessageBox.critical(self, "Error Deleting Profile", str(e))

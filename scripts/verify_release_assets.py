@@ -109,6 +109,12 @@ def verify_release_completeness(
                     f"Missing {platform_name} deliverable matching pattern: {pattern.pattern}"
                 )
                 continue
+            if len(matched_names) > 1:
+                errors.append(
+                    f"Multiple {platform_name} deliverables matching pattern "
+                    f"{pattern.pattern}: {', '.join(sorted(matched_names))}"
+                )
+                continue
 
             for asset_name in matched_names:
                 asset_meta = by_name[asset_name]

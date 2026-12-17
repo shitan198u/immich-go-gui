@@ -356,6 +356,15 @@ def test_tray_manager_missing_icon_does_not_crash_and_close_falls_through(
 
     tray.shutdown()
 
+    # Regression test: late theme or status updates after shutdown/DeferredDelete
+    # must not touch deleted Qt menu/action C++ objects.
+    from PySide6.QtCore import QCoreApplication, QEvent
+
+    QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+    qapp.processEvents()
+    tray.update_icon_style("monochrome-dark", active_theme="dark")
+    tray.set_status("Idle")
+
 
 def test_resolve_binary_path_raises_when_missing(monkeypatch):
     from core import folder_runner

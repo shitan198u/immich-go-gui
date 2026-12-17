@@ -127,6 +127,21 @@ class FormHelpersMixin:
         form.addRow("", container)
         return chk_ssl
 
+    def _set_password_revealed(
+        self, line_edit: QLineEdit, action, revealed: bool
+    ) -> None:
+        line_edit.setEchoMode(
+            QLineEdit.EchoMode.Normal if revealed else QLineEdit.EchoMode.Password
+        )
+        action.icon_name = "eye-off" if revealed else "eye"
+        cur_theme = getattr(self, "_applied_theme", None) or "dark"
+        action.setIcon(load_themed_icon(action.icon_name, cur_theme))
+
+    def _reset_password_visibility(self) -> None:
+        """Reset all password-toggle fields to masked mode and the eye icon."""
+        for line_edit, action in getattr(self, "_password_toggles", ()):
+            self._set_password_revealed(line_edit, action, False)
+
     def _add_password_toggle(self, line_edit: QLineEdit):
         theme = getattr(self, "_applied_theme", None) or "dark"
         action = line_edit.addAction(
@@ -140,14 +155,18 @@ class FormHelpersMixin:
             self._themed_actions = themed_actions
         themed_actions.append(action)
 
+        password_toggles = getattr(self, "_password_toggles", None)
+        if password_toggles is None:
+            password_toggles = []
+            self._password_toggles = password_toggles
+        password_toggles.append((line_edit, action))
+
         def _toggle():
-            is_hidden = line_edit.echoMode() == QLineEdit.EchoMode.Password
-            line_edit.setEchoMode(
-                QLineEdit.EchoMode.Normal if is_hidden else QLineEdit.EchoMode.Password
+            self._set_password_revealed(
+                line_edit,
+                action,
+                line_edit.echoMode() == QLineEdit.EchoMode.Password,
             )
-            action.icon_name = "eye-off" if is_hidden else "eye"
-            cur_theme = getattr(self, "_applied_theme", None) or "dark"
-            action.setIcon(load_themed_icon(action.icon_name, cur_theme))
 
         action.triggered.connect(_toggle)
         for child in line_edit.findChildren(QToolButton):
