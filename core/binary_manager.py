@@ -15,7 +15,7 @@ from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import Path
 
-from .config_manager import flatpak_app_id, is_flatpak
+from .config_manager import DEFAULT_FLATPAK_APP_ID, flatpak_app_id, is_flatpak
 from .models import (
     BinaryStatus,
     UpdateDecision,
@@ -30,7 +30,7 @@ def default_binary_base_dir() -> Path:
         xdg_data = os.environ.get("XDG_DATA_HOME", "").strip()
         if xdg_data:
             return Path(xdg_data) / "immich-go-gui" / "bin"
-        app_id = flatpak_app_id() or "io.github.shitan198u.immich-go-gui"
+        app_id = flatpak_app_id() or DEFAULT_FLATPAK_APP_ID
         return Path.home() / ".var" / "app" / app_id / "data" / "immich-go-gui" / "bin"
     return Path.home() / ".immich-go-gui" / "bin"
 

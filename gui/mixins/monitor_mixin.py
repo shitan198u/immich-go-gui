@@ -178,7 +178,7 @@ class MonitorMixin:
         self._ensure_monitor_backends()
         assert self._watcher is not None
         try:
-            from core import flatpak_app_id, is_flatpak
+            from core import DEFAULT_FLATPAK_APP_ID, flatpak_app_id, is_flatpak
 
             self._watcher.start()
             watched_count = getattr(
@@ -190,7 +190,7 @@ class MonitorMixin:
             if skipped:
                 hint = ""
                 if is_flatpak():
-                    app_id = flatpak_app_id() or "io.github.shitan198u.immich-go-gui"
+                    app_id = flatpak_app_id() or DEFAULT_FLATPAK_APP_ID
                     hint = (
                         " (In Flatpak, re-select via Browse or run "
                         f"`flatpak override --user --filesystem=<path>:ro {app_id}`)"

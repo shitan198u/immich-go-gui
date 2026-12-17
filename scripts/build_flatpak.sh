@@ -20,7 +20,7 @@ if [ ! -x "$APP_DIR/usr/bin/Immich-Go-GUI" ]; then
   exit 1
 fi
 
-for cmd in flatpak; do
+for cmd in flatpak python3; do
   if ! command -v "$cmd" >/dev/null 2>&1; then
     echo "ERROR: required command '$cmd' not found" >&2
     exit 1
@@ -132,8 +132,7 @@ if [ ! -f "$METAINFO_FILE" ]; then
   METAINFO_FILE="$BUILD_DIR/files/share/appdata/$APP_ID.appdata.xml"
 fi
 test -f "$METAINFO_FILE"
-if command -v python3 >/dev/null 2>&1; then
-  python3 - "$METAINFO_FILE" "$APP_ID" <<'PY'
+python3 - "$METAINFO_FILE" "$APP_ID" <<'PY'
 import sys
 import xml.etree.ElementTree as ET
 
@@ -152,7 +151,6 @@ assert screenshots, f"Expected at least one screenshot in {metainfo_path}"
 releases = root.findall("./releases/release")
 assert releases, f"Expected at least one release entry in {metainfo_path}"
 PY
-fi
 if command -v appstreamcli >/dev/null 2>&1; then
   APPSTREAM_VER="$(appstreamcli --version 2>/dev/null | grep -oE '[0-9]+\.[0-9]+' | head -n1 || true)"
   if [ -n "$APPSTREAM_VER" ] && awk -v ver="$APPSTREAM_VER" 'BEGIN { split(ver, v, "."); exit !((v[1] > 0) || (v[1] == 0 && v[2] >= 16)) }'; then

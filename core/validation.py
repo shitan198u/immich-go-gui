@@ -10,7 +10,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from urllib.parse import urlsplit
 
-from .config_manager import flatpak_app_id, is_flatpak
+from .config_manager import DEFAULT_FLATPAK_APP_ID, flatpak_app_id, is_flatpak
 
 
 def validate_server_url(url: str) -> tuple[bool, str | None]:
@@ -209,8 +209,13 @@ def expand_source_paths(raw_text: str) -> tuple[list[str], list[str]]:
     expanded_paths: list[str] = []
     warnings: list[str] = []
 
-    flatpak_active = is_flatpak()
-    app_id = flatpak_app_id() or "io.github.shitan198u.immich-go-gui"
+    flatpak_hint = (
+        " If it exists outside Home, use Browse (portal) or grant access via "
+        f"Flatseal or `flatpak override --user --filesystem=/mnt/your-drive:ro "
+        f"{flatpak_app_id() or DEFAULT_FLATPAK_APP_ID}`."
+        if is_flatpak()
+        else ""
+    )
 
     lines = [line.strip() for line in raw_text.splitlines() if line.strip()]
     for line in lines:
@@ -221,25 +226,14 @@ def expand_source_paths(raw_text: str) -> tuple[list[str], list[str]]:
         if has_glob_pattern(item):
             matches = glob.glob(item, recursive=True)
             if not matches:
-                msg = f"Glob pattern '{line}' matched no files or directories."
-                if flatpak_active:
-                    msg += (
-                        " Outside Home, use Browse (portal) or grant access via Flatseal "
-                        f"or `flatpak override --user --filesystem=/mnt/your-drive:ro {app_id}`."
-                    )
-                warnings.append(msg)
+                warnings.append(
+                    f"Glob pattern '{line}' matched no files or directories.{flatpak_hint}"
+                )
             else:
                 expanded_paths.extend(sorted(matches))
         else:
             if not os.path.exists(item):
-                msg = f"Source path '{line}' does not exist."
-                if flatpak_active:
-                    msg += (
-                        " If it exists outside Home, use Browse (portal) or grant "
-                        "access via Flatseal or "
-                        f"`flatpak override --user --filesystem=/mnt/your-drive:ro {app_id}`."
-                    )
-                warnings.append(msg)
+                warnings.append(f"Source path '{line}' does not exist.{flatpak_hint}")
             expanded_paths.append(item)
 
     return expanded_paths, warnings
@@ -267,7 +261,7 @@ def validate_destination_folder(
         elif not os.access(dest_path, os.W_OK):
             msg = f"Destination folder '{write_to}' exists but is not writable."
             if is_flatpak():
-                app_id = flatpak_app_id() or "io.github.shitan198u.immich-go-gui"
+                app_id = flatpak_app_id() or DEFAULT_FLATPAK_APP_ID
                 msg += (
                     " If targeting a path outside Home inside Flatpak, use Browse "
                     "(portal), pick a Home folder, or grant write access via Flatseal "

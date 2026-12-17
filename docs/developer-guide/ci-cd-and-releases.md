@@ -67,7 +67,6 @@ Examples:
 | Linux DEB/RPM | `packaging/linux/nfpm.yaml` |
 | Linux Flatpak | `packaging/linux/flatpak/io.github.shitan198u.immich-go-gui.yml` |
 | Linux desktop entry | `packaging/linux/immich-go-gui.desktop` |
-
 | Linux Flatpak build | `scripts/build_flatpak.sh` |
 | Linux verification | `scripts/verify_packaged_linux.sh` |
 | Reusable build/verify action | `.github/actions/build-and-verify/action.yml` |

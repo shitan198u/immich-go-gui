@@ -3,6 +3,7 @@ from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import QFileDialog, QMessageBox
 
 from core import (
+    DEFAULT_FLATPAK_APP_ID,
     TESTED_IMMICH_GO_VERSION,
     default_config_dir,
     default_config_path,
@@ -88,7 +89,7 @@ class DiagnosticsMixin:
                 if is_flatpak():
                     summary.append("flatpak=true")
                     summary.append(
-                        f"flatpak_id={flatpak_app_id() or 'io.github.shitan198u.immich-go-gui'}"
+                        f"flatpak_id={flatpak_app_id() or DEFAULT_FLATPAK_APP_ID}"
                     )
                 warning = get_config_load_warning()
                 if warning:

@@ -14,6 +14,7 @@ from PySide6.QtWidgets import (
 )
 
 from core import (
+    DEFAULT_FLATPAK_APP_ID,
     default_binary_base_dir,
     default_config_dir,
     default_secrets_path,
@@ -191,7 +192,7 @@ def build_config_tab(host) -> QWidget:
         lambda _text="": host.binary_debounce.start()
     )
     flatpak_active = is_flatpak()
-    app_id = flatpak_app_id() or "io.github.shitan198u.immich-go-gui"
+    app_id = flatpak_app_id() or DEFAULT_FLATPAK_APP_ID
     manual_hint = "If set, this path is used instead of the managed binary."
     if flatpak_active:
         manual_hint += (
