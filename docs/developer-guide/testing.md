@@ -146,7 +146,7 @@ Configured in `.pre-commit-config.yaml`: trailing whitespace, YAML check, Ruff l
 | Workflow | Trigger | Platforms / Checks |
 |----------|---------|--------------------|
 | `ci.yml` | Push to `master` | `ubuntu-22.04`, `macos-latest`, `windows-latest` (`pytest -n auto --dist loadscope --cov=core --cov-fail-under=75`, `ty`, pre-commit, `--self-test`) |
-| `pr-fast-feedback.yml` | PR to `master` | Same + security audit, CodeQL, conditional compiled Nuitka & packaged container smoke (`compiled-smoke`, forced via `verify-build` label) |
+| `pr-fast-feedback.yml` | PR to `master` | Consolidated per-OS `verify` (`linux`/`windows`) & `verify-macos` (`macos`) jobs running `pytest` + conditional compiled Nuitka & packaged container smoke (forced via `verify-build` label), plus security audit and CodeQL |
 | `release.yml` | Tag `v[0-9]*` / manual | `pytest` gate + full multi-OS Nuitka build, packaging, and runtime verification |
 
 See [CI/CD and Releases](ci-cd-and-releases.md).
