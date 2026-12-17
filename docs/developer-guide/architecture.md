@@ -66,7 +66,7 @@ immich-go-gui/
 │   ├── widgets/           # Custom Qt widgets package
 │   │   ├── droppable.py   # DroppableLineEdit, DroppablePlainTextEdit
 │   │   ├── status_card.py # Live status summary card
-│   │   ├── navigation.py  # NavGroup, NavItem sidebar navigation
+│   │   ├── navigation.py  # NavItem sidebar navigation
 │   │   ├── activity_feed.py # Live monitor upload/activity feed
 │   │   └── ...            # cards, base_page, advanced_flag_row, etc.
 │   ├── mixins/            # Focused QMainWindow mixins
@@ -115,7 +115,7 @@ immich-go-gui/
 │   ├── activity_monitor.py# Activity-based auto-pause detection
 │   ├── network_awareness.py # Metered/SSID/offline detection & policy
 │   └── __init__.py        # Public re-exports
-├── tests/                 # Focused Pytest modules (33 modules, ~577 tests)
+├── tests/                 # Focused Pytest modules (33 modules, ~580 tests)
 ├── scripts/               # CLI help capture, sync checks, packaged Linux verifier, review bundles
 ├── docs/                  # User + developer + reference docs
 ├── packaging/             # Linux nfpm + Windows Inno Setup

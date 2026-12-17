@@ -143,17 +143,16 @@ class ConfirmDialogMixin:
         cmd_block.setMaximumHeight(120)
         layout.addWidget(cmd_block)
 
+        theme = getattr(self, "_applied_theme", None) or "dark"
         if plan.warnings:
             lbl_warn = QLabel("WARNINGS")
             lbl_warn.setObjectName("SectionLabel")
             layout.addWidget(lbl_warn)
 
-            theme = getattr(self, "_applied_theme", None) or "dark"
             for w in plan.warnings:
                 layout.addWidget(make_banner(w, tone="warning", theme=theme))
 
         # Collapsible technical details (Binary, Env Vars, Flag Sources)
-        theme = getattr(self, "_applied_theme", None) or "dark"
         btn_details = QPushButton(
             "Execution Details (Binary, Environment, Flag Sources)"
         )

@@ -50,10 +50,10 @@ _SENSITIVE_CHILD_ENV_KEYS = (
 def scrub_sensitive_env(extra: dict[str, str] | None = None) -> dict[str, str]:
     """Return a child-process env copy with CI/host tokens and API keys removed."""
     env = os.environ.copy()
-    for key in _SENSITIVE_CHILD_ENV_KEYS:
-        env.pop(key, None)
     if extra:
         env.update(extra)
+    for key in _SENSITIVE_CHILD_ENV_KEYS:
+        env.pop(key, None)
     return env
 
 
@@ -404,20 +404,8 @@ class BinaryManager:
 
     def get_release_notes(self, version: str) -> str:
         """Fetch release notes for a given version tag."""
-        try:
-            import requests
-
-            req_kwargs = self._github_request_kwargs(timeout=15)
-            url = f"https://api.github.com/repos/simulot/immich-go/releases/tags/v{clean_version(version)}"
-            res = requests.get(url, **req_kwargs)
-            if res.status_code == 404:
-                url = f"https://api.github.com/repos/simulot/immich-go/releases/tags/{clean_version(version)}"
-                res = requests.get(url, **req_kwargs)
-            res.raise_for_status()
-            data = res.json()
-            return data.get("body", "") or ""
-        except Exception:
-            return ""
+        data = self._fetch_release_json(version, timeout=15)
+        return (data.get("body", "") or "") if data else ""
 
     def get_download_url(self, version: str | None = None) -> str | None:
         """Determine download URL for current OS/arch and target version."""
@@ -511,7 +499,7 @@ class BinaryManager:
             current_version=current_clean,
         )
 
-    def _fetch_release_json(self, version: str) -> dict | None:
+    def _fetch_release_json(self, version: str, *, timeout: int = 10) -> dict | None:
         """Fetch GitHub release metadata JSON for a version tag."""
         try:
             import requests
@@ -526,7 +514,7 @@ class BinaryManager:
             f"https://api.github.com/repos/simulot/immich-go/releases/tags/v{clean_v}",
             f"https://api.github.com/repos/simulot/immich-go/releases/tags/{clean_v}",
         ]
-        req_kwargs = self._github_request_kwargs(timeout=10)
+        req_kwargs = self._github_request_kwargs(timeout=timeout)
         for u in urls:
             try:
                 res = requests.get(u, **req_kwargs)

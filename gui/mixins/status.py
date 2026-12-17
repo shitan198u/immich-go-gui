@@ -145,18 +145,21 @@ class StatusMixin:
             if active_cnt > 0:
                 self.btn_active_adv.setText(f"{active_cnt} adv active")
 
-        srv_edit = self.inputs.get("config", {}).get("server")
+        self._sync_target_server_labels()
+
+    def _sync_target_server_labels(
+        self, tabs: tuple[str, ...] = ("archive-immich", "stack")
+    ) -> None:
+        srv_edit = dict.get(self.inputs, "config", {}).get("server")
         srv = normalize_server_url(srv_edit.text()) if srv_edit else ""
+        text = srv if srv else "Not Configured"
         is_mat = getattr(self.inputs, "is_materialized", None)
-        for t in ("archive-immich", "stack"):
-            if (
-                (is_mat is None or is_mat(t))
-                and t in self.inputs
-                and "target-server" in self.inputs[t]
-            ):
-                self.inputs[t]["target-server"].setText(
-                    srv if srv else "Not Configured"
-                )
+        for tab_key in tabs:
+            if is_mat is not None and not is_mat(tab_key):
+                continue
+            tab_dict = dict.get(self.inputs, tab_key)
+            if isinstance(tab_dict, dict) and "target-server" in tab_dict:
+                tab_dict["target-server"].setText(text)
 
     def _set_footer_readiness(
         self, text: str, tone: str, *, config_tab_index: int | None = None

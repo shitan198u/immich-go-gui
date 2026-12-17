@@ -60,11 +60,6 @@ def create_sample_png(dest_dir: Path, filename: str = "e2e_sample.png") -> Path:
     return target
 
 
-def _scrubbed_child_env(extra: dict[str, str] | None = None) -> dict[str, str]:
-    """Build subprocess env without leaking CI/host tokens to external binaries."""
-    return scrub_sensitive_env(extra)
-
-
 def execute_plan_via_launcher_env(
     plan: CommandPlan,
     timeout: float = 120.0,
@@ -94,7 +89,7 @@ def execute_plan_via_launcher_env(
             script_parts.append(f"exec {cmd_quoted}")
             proc = subprocess.run(
                 ["bash", "-c", "\n".join(script_parts)],
-                env=_scrubbed_child_env(),
+                env=scrub_sensitive_env(),
                 capture_output=True,
                 text=True,
                 stdin=subprocess.DEVNULL,
@@ -103,14 +98,9 @@ def execute_plan_via_launcher_env(
             )
             return proc.returncode, proc.stdout, proc.stderr
 
-        from core.binary_manager import _SENSITIVE_CHILD_ENV_KEYS
-
-        clean_plan_env = {
-            k: v for k, v in plan.env.items() if k not in _SENSITIVE_CHILD_ENV_KEYS
-        }
         proc = subprocess.run(
             full_cmd,
-            env=_scrubbed_child_env(clean_plan_env),
+            env=scrub_sensitive_env(plan.env),
             capture_output=True,
             text=True,
             stdin=subprocess.DEVNULL,
@@ -267,7 +257,7 @@ def run_real_e2e_smoke(
         # 1. Verify real immich-go binary responds to `version`
         ver_proc = subprocess.run(
             [resolved_binary, "version"],
-            env=_scrubbed_child_env(),
+            env=scrub_sensitive_env(),
             capture_output=True,
             text=True,
             stdin=subprocess.DEVNULL,

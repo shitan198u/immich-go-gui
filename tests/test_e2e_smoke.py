@@ -305,3 +305,14 @@ def test_run_e2e_smoke_test_preserves_caller_config_file(
     assert app_module.run_e2e_smoke_test() == 0
     assert os.environ.get("IMMICH_GO_GUI_CONFIG") == str(caller_cfg)
     assert caller_cfg.read_text(encoding="utf-8") == original_text
+
+
+def test_scrub_sensitive_env_strips_sensitive_keys_from_extra() -> None:
+    from core.binary_manager import scrub_sensitive_env
+
+    env = scrub_sensitive_env(
+        {"GITHUB_TOKEN": "leak", "GH_TOKEN": "leak2", "IMMICH_GO_API_KEY": "ok"}
+    )
+    assert "GITHUB_TOKEN" not in env
+    assert "GH_TOKEN" not in env
+    assert env["IMMICH_GO_API_KEY"] == "ok"

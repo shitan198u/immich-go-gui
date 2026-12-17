@@ -211,11 +211,6 @@ class PersistenceMixin:
 
         self.theme_mode = normalize_theme_mode(self.app_config.theme_mode)
 
-        if hasattr(self, "theme_mode_combo"):
-            self.theme_mode_combo.blockSignals(True)
-            self.theme_mode_combo.setCurrentText(self.theme_mode)
-            self.theme_mode_combo.blockSignals(False)
-
         if hasattr(self, "_reset_password_visibility"):
             self._reset_password_visibility()
         if hasattr(self, "_reset_conn_test_state"):

@@ -142,18 +142,36 @@ class FormHelpersMixin:
         for line_edit, action in getattr(self, "_password_toggles", ()):
             self._set_password_revealed(line_edit, action, False)
 
-    def _add_password_toggle(self, line_edit: QLineEdit):
+    def _add_themed_line_edit_action(
+        self,
+        line_edit: QLineEdit,
+        icon_name: str,
+        *,
+        position: QLineEdit.ActionPosition = QLineEdit.ActionPosition.TrailingPosition,
+        tooltip: str = "",
+        configure_buttons: bool = True,
+    ):
+        """Attach a themed icon action to a line edit and register it for theme updates."""
         theme = getattr(self, "_applied_theme", None) or "dark"
-        action = line_edit.addAction(
-            load_themed_icon("eye", theme), QLineEdit.ActionPosition.TrailingPosition
-        )
-        action.icon_name = "eye"
-        action.setToolTip("Show or hide secret")
+        action = line_edit.addAction(load_themed_icon(icon_name, theme), position)
+        action.icon_name = icon_name
+        if tooltip:
+            action.setToolTip(tooltip)
         themed_actions = getattr(self, "_themed_actions", None)
         if themed_actions is None:
             themed_actions = []
             self._themed_actions = themed_actions
         themed_actions.append(action)
+        if configure_buttons:
+            for child in line_edit.findChildren(QToolButton):
+                child.setAutoRaise(True)
+                child.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        return action
+
+    def _add_password_toggle(self, line_edit: QLineEdit):
+        action = self._add_themed_line_edit_action(
+            line_edit, "eye", tooltip="Show or hide secret"
+        )
 
         password_toggles = getattr(self, "_password_toggles", None)
         if password_toggles is None:
@@ -169,22 +187,9 @@ class FormHelpersMixin:
             )
 
         action.triggered.connect(_toggle)
-        for child in line_edit.findChildren(QToolButton):
-            child.setAutoRaise(True)
-            child.setFocusPolicy(Qt.FocusPolicy.NoFocus)
 
     def _add_browse_file_action(self, line_edit: QLineEdit, title: str):
-        theme = getattr(self, "_applied_theme", None) or "dark"
-        action = line_edit.addAction(
-            load_themed_icon("folder", theme), QLineEdit.ActionPosition.TrailingPosition
-        )
-        action.icon_name = "folder"
-        action.setToolTip(title)
-        themed_actions = getattr(self, "_themed_actions", None)
-        if themed_actions is None:
-            themed_actions = []
-            self._themed_actions = themed_actions
-        themed_actions.append(action)
+        action = self._add_themed_line_edit_action(line_edit, "folder", tooltip=title)
 
         def _pick():
             path, _ = QFileDialog.getOpenFileName(self, title)
@@ -192,25 +197,10 @@ class FormHelpersMixin:
                 line_edit.setText(path)
 
         action.triggered.connect(_pick)
-        for child in line_edit.findChildren(QToolButton):
-            child.setAutoRaise(True)
-            child.setFocusPolicy(Qt.FocusPolicy.NoFocus)
 
     def _add_browse_action(self, line_edit: QLineEdit, title: str):
-        theme = getattr(self, "theme_mode", "dark")
-        action = line_edit.addAction(
-            load_themed_icon("folder", theme), QLineEdit.ActionPosition.TrailingPosition
-        )
-        action.icon_name = "folder"
-        themed_actions = getattr(self, "_themed_actions", None)
-        if themed_actions is None:
-            themed_actions = []
-            self._themed_actions = themed_actions
-        themed_actions.append(action)
+        action = self._add_themed_line_edit_action(line_edit, "folder", tooltip=title)
         action.triggered.connect(lambda: self._browse_into(line_edit, title))
-        for child in line_edit.findChildren(QToolButton):
-            child.setAutoRaise(True)
-            child.setFocusPolicy(Qt.FocusPolicy.NoFocus)
 
     def _browse_into(self, line_edit: QLineEdit, title: str):
         folder = QFileDialog.getExistingDirectory(
@@ -246,16 +236,12 @@ class FormHelpersMixin:
         filter_bar.setSpacing(8)
         search_edit = QLineEdit()
         search_edit.setPlaceholderText("Filter flags by name or description…")
-        theme = getattr(self, "_applied_theme", None) or "dark"
-        search_act = search_edit.addAction(
-            load_themed_icon("search", theme), QLineEdit.ActionPosition.LeadingPosition
+        self._add_themed_line_edit_action(
+            search_edit,
+            "search",
+            position=QLineEdit.ActionPosition.LeadingPosition,
+            configure_buttons=False,
         )
-        search_act.icon_name = "search"
-        themed_actions = getattr(self, "_themed_actions", None)
-        if themed_actions is None:
-            themed_actions = []
-            self._themed_actions = themed_actions
-        themed_actions.append(search_act)
         filter_bar.addWidget(search_edit, 1)
 
         btn_enabled_only = QPushButton("Enabled only")

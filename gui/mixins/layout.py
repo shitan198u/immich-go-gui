@@ -228,13 +228,9 @@ class LayoutMixin:
             slot_layout.addWidget(real_tab)
             self._connect_tab_signals(tab_key)
             if tab_key in ("archive-immich", "stack") and hasattr(
-                self.inputs, "is_materialized"
+                self, "_sync_target_server_labels"
             ):
-                tab_dict = dict.get(self.inputs, tab_key)
-                if tab_dict and "target-server" in tab_dict:
-                    srv_edit = dict.get(self.inputs, "config", {}).get("server")
-                    srv = srv_edit.text().strip() if srv_edit else ""
-                    tab_dict["target-server"].setText(srv if srv else "Not Configured")
+                self._sync_target_server_labels((tab_key,))
             return dict.get(self.inputs, tab_key, {})
 
         if hasattr(self.inputs, "register_factory"):
@@ -615,10 +611,6 @@ class LayoutMixin:
             self.switch_advanced.blockSignals(True)
             self.switch_advanced.setChecked(checked)
             self.switch_advanced.blockSignals(False)
-        if hasattr(self, "btn_mode"):
-            self.btn_mode.blockSignals(True)
-            self.btn_mode.setChecked(checked)
-            self.btn_mode.blockSignals(False)
         if hasattr(self, "lbl_mode"):
             self.lbl_mode.setText("Advanced" if checked else "Simple")
         for w in getattr(self, "adv_frames", []):
@@ -651,16 +643,8 @@ class LayoutMixin:
         self.footer.setVisible(index not in (0, 4))
         tab_key = self._get_active_tab_key()
         self._ensure_tab_built(tab_key)
-        if (
-            hasattr(self.inputs, "is_materialized")
-            and self.inputs.is_materialized(tab_key)
-            and "target-server" in self.inputs[tab_key]
-        ):
-            srv_edit = self.inputs.get("config", {}).get("server")
-            srv = srv_edit.text() if srv_edit else ""
-            self.inputs[tab_key]["target-server"].setText(
-                srv if srv else "Not Configured"
-            )
+        if hasattr(self, "_sync_target_server_labels"):
+            self._sync_target_server_labels((tab_key,))
 
     def _open_config_from_footer(self):
         self.switch_tab(0, "configuration", self.btn_config)
