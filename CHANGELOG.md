@@ -5,6 +5,54 @@ All notable changes to the Immich-Go GUI project will be documented in this file
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.6.0](https://github.com/shitan198u/immich-go-gui/compare/v1.5.0...v1.6.0) (2026-12-17)
+
+**v1.6.0** is a major usability, performance, and release-reliability upgrade: a redesigned PySide6 desktop interface across every screen, **~8.3× faster cold startup** (`5.97s` → `0.72s` in Phase 1, further lowered to `0.43s` in Phase 2) and **~11× faster theme switching**, safer profile/secret state handling, fixed `immich-go` fallback downloads, and end-to-end verification against a real Immich server. Tested with `immich-go 0.32.0`.
+
+### 🚀 UI/UX Overhaul & Workflow Completeness
+
+* **Redesigned Desktop Shell, Sidebar & Navigation** ([#187](https://github.com/shitan198u/immich-go-gui/pull/187), [#192](https://github.com/shitan198u/immich-go-gui/pull/192)):
+  * Streamlined the sidebar with themed monochrome SVG icons, a clickable `Profile: <name>` switcher pill (removing the redundant top `Profiles` menu), a sidebar **Simple / Advanced** mode toggle, and an inline active-advanced-flags badge (`N adv active`).
+  * Made `Upload`, `Archive`, `Configuration`, and `Monitor` sub-tabs sticky above scrollable page bodies and stabilized card/form alignment across light and dark themes.
+* **Organized Configuration & Searchable Advanced Flags** ([#187](https://github.com/shitan198u/immich-go-gui/pull/187)):
+  * Split `Configuration` into **Server & Security**, **Binary & Updates**, and **Appearance & Behavior** sub-tabs with a quick file-browse action for `Manual Binary Path`.
+  * Rebuilt **Advanced Flags** with human-readable labels, monospace `--flag` tags, inline descriptions, category headers, live search filtering, and an `Enabled only` filter chip.
+* **Calm Validation, Password Reveal & Contextual Help** ([#187](https://github.com/shitan198u/immich-go-gui/pull/187)):
+  * Decoupled the sidebar status card from form validation errors (serverless Archive tabs now show `Server: Not needed (local)`) and moved per-tab readiness messages to a footer status bar with an `Open Configuration →` quick-fix shortcut.
+  * Switched untouched tabs to calm dirty/submit validation, added eye reveal toggles to API key inputs, and added per-option tooltips on album organization and stacking dropdowns.
+* **Redesigned Monitor Tab & Confirm Execution Dialog** ([#187](https://github.com/shitan198u/immich-go-gui/pull/187)):
+  * Rebuilt `Monitor` into **Overview & Activity** and **Schedule & Settings** sub-tabs with a compact idle progress card, conditional `Allowed SSIDs` visibility, and hidden Windows-only startup options on Linux/macOS.
+  * Improved the execution confirmation dialog with SVG warning banners, a collapsible **Execution Details** panel, `Copied!` feedback, and clearer primary/secondary button hierarchy.
+
+### ⚡ Startup & Runtime Performance
+
+* **Cold Startup Optimization (~8.3× Faster Phase 1 + Phase 2 Deferrals)** ([#182](https://github.com/shitan198u/immich-go-gui/pull/182), [#183](https://github.com/shitan198u/immich-go-gui/pull/183)):
+  * Added PEP 562 lazy exports in `core`, deferred heavy module imports (`PySide6`, `keyring`, `requests`, `tomli_w`, archive helpers) until needed, cached parsed `flags.toml` registry metadata, and switched Upload/Archive/Stack tabs, Monitor widgets/backends, and all 243 advanced flag rows to on-demand construction.
+  * Moved initial binary version checks, OS keyring probing, and stale temp/lock cleanups off blocking startup into background `QThreadPool` workers / post-show scheduling.
+* **Faster Theme Switching & UI Updates (~11× Faster)** ([#182](https://github.com/shitan198u/immich-go-gui/pull/182), [#183](https://github.com/shitan198u/immich-go-gui/pull/183)):
+  * Cached formatted QSS and scaled DPR icons, detached the active stylesheet during theme swaps instead of rescanning the full widget tree, deferred hidden `ElidingLabel` text shaping, and optimized status refresh tracking.
+
+### 🐛 Bug Fixes & Reliability
+
+* **Binary Manager Fallback URL & Metadata Resolution** ([#188](https://github.com/shitan198u/immich-go-gui/pull/188), [#192](https://github.com/shitan198u/immich-go-gui/pull/192)):
+  * Fixed the fallback asset download URL template (`immich-go_{os}_{arch}{ext}` instead of `{version}_...`), fixed `BinaryManager.resolve_binary_path()` to honor custom `base_dir` metadata, added timeouts and optional CI GitHub token headers for release lookups, and shared release-JSON fetch logic.
+* **Profile Switching, System Theme Icons & Tray Shutdown Safety** ([#191](https://github.com/shitan198u/immich-go-gui/pull/191), [#192](https://github.com/shitan198u/immich-go-gui/pull/192)):
+  * Re-masked revealed password fields and cleared cached connection-test state synchronously when switching or deleting profiles so another profile's key or server status cannot leak across switches.
+  * Fixed folder-browse action icon resolution when `theme_mode` is set to `System`, and guarded `TrayManager` actions/menus against post-shutdown `DeferredDelete` `RuntimeError`s.
+* **Safer Persistence, Validation & Code Consolidation** ([#182](https://github.com/shitan198u/immich-go-gui/pull/182), [#183](https://github.com/shitan198u/immich-go-gui/pull/183), [#184](https://github.com/shitan198u/immich-go-gui/pull/184), [#192](https://github.com/shitan198u/immich-go-gui/pull/192)):
+  * Serialized legacy secret migration, hardened atomic writes (including `MonitorStateStore`), preserved explicit URL-scheme validation on `upload-immich`, unified pending server/settings save prompts, and removed dead UI/helper leftovers.
+
+### 🛡️ Security, Testing & Release Engineering
+
+* **Real Immich Server + Real `immich-go` E2E Smoke Suite** ([#188](https://github.com/shitan198u/immich-go-gui/pull/188), [#189](https://github.com/shitan198u/immich-go-gui/pull/189)):
+  * Added `--smoke-test-e2e` and disposable Docker provisioning (`scripts/e2e/provision_immich.sh` with GHCR token auth and retry backoff) to exercise real `immich-go` downloads, SHA-256 verification, preflight checks, isolated secrets, `upload-folder`, album creation, paginated asset count verification, duplicate detection, and `stack` dry-runs in Linux CI.
+* **Subprocess Token Scrubbing & Hardened Release Pipeline** ([#190](https://github.com/shitan198u/immich-go-gui/pull/190), [#191](https://github.com/shitan198u/immich-go-gui/pull/191), [#193](https://github.com/shitan198u/immich-go-gui/pull/193)):
+  * Centralized `scrub_sensitive_env()` across `BinaryManager` and `e2e_smoke`, scoped workflow job permissions to least privilege, consolidated per-OS PR unit tests and compiled smoke onto one runner per OS (`verify` / `verify-macos`) with bytecode excluded from build cache keys, and enforced Draft staging + automated 10-asset & SHA-256 completeness checks before `production-release` approval.
+
+### 📚 Documentation
+
+* Updated architecture, testing (580 tests across 33 modules), CI/CD, maintainer release checklists, and agent docs ([852f9a8](https://github.com/shitan198u/immich-go-gui/commit/852f9a803232a3459aa3ad1d25df0eab590833ab), [#190](https://github.com/shitan198u/immich-go-gui/pull/190), [#191](https://github.com/shitan198u/immich-go-gui/pull/191), [#192](https://github.com/shitan198u/immich-go-gui/pull/192), [#193](https://github.com/shitan198u/immich-go-gui/pull/193)).
+
 ## [1.5.0](https://github.com/shitan198u/immich-go-gui/compare/v1.4.4...v1.5.0) (2026-12-15)
 
 
