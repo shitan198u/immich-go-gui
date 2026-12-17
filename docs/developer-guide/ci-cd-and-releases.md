@@ -34,7 +34,7 @@ To recover an incomplete or failed `v*` production tag release, re-run the origi
 
 **Important:** Update `.github/.release-please-manifest.json` when performing manual version bumps so Release Please tracks the correct baseline.
 
-Current version is defined in `pyproject.toml` (e.g. `1.5.0`<!-- x-release-please-version -->).
+Current version is defined in `pyproject.toml` (e.g. `1.6.0`<!-- x-release-please-version -->).
 
 ## Release Artifacts
 
