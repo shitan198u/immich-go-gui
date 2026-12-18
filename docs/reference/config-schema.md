@@ -7,12 +7,14 @@ Immich-Go GUI stores configuration in TOML files. API keys are stored in the OS 
 ```text
 {config_dir}/
 ├── profiles.toml              # Profile index
-├── locks/                     # Run lock files (runtime)
 ├── logs/                      # Rotating GUI log (immich-go-gui.log)
 └── profiles/
     └── {profile_name}/
         ├── config.toml        # Configuration-page settings only
-        └── secrets.toml       # Plaintext secrets (fallback only)
+        ├── secrets.toml       # Plaintext secrets (fallback only)
+        └── runs/              # Per-profile run history & redacted logs
+            ├── history.toml   # Up to 50 recent runs (schema_version = 1)
+            └── {run_id}.log   # 0600 secret-redacted PTY output logs
 ```
 
 ## Config Directory Paths
@@ -54,7 +56,6 @@ schema_version = 3
 theme = "system"                    # "system" | "light" | "dark"
 advanced_mode = false
 allow_untested_updates = false
-preferred_terminal = "auto"
 
 [server]
 url = "https://immich.example.com"
@@ -74,7 +75,6 @@ Workflow tab field values are **session-only** and are not written to `config.to
 | `general` | `theme` | string | `"system"` | UI theme |
 | `general` | `advanced_mode` | bool | `false` | Show advanced flag rows |
 | `general` | `allow_untested_updates` | bool | `false` | Allow immich-go versions outside tested range |
-| `general` | `preferred_terminal` | string | `"auto"` | Terminal emulator preference |
 | `server` | `url` | string | `""` | Immich server base URL |
 | `server` | `skip_ssl` | bool | `false` | Skip TLS verification |
 | `server` | `client_timeout_minutes` | int | `60` | Global HTTP timeout (minutes) for server-connected commands |
@@ -82,7 +82,7 @@ Workflow tab field values are **session-only** and are not written to `config.to
 
 ### Schema v2 → v3 migration
 
-On load, legacy `form_state` is discarded. If a v2 config had an **enabled** per-tab `client-timeout` advanced flag, that value is migrated into `server.client_timeout_minutes`.
+On load, legacy `form_state` and `general.preferred_terminal` are ignored/discarded (commands run in the embedded **Runs** PTY view). If a v2 config had an **enabled** per-tab `client-timeout` advanced flag, that value is migrated into `server.client_timeout_minutes`.
 
 ## secrets.toml (Fallback)
 
@@ -116,20 +116,29 @@ Separate from config directory:
 
 Theme and legacy API key may exist in `QSettings("Shitan198u", "ImmichGoGUI")`. API keys are migrated to keyring on first read.
 
-## Lock Files
+## Run History & Logs
 
-Runtime lock files in `{config_dir}/locks/run_{id}.lock`:
+Per-profile run metadata lives in `{config_dir}/profiles/{profile_name}/runs/history.toml` alongside `0600` secret-redacted `{run_id}.log` files (capped at 50 entries by default; older logs are pruned automatically):
 
-```json
-{
-  "run_id": "abc12345",
-  "gui_pid": 12345,
-  "started_at": "2026-01-01T00:00:00+00:00",
-  "tab_key": "upload-folder",
-  "command_summary": "upload from-folder /photos",
-  "binary_path": "/home/user/.immich-go-gui/bin/immich-go"
-}
+```toml
+schema_version = 1
+
+[[runs]]
+run_id = "abc1234567"
+profile_name = "default"
+tab_key = "upload-folder"
+dry_run = false
+status = "succeeded"            # "running" | "succeeded" | "failed" | "cancelled" | "interrupted"
+display_command = "immich-go upload from-folder /photos"
+started_at = "2026-01-01T00:00:00+00:00"
+finished_at = "2026-01-01T00:01:05+00:00"
+duration_seconds = 65.0
+exit_code = 0
+log_path = "/path/to/profiles/default/runs/abc1234567.log"
+owner_pid = 12345
 ```
+
+Any stale `running` record whose `owner_pid` has exited is reconciled to `interrupted` when the app starts or switches to that profile.
 
 ## Related
 

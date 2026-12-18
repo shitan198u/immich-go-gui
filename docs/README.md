@@ -52,7 +52,7 @@ Immich-Go GUI is a cross-platform desktop application (PySide6/Qt) that wraps th
   <div class="feature-card">
     <div class="icon"><svg xmlns="http://www.w3.org/2000/svg" width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"/><polyline points="22 4 12 14.01 9 11.01"/></svg></div>
     <h3>Pre-flight safety</h3>
-    <p>Connection tests, dry-run, process locks, and SHA256-verified binary downloads before long jobs start.</p>
+    <p>Connection tests, dry-run, single active run guard, and SHA256-verified binary downloads before long jobs start.</p>
   </div>
   <div class="feature-card">
     <div class="icon"><svg xmlns="http://www.w3.org/2000/svg" width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="4" y1="21" x2="4" y2="14"/><line x1="4" y1="10" x2="4" y2="3"/><line x1="12" y1="21" x2="12" y2="12"/><line x1="12" y1="8" x2="12" y2="3"/><line x1="20" y1="21" x2="20" y2="16"/><line x1="20" y1="12" x2="20" y2="3"/><line x1="1" y1="14" x2="7" y2="14"/><line x1="9" y1="8" x2="15" y2="8"/><line x1="17" y1="16" x2="23" y2="16"/></svg></div>
@@ -61,8 +61,8 @@ Immich-Go GUI is a cross-platform desktop application (PySide6/Qt) that wraps th
   </div>
   <div class="feature-card">
     <div class="icon"><svg xmlns="http://www.w3.org/2000/svg" width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="4 17 10 11 4 5"/><line x1="12" y1="19" x2="20" y2="19"/></svg></div>
-    <h3>Real terminal launches</h3>
-    <p>Jobs open in your preferred terminal so progress, errors, and resumes stay visible and inspectable.</p>
+    <h3>Embedded Runs terminal</h3>
+    <p>Jobs run inside the built-in Alacritty-backed Runs view with live output, search, cancellation, and saved history.</p>
   </div>
 </div>
 
@@ -90,7 +90,7 @@ Immich-Go GUI is a cross-platform desktop application (PySide6/Qt) that wraps th
   <a class="link-card" data-accent="amber" href="user-guide/troubleshooting/">
     <span class="card-kicker">Stuck?</span>
     <strong>Troubleshooting</strong>
-    <span class="card-desc">Locks, terminals, SSL, antivirus, and 403s — fix it fast.</span>
+    <span class="card-desc">Active runs, PTY output, SSL, antivirus, and 403s — fix it fast.</span>
   </a>
   <a class="link-card" data-accent="emerald" href="user-guide/security-and-privacy/">
     <span class="card-kicker">Trust</span>
@@ -229,7 +229,7 @@ flowchart TB
   <a class="link-card" data-accent="amber" href="user-guide/troubleshooting/">
     <span class="card-kicker">Support</span>
     <strong>Troubleshooting</strong>
-    <span class="card-desc">Locks, terminals, SSL, antivirus, 403s.</span>
+    <span class="card-desc">Active runs, PTY, SSL, antivirus, 403s.</span>
   </a>
   <a class="link-card" data-accent="sky" href="user-guide/faq/">
     <span class="card-kicker">Q&A</span>

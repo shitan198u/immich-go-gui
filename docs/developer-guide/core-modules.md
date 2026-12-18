@@ -142,18 +142,6 @@ Immich server connectivity.
 
 Uses `x-api-key` header; respects SSL skip setting.
 
-### `core/process_tracker.py`
-
-Run lock files to prevent concurrent immich-go executions.
-
-| Function | Purpose |
-|----------|---------|
-| `create_lock()` | Create JSON lock in `{config_dir}/locks/` |
-| `release_lock()` | Remove lock on completion |
-| `is_lock_active()` | Check if lock PID is alive |
-| `cleanup_stale_locks()` | Remove orphaned locks |
-| `scan_locks()` | List active locks |
-
 ### `core/run_engine.py` & `core/run_history.py`
 
 In-app embedded PTY execution and per-profile run transcript persistence.

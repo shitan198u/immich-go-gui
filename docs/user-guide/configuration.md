@@ -132,12 +132,11 @@ The Config tab shows:
 
 See [immich-go Compatibility](../reference/immich-go-compatibility.md) for version details.
 
-## Theme and Terminal
+## Theme
 
 | Setting | Options | Description |
 |---------|---------|-------------|
-| Theme | System / Light / Dark | UI appearance |
-| Preferred terminal | Auto or specific emulator | Which terminal opens when you click Run (platform-dependent) |
+| Theme | System / Light / Dark | UI appearance (synced with the embedded **Runs** terminal palette) |
 
 ## Saving Configuration
 

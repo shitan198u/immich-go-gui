@@ -56,10 +56,10 @@ Enable the options matching your library content. See [Advanced Flags](advanced-
 4. Review the command preview.
 5. Click **Run**.
 
-Stack operations can take considerable time on large libraries. Monitor progress in the terminal window.
+Stack operations can take considerable time on large libraries. Monitor progress in the embedded **Runs** view.
 
 ## Further Reading
 
 - [Configuration](configuration.md) — Server and API key setup
-- [Troubleshooting](troubleshooting.md) — Connection and lock issues
+- [Troubleshooting](troubleshooting.md) — Connection and active-run issues
 - [immich-go stack documentation](https://github.com/simulot/immich-go/)

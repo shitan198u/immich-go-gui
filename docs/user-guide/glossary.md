@@ -28,7 +28,7 @@ Terms used throughout Immich-Go GUI documentation and the immich-go ecosystem.
 | **TAB key** | Stable internal id such as `upload-folder` or `archive-gp` (not the keyboard key). |
 | **Allowlist** | Per-tab set of CLI flags the GUI may emit (`TAB_ALLOWED_FLAGS` shim; authoritative source is `core/flags.toml` via `flag_registry`) |
 | **Golden fixture** | Checked-in expected command state used by tests. |
-| **Process lock** | File under `{config_dir}/locks/` preventing concurrent GUI-launched jobs. |
+| **Runs view** | Built-in Alacritty-backed PTY view displaying live job output, search, cancellation, and per-profile run history. |
 | **Nuitka** | Python compiler used to produce standalone release binaries. |
 | **Release Please** | Automation that versions the project and updates `CHANGELOG.md` from conventional commits. |
 | **master** | Main repository branch; contributor PRs target `master`. |

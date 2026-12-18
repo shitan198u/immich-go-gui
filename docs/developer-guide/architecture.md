@@ -104,7 +104,6 @@ immich-go-gui/
 │   ├── profile_manager.py # Multi-profile index
 │   ├── binary_manager.py  # immich-go download / versions
 │   ├── network.py         # Pre-flight Immich checks
-│   ├── process_tracker.py # Legacy lock helpers
 │   ├── run_engine.py      # Embedded alacritty_pty run controller & env prep
 │   ├── run_history.py     # Per-profile run history & secret-free logs
 │   ├── validation.py
@@ -117,7 +116,7 @@ immich-go-gui/
 │   ├── activity_monitor.py# Activity-based auto-pause detection
 │   ├── network_awareness.py # Metered/SSID/offline detection & policy
 │   └── __init__.py        # Public re-exports
-├── tests/                 # Focused Pytest modules (33 modules, ~574 tests)
+├── tests/                 # Focused Pytest modules (33 modules, ~570 tests)
 ├── scripts/               # CLI help capture, sync checks, packaged Linux verifier, review bundles
 ├── docs/                  # User + developer + reference docs
 ├── packaging/             # Linux nfpm + Windows Inno Setup
@@ -130,7 +129,7 @@ immich-go-gui/
 |-------|-------|----------------|
 | **Entrypoint** | `app.py` | App startup, exception hook, CLI smoke flags (`--self-test`, `--smoke-test-gui`, `--smoke-test-terminal`) |
 | **UI** | `gui/`, `theme.py` | Window management, tab builders, mixins, widgets, visual feedback |
-| **Core** | `core/*.py` | CLI schema, command building, config, binary mgmt, process locks, monitor logic |
+| **Core** | `core/*.py` | CLI schema, command building, config, binary mgmt, PTY run engine/history, monitor logic |
 | **External** | immich-go CLI, Immich API, GitHub Releases | Runtime dependencies |
 
 The `core/` package MUST NOT import PySide6 or Qt. All network, file I/O, subprocess, and keyring operations live here so unit tests can run headlessly.

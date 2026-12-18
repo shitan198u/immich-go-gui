@@ -7,8 +7,8 @@ Common issues and how to resolve them. For short Q&A, see the [FAQ](faq.md). For
 | Symptom | Jump to |
 |---------|---------|
 | Defender / VirusTotal flag | [Windows antivirus](#windows-antivirus-false-positives) |
-| Run button grayed out | [Process already running](#run-button-disabled-process-already-running) |
-| No terminal window | [Terminal does not open](#terminal-does-not-open) |
+| Run button grayed out | [Process already running](#run-button-disabled-run-already-active) |
+| Embedded terminal error | [Embedded PTY fails to start](#embedded-pty-fails-to-start) |
 | Cannot reach Immich | [Server connection failed](#server-connection-failed) |
 | `403` during upload | [403 when pausing jobs](#403-forbidden-when-pausing-immich-jobs) |
 | Version warning on Config | [immich-go version warnings](#immich-go-version-warnings) |
@@ -27,29 +27,26 @@ Common issues and how to resolve them. For short Q&A, see the [FAQ](faq.md). For
 - Add an exclusion in Windows Defender for the install directory
 - Verify the download came from the official [GitHub Releases](https://github.com/shitan198u/immich-go-gui/releases) page
 
-## Run Button Disabled / Process Already Running
+## Run Button Disabled / Run Already Active
 
-**Symptom:** The Run button stays grayed out with a message about an active process.
+**Symptom:** The Run button stays grayed out with a message about an active run.
 
-**Cause:** The GUI tracks running immich-go jobs via lock files in `{config_dir}/locks/`. A lock remains while the terminal job is active or if a previous run did not clean up.
-
-**Solutions:**
-
-1. Close the terminal window running immich-go and wait a few seconds for lock cleanup.
-2. On Windows, the launcher uses a heartbeat process to clean locks when the terminal is killed abruptly — wait briefly and retry.
-3. Restart the GUI application.
-4. As a last resort, delete stale lock files in your config directory's `locks/` folder (only when no immich-go process is running).
-
-## Terminal Does Not Open
-
-**Symptom:** Clicking Run does nothing or shows a terminal launch error.
+**Cause:** The GUI allows one active manual run at a time inside the **Runs** view.
 
 **Solutions:**
 
-- **Linux:** Ensure a terminal emulator is installed (`gnome-terminal`, `konsole`, `xterm`, etc.). Set preferred terminal in Config if Auto detection fails.
-- **macOS:** Terminal.app or iTerm should be available on PATH.
-- **Windows:** cmd.exe is used by default; verify it is accessible.
-- Check file permissions on the immich-go binary in `~/.immich-go-gui/bin/{version}/` (or legacy flat path under `~/.immich-go-gui/bin/`).
+1. Click **View Active Run** (or open **Runs** in the sidebar) to inspect live progress.
+2. If you want to stop the job, click **Cancel Run** inside the **Runs** view; it terminates the child process tree cleanly and re-enables **Run**.
+
+## Embedded PTY Fails to Start
+
+**Symptom:** Clicking Run shows a PTY launch error or no output appears in **Runs**.
+
+**Solutions:**
+
+- Check file permissions on the `immich-go` binary in `~/.immich-go-gui/bin/{version}/` (or legacy flat path under `~/.immich-go-gui/bin/`).
+- Confirm the **Config** tab resolves a valid executable path (click **Check Binary** or re-download).
+- If running from source, ensure `uv sync --dev` built the `alacritty_pty` native extension cleanly.
 
 ## Server Connection Failed
 
