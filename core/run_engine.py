@@ -1,0 +1,342 @@
+"""Embedded PTY execution controller for interactive immich-go runs.
+
+Pure Python, Qt-free module wrapping ``alacritty_pty.PtySession`` so the GUI
+owns the child process tree directly and passes secrets strictly in memory.
+"""
+
+from __future__ import annotations
+
+import logging
+import os
+import time
+import uuid
+from collections.abc import Callable, Iterable
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Any
+
+from .binary_manager import _SENSITIVE_CHILD_ENV_KEYS, scrub_sensitive_env
+from .models import CommandPlan, RunRecord, RunStatus
+from .profile_manager import active_profile_name
+from .run_history import save_run_log, upsert_run_record
+
+_log = logging.getLogger(__name__)
+
+_APPIMAGE_LD_MARKERS = frozenset(
+    {
+        "IMMICH_GO_GUI_UNSET_LD_LIBRARY_PATH",
+        "IMMICH_GO_GUI_ORIG_LD_LIBRARY_PATH",
+    }
+)
+
+
+def prepare_pty_environment(plan_env: dict[str, str] | None = None) -> dict[str, str]:
+    """Build an in-memory child env dict with scrubbed host tokens and AppImage LD fixes."""
+    child_env = scrub_sensitive_env()
+    caller_extra = dict(plan_env or {})
+
+    # Mirror AppImage LD_LIBRARY_PATH restoration before spawning child binaries
+    # so bundled Qt shared libraries are never leaked into immich-go.
+    unset_ld = caller_extra.pop(
+        "IMMICH_GO_GUI_UNSET_LD_LIBRARY_PATH",
+        child_env.pop("IMMICH_GO_GUI_UNSET_LD_LIBRARY_PATH", None),
+    )
+    orig_ld = caller_extra.pop(
+        "IMMICH_GO_GUI_ORIG_LD_LIBRARY_PATH",
+        child_env.pop("IMMICH_GO_GUI_ORIG_LD_LIBRARY_PATH", None),
+    )
+    if unset_ld:
+        child_env.pop("LD_LIBRARY_PATH", None)
+    elif orig_ld is not None:
+        child_env["LD_LIBRARY_PATH"] = orig_ld
+
+    for key, val in caller_extra.items():
+        if key not in _APPIMAGE_LD_MARKERS:
+            child_env[key] = val
+
+    for key in _SENSITIVE_CHILD_ENV_KEYS:
+        child_env.pop(key, None)
+
+    child_env["TERM"] = "xterm-256color"
+    child_env["COLORTERM"] = "truecolor"
+    return child_env
+
+
+def redact_secrets(text: str, secret_values: Iterable[str]) -> str:
+    """Replace any non-empty secret values in captured output before saving logs."""
+    result = text
+    for secret in sorted({s for s in secret_values if s}, key=len, reverse=True):
+        result = result.replace(secret, "***REDACTED***")
+    return result
+
+
+def _resolve_binary(binary_path: str) -> str:
+    try:
+        resolved = Path(binary_path).expanduser().resolve()
+        if resolved.is_file():
+            return str(resolved)
+    except OSError:
+        pass
+    return binary_path
+
+
+def _extract_destination_path(plan: CommandPlan) -> str:
+    for arg in plan.argv:
+        if arg.startswith("--write-to-folder="):
+            return arg.split("=", 1)[1].strip()
+    return ""
+
+
+def _default_session_factory(
+    *,
+    argv: list[str],
+    env: dict[str, str],
+    cwd: str | None,
+    cols: int,
+    rows: int,
+    scrollback: int,
+) -> Any:
+    import importlib
+
+    pty_mod = importlib.import_module("alacritty_pty")
+    session_cls = getattr(pty_mod, "PtySession")
+    return session_cls.spawn(
+        argv=argv,
+        env=env,
+        cwd=cwd,
+        cols=cols,
+        rows=rows,
+        scrollback=scrollback,
+    )
+
+
+def _kill_process_tree_fallback(pid: int | None) -> None:
+    if not pid or pid <= 0:
+        return
+    try:
+        import psutil
+
+        parent = psutil.Process(pid)
+    except Exception:
+        return
+
+    children: list[Any] = []
+    try:
+        children = parent.children(recursive=True)
+    except Exception:
+        pass
+
+    for child in reversed(children):
+        try:
+            child.terminate()
+        except Exception:
+            pass
+    try:
+        parent.terminate()
+    except Exception:
+        pass
+
+    targets = children + [parent]
+    try:
+        _, alive = psutil.wait_procs(targets, timeout=0.5)
+        for proc in alive:
+            try:
+                proc.kill()
+            except Exception:
+                pass
+    except Exception:
+        pass
+
+
+class RunController:
+    """Owns the active embedded PTY run, lifecycle transitions, and log capture."""
+
+    def __init__(
+        self,
+        *,
+        record: RunRecord,
+        session: Any,
+        secret_values: list[str],
+        monotonic_start: float,
+    ) -> None:
+        self.record = record
+        self.session = session
+        self._secret_values = secret_values
+        self._monotonic_start = monotonic_start
+        self.cancelled = False
+        self.finished = False
+        self._last_alt_frame = ""
+        self._last_alt_rev = 0
+
+    @classmethod
+    def start(
+        cls,
+        plan: CommandPlan,
+        *,
+        profile_name: str | None = None,
+        cols: int = 100,
+        rows: int = 30,
+        scrollback: int = 10000,
+        destination_path: str = "",
+        working_dir: str | None = None,
+        session_factory: Callable[..., Any] | None = None,
+    ) -> RunController:
+        """Spawn ``plan`` inside a new embedded PTY and persist a RUNNING record."""
+        if not plan.binary_path or not plan.argv:
+            raise ValueError("CommandPlan must specify binary_path and argv.")
+
+        resolved_bin = _resolve_binary(plan.binary_path)
+        argv = [resolved_bin, *plan.argv]
+        child_env = prepare_pty_environment(plan.env)
+        secret_values = [
+            v
+            for k, v in plan.env.items()
+            if v and ("KEY" in k.upper() or "TOKEN" in k.upper() or "SECRET" in k.upper())
+        ]
+
+        safe_cwd = working_dir
+        if not safe_cwd:
+            home = Path.home()
+            safe_cwd = str(home) if home.is_dir() else os.getcwd()
+
+        target_profile = (profile_name or "").strip() or active_profile_name()
+        run_id = uuid.uuid4().hex[:10]
+        display_cmd = (
+            " ".join(plan.display_argv)
+            if plan.display_argv
+            else f"{resolved_bin} {' '.join(plan.argv)}"
+        )
+        dest = destination_path or _extract_destination_path(plan)
+        now_iso = datetime.now(UTC).isoformat()
+
+        record = RunRecord(
+            run_id=run_id,
+            profile_name=target_profile,
+            tab_key=plan.tab_key,
+            dry_run=bool(plan.dry_run),
+            status=RunStatus.RUNNING,
+            display_command=display_cmd,
+            started_at=now_iso,
+            destination_path=dest,
+        )
+
+        factory = session_factory or _default_session_factory
+        session = factory(
+            argv=argv,
+            env=child_env,
+            cwd=safe_cwd,
+            cols=max(1, int(cols)),
+            rows=max(1, int(rows)),
+            scrollback=max(100, int(scrollback)),
+        )
+        upsert_run_record(record)
+        return cls(
+            record=record,
+            session=session,
+            secret_values=secret_values,
+            monotonic_start=time.monotonic(),
+        )
+
+    @property
+    def run_id(self) -> str:
+        return self.record.run_id
+
+    def elapsed_seconds(self) -> float:
+        if self.finished:
+            return self.record.duration_seconds
+        return max(0.0, time.monotonic() - self._monotonic_start)
+
+    def poll(self) -> RunRecord | None:
+        """Advance completion state once the PTY child exits; returns RunRecord when done."""
+        if self.finished:
+            return self.record
+
+        # Snapshot alternate-screen content only when revision advances so
+        # cancel/crash inside Bubbletea retains the last rendered frame cleanly.
+        try:
+            rev = self.session.revision()
+            if rev != self._last_alt_rev:
+                self._last_alt_rev = rev
+                if self.session.snapshot().alt_screen:
+                    frame_text = self.session.viewport_plain_text()
+                    if frame_text.strip():
+                        self._last_alt_frame = frame_text
+        except Exception:
+            pass
+
+        exit_code = self.session.poll_exit()
+        if exit_code is None:
+            return None
+
+        self.finished = True
+        duration = max(0.0, time.monotonic() - self._monotonic_start)
+        raw_log = ""
+        try:
+            raw_log = self.session.export_plain_text(True)
+        except Exception:
+            raw_log = ""
+        if not raw_log.strip() and self._last_alt_frame.strip():
+            raw_log = self._last_alt_frame
+        elif (
+            self._last_alt_frame.strip()
+            and self.cancelled
+            and self._last_alt_frame.strip() not in raw_log
+        ):
+            raw_log = (
+                f"{raw_log.rstrip()}\n\n--- Last TUI screen ---\n{self._last_alt_frame}"
+                if raw_log.strip()
+                else self._last_alt_frame
+            )
+
+        clean_log = redact_secrets(raw_log, self._secret_values)
+        self._secret_values.clear()
+        log_path = save_run_log(
+            self.record.run_id, clean_log, profile_name=self.record.profile_name
+        )
+
+        self.record.finished_at = datetime.now(UTC).isoformat()
+        self.record.duration_seconds = duration
+        self.record.exit_code = int(exit_code)
+        self.record.log_path = str(log_path)
+        if self.cancelled:
+            self.record.status = RunStatus.CANCELLED
+        elif exit_code == 0:
+            self.record.status = RunStatus.SUCCEEDED
+        else:
+            self.record.status = RunStatus.FAILED
+
+        upsert_run_record(self.record)
+        return self.record
+
+    def send_interrupt(self) -> None:
+        if not self.finished:
+            self.session.send_interrupt()
+
+    def cancel(self, grace_ms: int = 1500) -> RunRecord | None:
+        """Request termination of the active PTY child tree and finalize history."""
+        if self.finished:
+            return self.record
+        self.cancelled = True
+        pid = None
+        try:
+            pid = self.session.process_id()
+        except Exception:
+            pass
+        try:
+            self.session.terminate(grace_ms)
+        finally:
+            if pid and self.session.is_running():
+                _kill_process_tree_fallback(pid)
+        return self.poll()
+
+    def write_bytes(self, data: bytes) -> None:
+        if data and not self.finished:
+            self.session.write_bytes(data)
+
+    def resize(self, cols: int, rows: int) -> None:
+        self.session.resize(max(1, int(cols)), max(1, int(rows)))
+
+    def set_theme_colors(
+        self, fg: tuple[int, int, int], bg: tuple[int, int, int], cursor: tuple[int, int, int]
+    ) -> None:
+        self.session.set_theme_colors(fg, bg, cursor)

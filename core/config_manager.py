@@ -317,7 +317,6 @@ def load_config(path: Path | None = None, profile_name: str | None = None) -> Ap
     cfg.theme_mode = gen.get("theme", "system")
     cfg.advanced_mode = gen.get("advanced_mode", False)
     cfg.allow_untested_updates = gen.get("allow_untested_updates", False)
-    cfg.preferred_terminal = gen.get("preferred_terminal", "auto")
 
     srv = data.get("server", {})
     cfg.server_url = srv.get("url", "")
@@ -394,7 +393,6 @@ def save_config(
             "theme": config.theme_mode,
             "advanced_mode": config.advanced_mode,
             "allow_untested_updates": config.allow_untested_updates,
-            "preferred_terminal": config.preferred_terminal,
         },
         "server": {
             "url": config.server_url,

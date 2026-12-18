@@ -1,7 +1,6 @@
 import json
 import os
 import sys
-import tempfile
 from pathlib import Path
 from unittest.mock import patch
 
@@ -593,22 +592,26 @@ def test_validate_server_url():
     assert "whitespace" in err.lower()
 
 
-def test_cleanup_stale_temp_dirs(tmp_path, monkeypatch):
-    import time
+def test_prepare_pty_environment_and_redaction(monkeypatch):
+    from core.run_engine import prepare_pty_environment, redact_secrets
 
-    from core.terminal_launcher import cleanup_stale_temp_dirs
-
-    dummy_dir = tmp_path / "immich-go-run-test"
-    dummy_dir.mkdir()
-    monkeypatch.setattr(tempfile, "gettempdir", lambda: str(tmp_path))
-
-    # Set mtime to 30 hours ago
-    past_mtime = time.time() - (30 * 3600)
-    os.utime(dummy_dir, (past_mtime, past_mtime))
-
-    cleaned = cleanup_stale_temp_dirs(max_age_hours=24)
-    assert cleaned == 1
-    assert not dummy_dir.exists()
+    monkeypatch.setenv("GITHUB_TOKEN", "ghp_secret")
+    monkeypatch.setenv("LD_LIBRARY_PATH", "/app/usr/lib")
+    env = prepare_pty_environment(
+        {
+            "IMMICH_GO_UPLOAD_API_KEY": "my-api-secret",
+            "IMMICH_GO_GUI_UNSET_LD_LIBRARY_PATH": "1",
+        }
+    )
+    assert "GITHUB_TOKEN" not in env
+    assert "LD_LIBRARY_PATH" not in env
+    assert "IMMICH_GO_GUI_UNSET_LD_LIBRARY_PATH" not in env
+    assert env["IMMICH_GO_UPLOAD_API_KEY"] == "my-api-secret"
+    assert env["TERM"] == "xterm-256color"
+    assert (
+        redact_secrets("key=my-api-secret ok", ["my-api-secret"])
+        == "key=***REDACTED*** ok"
+    )
 
 
 def test_advanced_keys_match_registry():

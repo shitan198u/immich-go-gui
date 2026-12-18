@@ -6,7 +6,6 @@ Pure Python module (Qt-free) used by ``app.py --smoke-test-e2e`` and pytest.
 from __future__ import annotations
 
 import os
-import shlex
 import shutil
 import struct
 import subprocess
@@ -21,6 +20,7 @@ from core.binary_manager import (
     parse_version_output,
     scrub_sensitive_env,
 )
+from core.cli_schema import TAB_COMMANDS
 from core.command_builder import (
     CommandPlan,
     build_plan_from_state,
@@ -35,7 +35,7 @@ from core.config_manager import (
     save_server_url,
 )
 from core.network import normalize_server_url, test_immich_connection
-from core.terminal_launcher import _write_posix_env_file
+from core.run_engine import prepare_pty_environment
 
 
 def create_sample_png(dest_dir: Path, filename: str = "e2e_sample.png") -> Path:
@@ -64,52 +64,21 @@ def execute_plan_via_launcher_env(
     plan: CommandPlan,
     timeout: float = 120.0,
 ) -> tuple[int, str, str]:
-    """Execute a CommandPlan using the same env-file secret delivery as terminal_launcher."""
+    """Execute a CommandPlan using direct in-memory scrubbed environment injection."""
     if not plan.binary_path or not plan.argv:
         raise RuntimeError("CommandPlan has empty binary_path or argv")
 
     full_cmd = [plan.binary_path, *plan.argv]
-    temp_dir = Path(tempfile.mkdtemp(prefix="immich-e2e-run-"))
-    try:
-        if os.name == "posix":
-            os.chmod(temp_dir, 0o700)
-            env_sh = _write_posix_env_file(temp_dir, plan.env)
-            cmd_quoted = " ".join(shlex.quote(arg) for arg in full_cmd)
-            script_parts = ["set -e"]
-            if env_sh is not None:
-                script_parts.extend(
-                    [
-                        f"ENV_FILE={shlex.quote(str(env_sh))}",
-                        'if [ -f "$ENV_FILE" ]; then',
-                        '  . "$ENV_FILE"',
-                        '  rm -f "$ENV_FILE"',
-                        "fi",
-                    ]
-                )
-            script_parts.append(f"exec {cmd_quoted}")
-            proc = subprocess.run(
-                ["bash", "-c", "\n".join(script_parts)],
-                env=scrub_sensitive_env(),
-                capture_output=True,
-                text=True,
-                stdin=subprocess.DEVNULL,
-                timeout=timeout,
-                check=False,
-            )
-            return proc.returncode, proc.stdout, proc.stderr
-
-        proc = subprocess.run(
-            full_cmd,
-            env=scrub_sensitive_env(plan.env),
-            capture_output=True,
-            text=True,
-            stdin=subprocess.DEVNULL,
-            timeout=timeout,
-            check=False,
-        )
-        return proc.returncode, proc.stdout, proc.stderr
-    finally:
-        shutil.rmtree(temp_dir, ignore_errors=True)
+    proc = subprocess.run(
+        full_cmd,
+        env=prepare_pty_environment(plan.env),
+        capture_output=True,
+        text=True,
+        stdin=subprocess.DEVNULL,
+        timeout=timeout,
+        check=False,
+    )
+    return proc.returncode, proc.stdout, proc.stderr
 
 
 def verify_immich_has_assets(
@@ -184,6 +153,12 @@ def _run_checked_scenario(
     )
     if plan.errors:
         raise RuntimeError(f"E2E scenario '{name}' plan errors: {plan.errors}")
+
+    # Upload commands start an interactive Bubbletea TUI unless --no-ui precedes
+    # positional paths; headless subprocess smoke checks must pass --no-ui.
+    if tab_key.startswith("upload-") and "--no-ui" not in plan.argv:
+        cmd_count = len(TAB_COMMANDS.get(tab_key, ()))
+        plan.argv.insert(cmd_count, "--no-ui")
 
     if api_key and any(api_key in arg for arg in plan.argv):
         raise RuntimeError(f"E2E scenario '{name}' leaked API key into argv")

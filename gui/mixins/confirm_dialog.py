@@ -112,7 +112,7 @@ class ConfirmDialogMixin:
         desc = QLabel(
             "A dry run simulates the action. No files are changed."
             if is_dry_run
-            else "This executes the real command in an external terminal."
+            else "This executes the real command in the embedded Runs terminal."
         )
         desc.setObjectName("DlgDesc")
         desc.setWordWrap(True)

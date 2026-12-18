@@ -6,6 +6,7 @@ from .eliding_label import ElidingLabel
 from .navigation import NavItem
 from .status_card import StatusCard
 from .switch_button import SwitchButton
+from .terminal_canvas import TerminalCanvas
 
 __all__ = [
     "AdvancedFlagRow",
@@ -18,6 +19,7 @@ __all__ = [
     "NavItem",
     "StatusCard",
     "SwitchButton",
+    "TerminalCanvas",
     "make_banner",
     "spin_with_unit_label",
 ]

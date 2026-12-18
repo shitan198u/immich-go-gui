@@ -115,17 +115,9 @@ cd <extracted-dir>
 ./Immich-Go-GUI
 ```
 
-### Terminal emulator required
+### Embedded Terminal (`Runs` View)
 
-The GUI launches an external terminal. Install at least one of:
-
-- `gnome-terminal`
-- `konsole`
-- `xfce4-terminal`
-- `xterm`
-- `alacritty` / `kitty` (if detected by your preferred-terminal setting)
-
-Set **Preferred terminal** on the Config tab if Auto fails.
+Interactive workflows (`Upload`, `Archive`, and `Stack`) run inside the built-in Alacritty-backed `Runs` terminal view across Linux, Windows, and macOS — no separate external terminal emulator needs to be installed.
 
 ### Keyring on headless / minimal desktops
 

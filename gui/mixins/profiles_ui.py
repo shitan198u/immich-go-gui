@@ -47,6 +47,10 @@ class ProfilesUIMixin:
             self.load_configuration()
             self.update_profiles_menu()
             self.update_window_title()
+            if hasattr(self, "runs_page") and hasattr(
+                self.runs_page, "on_profile_changed"
+            ):
+                self.runs_page.on_profile_changed(target_name)
             if hasattr(self, "update_status"):
                 self.update_status()
         except Exception as e:
@@ -116,6 +120,10 @@ class ProfilesUIMixin:
                 rename_profile(active, clean_n)
                 self.update_profiles_menu()
                 self.update_window_title()
+                if hasattr(self, "runs_page") and hasattr(
+                    self.runs_page, "refresh_history"
+                ):
+                    self.runs_page.refresh_history()
             except Exception as e:
                 QMessageBox.critical(self, "Error Renaming Profile", str(e))
 

@@ -1,5 +1,6 @@
 # nuitka-project: --assume-yes-for-downloads
 # nuitka-project: --enable-plugin=pyside6
+# nuitka-project: --include-package=alacritty_pty
 # nuitka-project: --include-package=core
 # nuitka-project: --include-package=gui
 # nuitka-project: --include-data-files=immich-go-gui.png=immich-go-gui.png
@@ -141,102 +142,22 @@ def run_self_test() -> int:
         return 1
 
 
-def _get_macos_terminal_window_ids() -> set[int]:
-    """Return open Terminal.app window IDs on macOS without launching Terminal."""
-    if sys.platform != "darwin":
-        return set()
-    import subprocess
-
-    try:
-        running = subprocess.run(
-            [
-                "osascript",
-                "-e",
-                'tell application "System Events" to (name of processes) contains "Terminal"',
-            ],
-            capture_output=True,
-            text=True,
-            timeout=5,
-            check=False,
-        )
-        if running.returncode != 0 or running.stdout.strip().lower() != "true":
-            return set()
-
-        ids_proc = subprocess.run(
-            [
-                "osascript",
-                "-e",
-                'tell application "Terminal" to get id of every window',
-            ],
-            capture_output=True,
-            text=True,
-            timeout=5,
-            check=False,
-        )
-        if ids_proc.returncode != 0:
-            return set()
-        return {
-            int(part.strip())
-            for part in ids_proc.stdout.split(",")
-            if part.strip().isdigit()
-        }
-    except Exception:
-        return set()
-
-
-def _close_macos_terminal_windows(window_ids: set[int]) -> None:
-    """Close only specific Terminal.app windows opened during smoke testing."""
-    if sys.platform != "darwin" or not window_ids:
-        return
-    import subprocess
-
-    for win_id in sorted(window_ids):
-        try:
-            subprocess.run(
-                [
-                    "osascript",
-                    "-e",
-                    "on run argv",
-                    "-e",
-                    'tell application "Terminal" to close (every window whose id is ((item 1 of argv) as integer))',
-                    "-e",
-                    "end run",
-                    str(win_id),
-                ],
-                capture_output=True,
-                timeout=5,
-                check=False,
-            )
-        except Exception:
-            pass
-
-
-def run_terminal_smoke_test(timeout_seconds: float = 30.0) -> int:
-    """
-    Run smoke diagnostics: verify Qt application initialization and that
-    launch_external_terminal successfully spawns the OS-native terminal
-    and executes a non-destructive test command.
-
-    Parameters:
-        timeout_seconds: Maximum time to wait for the sentinel command to execute.
-
-    Returns:
-        int: `0` on success, `1` on failure.
-    """
+def run_terminal_smoke_test(timeout_seconds: float = 20.0) -> int:
+    """Verify embedded alacritty_pty + TerminalCanvas PTY execution inside Qt."""
     import os
     import shutil
     import tempfile
     import time
 
     temp_dir: Path | None = None
-    lock_path: Path | None = None
-    result_pid: int | None = None
-    before_terminal_windows: set[int] = set()
+    temp_cfg_dir: Path | None = None
+    prev_cfg_env = os.environ.get("IMMICH_GO_GUI_CONFIG")
+    controller = None
+    canvas = None
 
     try:
         from PySide6.QtWidgets import QApplication
 
-        # 1. Initialize Qt (verifies PySide6 shared libraries & plugins load in standalone bundle)
         app = QApplication.instance()
         if app is None:
             if (
@@ -247,67 +168,95 @@ def run_terminal_smoke_test(timeout_seconds: float = 30.0) -> int:
                 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
             app = QApplication(sys.argv)
 
-        from core.process_tracker import create_lock, release_lock
-        from core.terminal_launcher import launch_external_terminal
+        if prev_cfg_env is None:
+            temp_cfg_dir = Path(tempfile.mkdtemp(prefix="immich-smoke-cfg-"))
+            os.environ["IMMICH_GO_GUI_CONFIG"] = str(temp_cfg_dir / "config.toml")
+
+        from core.models import CommandPlan, RunStatus
+        from core.run_engine import RunController
+        from gui.widgets.terminal_canvas import TerminalCanvas
 
         temp_dir = Path(tempfile.mkdtemp(prefix="immich-smoke-"))
-        sentinel_file = temp_dir / "sentinel.txt"
-        # 2. Write a cross-platform helper script that writes the sentinel token
         token = f"SMOKE_SUCCESS_{int(time.time())}"
         if sys.platform.startswith("win"):
             helper = temp_dir / "helper.bat"
-            helper.write_text(f'@echo {token}>"{sentinel_file}"\r\n', encoding="utf-8")
+            helper.write_text(f"@echo {token}\r\n@exit /b 0\r\n", encoding="utf-8")
+            full_cmd = ["cmd.exe", "/c", str(helper)]
         else:
             helper = temp_dir / "helper.sh"
             helper.write_text(
-                f'#!/bin/sh\necho "{token}" > "{sentinel_file}"\n', encoding="utf-8"
+                f"#!/bin/sh\nprintf '\\033[38;2;79;179;164m{token}\\033[0m\\n'\n",
+                encoding="utf-8",
             )
             helper.chmod(0o755)
+            full_cmd = [str(helper)]
 
-        lock_path = create_lock(
-            tab_key="smoke-test",
-            command_summary="smoke-test-terminal",
-            binary_path=str(helper),
+        plan = CommandPlan(
+            argv=full_cmd[1:] or ["--smoke"],
+            env={},
+            display_argv=full_cmd,
+            tab_key="upload-folder",
+            dry_run=True,
+            binary_path=full_cmd[0],
+        )
+        # Note: pass empty options for helper script while keeping CommandPlan valid
+        plan.argv = []
+        controller = RunController.start(
+            CommandPlan(
+                argv=full_cmd[1:] if len(full_cmd) > 1 else [str(helper)],
+                env={},
+                display_argv=full_cmd,
+                tab_key="upload-folder",
+                dry_run=True,
+                binary_path=full_cmd[0] if len(full_cmd) > 1 else "/bin/sh",
+            ),
+            cols=80,
+            rows=20,
         )
 
-        if sys.platform == "darwin":
-            before_terminal_windows = _get_macos_terminal_window_ids()
+        canvas = TerminalCanvas()
+        canvas.resize(640, 320)
+        canvas.attach_session(controller.session, interactive=True)
+        canvas.show()
 
-        # 3. Preserve OS env (Windows cmd.exe needs SYSTEMROOT/PATH) and enable headless mode
-        launch_env = os.environ.copy()
-        launch_env["IMMICH_GO_GUI_HEADLESS"] = "1"
-        result = launch_external_terminal(
-            command=[str(helper)],
-            env=launch_env,
-            lock_path=lock_path,
-        )
+        deadline = time.time() + timeout_seconds
+        finished_record = None
+        while time.time() < deadline:
+            app.processEvents()
+            finished_record = controller.poll()
+            if finished_record is not None:
+                break
+            time.sleep(0.05)
 
-        if not result.ok:
+        if finished_record is None:
             print(
-                f"smoke-test-terminal: failed to launch terminal: {result.message}",
+                f"smoke-test-terminal: timed out after {timeout_seconds}s waiting for embedded PTY exit",
                 file=sys.stderr,
             )
             return 1
 
-        result_pid = result.pid
-
-        # 4. Poll for sentinel file with strict timeout to prevent CI hangs
-        deadline = time.time() + timeout_seconds
-        success = False
-        while time.time() < deadline:
-            if sentinel_file.is_file():
-                try:
-                    content = sentinel_file.read_text(encoding="utf-8")
-                    if token in content:
-                        success = True
-                        break
-                except OSError:
-                    pass
-            time.sleep(0.3)
-
-        if not success:
+        if (
+            finished_record.status != RunStatus.SUCCEEDED
+            or finished_record.exit_code != 0
+        ):
             print(
-                f"smoke-test-terminal: timed out after {timeout_seconds}s waiting for sentinel execution",
+                f"smoke-test-terminal: unexpected status={finished_record.status} exit={finished_record.exit_code}",
+                file=sys.stderr,
+            )
+            return 1
+
+        rendered_text = controller.session.export_plain_text(True)
+        if token not in rendered_text:
+            print(
+                f"smoke-test-terminal: sentinel token missing from terminal buffer: {rendered_text!r}",
+                file=sys.stderr,
+            )
+            return 1
+
+        pixmap = canvas.grab()
+        if pixmap.isNull():
+            print(
+                "smoke-test-terminal: TerminalCanvas rendered null pixmap",
                 file=sys.stderr,
             )
             return 1
@@ -320,37 +269,21 @@ def run_terminal_smoke_test(timeout_seconds: float = 30.0) -> int:
         return 1
 
     finally:
-        # 5. Clean up only the launched terminal session and temporary files
-        if result_pid:
+        if controller is not None and not controller.finished:
             try:
-                if sys.platform.startswith("win"):
-                    import subprocess
-
-                    subprocess.run(
-                        ["taskkill", "/F", "/T", "/PID", str(result_pid)],
-                        capture_output=True,
-                        check=False,
-                    )
-                else:
-                    import signal
-
-                    os.kill(result_pid, signal.SIGTERM)
+                controller.cancel(grace_ms=300)
             except Exception:
                 pass
-
-        if sys.platform == "darwin":
-            new_terminal_windows = (
-                _get_macos_terminal_window_ids() - before_terminal_windows
-            )
-            _close_macos_terminal_windows(new_terminal_windows)
-
-        if lock_path is not None:
+        if canvas is not None:
             try:
-                from core.process_tracker import release_lock
-
-                release_lock(lock_path)
+                canvas.detach_session()
+                canvas.close()
             except Exception:
                 pass
+        if prev_cfg_env is None:
+            os.environ.pop("IMMICH_GO_GUI_CONFIG", None)
+        if temp_cfg_dir is not None:
+            shutil.rmtree(temp_cfg_dir, ignore_errors=True)
         if temp_dir is not None:
             shutil.rmtree(temp_dir, ignore_errors=True)
 
@@ -419,6 +352,7 @@ def _exercise_gui_smoke(
             (2, "archive", getattr(window, "btn_archive", None)),
             (3, "stack", getattr(window, "btn_stack", None)),
             (4, "monitor", getattr(window, "btn_monitor", None)),
+            (5, "runs", getattr(window, "btn_runs", None)),
             (0, "configuration", getattr(window, "btn_config", None)),
         ]
         for idx, crumb, btn in nav_sequence:

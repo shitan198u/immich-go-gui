@@ -6,6 +6,12 @@ dist/
 wheels/
 *.egg-info
 
+# Rust extension build artifacts
+target/
+crates/*/target/
+**/*.so
+**/*.pyd
+
 # Virtual environments
 .venv
 immich-go/*

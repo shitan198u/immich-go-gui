@@ -6,10 +6,10 @@ Immich-Go GUI is a graphical front-end for [immich-go](https://github.com/simulo
 
 - Configure server credentials and paths through forms instead of memorizing CLI flags
 - Preview the constructed command before running it
-- Launch immich-go in an external terminal window
+- Run immich-go directly inside the built-in **Runs** terminal view with run history and saved logs
 - Save and reload settings across sessions using profiles
 
-The application does not run immich-go inside the GUI window. It builds the command, opens your system terminal, and tracks the process until it finishes.
+The application builds the command and runs immich-go in an embedded interactive terminal tab (`Runs`) while keeping your API keys in memory rather than in CLI arguments.
 
 ## Installation Options
 

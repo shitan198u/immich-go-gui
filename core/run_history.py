@@ -1,0 +1,212 @@
+"""Per-profile run history and secret-free transcript persistence.
+
+Pure Python, Qt-free module.
+"""
+
+from __future__ import annotations
+
+import logging
+import tomllib
+from datetime import UTC, datetime
+from pathlib import Path
+
+import tomli_w
+
+from .config_manager import _atomic_write_text
+from .models import RunRecord, RunStatus
+from .profile_manager import active_profile_name, profile_dir
+
+_log = logging.getLogger(__name__)
+
+DEFAULT_HISTORY_LIMIT = 50
+
+
+def profile_runs_dir(profile_name: str | None = None) -> Path:
+    """Return the per-profile runs storage directory (creating it if absent)."""
+    target = (profile_name or "").strip() or active_profile_name()
+    runs_dir = profile_dir(target) / "runs"
+    runs_dir.mkdir(parents=True, exist_ok=True)
+    return runs_dir
+
+
+def history_file_path(profile_name: str | None = None) -> Path:
+    """Return the per-profile ``history.toml`` path."""
+    return profile_runs_dir(profile_name) / "history.toml"
+
+
+def _record_to_dict(record: RunRecord) -> dict[str, object]:
+    data: dict[str, object] = {
+        "run_id": record.run_id,
+        "profile_name": record.profile_name,
+        "tab_key": record.tab_key,
+        "dry_run": bool(record.dry_run),
+        "status": record.status.value,
+        "display_command": record.display_command,
+        "started_at": record.started_at,
+        "finished_at": record.finished_at,
+        "duration_seconds": round(float(record.duration_seconds), 3),
+        "log_path": record.log_path,
+        "destination_path": record.destination_path,
+    }
+    if record.exit_code is not None:
+        data["exit_code"] = int(record.exit_code)
+    return data
+
+
+def _dict_to_record(raw: dict) -> RunRecord | None:
+    run_id = str(raw.get("run_id", "")).strip()
+    if not run_id:
+        return None
+    status_raw = str(raw.get("status", RunStatus.INTERRUPTED.value)).strip().lower()
+    try:
+        status = RunStatus(status_raw)
+    except ValueError:
+        status = RunStatus.INTERRUPTED
+    exit_raw = raw.get("exit_code")
+    exit_code: int | None
+    try:
+        exit_code = int(exit_raw) if exit_raw is not None else None
+    except (TypeError, ValueError):
+        exit_code = None
+    try:
+        duration = float(raw.get("duration_seconds", 0.0) or 0.0)
+    except (TypeError, ValueError):
+        duration = 0.0
+    return RunRecord(
+        run_id=run_id,
+        profile_name=str(raw.get("profile_name", "default")),
+        tab_key=str(raw.get("tab_key", "")),
+        dry_run=bool(raw.get("dry_run", False)),
+        status=status,
+        display_command=str(raw.get("display_command", "")),
+        started_at=str(raw.get("started_at", "")),
+        finished_at=str(raw.get("finished_at", "")),
+        duration_seconds=duration,
+        exit_code=exit_code,
+        log_path=str(raw.get("log_path", "")),
+        destination_path=str(raw.get("destination_path", "")),
+    )
+
+
+def _save_history_list(records: list[RunRecord], profile_name: str | None = None) -> None:
+    path = history_file_path(profile_name)
+    payload = {"schema_version": 1, "runs": [_record_to_dict(r) for r in records]}
+    _atomic_write_text(path, tomli_w.dumps(payload), mode=0o600)
+
+
+def load_run_history(profile_name: str | None = None) -> list[RunRecord]:
+    """Load persisted run records (newest first) for the given or active profile."""
+    path = history_file_path(profile_name)
+    if not path.is_file():
+        return []
+    try:
+        data = tomllib.loads(path.read_text(encoding="utf-8"))
+    except Exception as exc:
+        _log.warning("Failed to read run history %s: %s", path, exc)
+        return []
+    raw_runs = data.get("runs", [])
+    if not isinstance(raw_runs, list):
+        return []
+    records: list[RunRecord] = []
+    for item in raw_runs:
+        if isinstance(item, dict):
+            parsed = _dict_to_record(item)
+            if parsed is not None:
+                records.append(parsed)
+    return records
+
+
+def upsert_run_record(
+    record: RunRecord,
+    *,
+    max_entries: int = DEFAULT_HISTORY_LIMIT,
+) -> None:
+    """Insert or update a run record at the head of history and prune stale logs."""
+    existing = load_run_history(record.profile_name)
+    updated = [record] + [item for item in existing if item.run_id != record.run_id]
+    limit = max(1, int(max_entries))
+    kept = updated[:limit]
+    pruned = updated[limit:]
+    _save_history_list(kept, record.profile_name)
+    for stale in pruned:
+        _remove_log_file(stale.log_path)
+
+
+def save_run_log(
+    run_id: str,
+    content: str,
+    profile_name: str | None = None,
+) -> Path:
+    """Atomically save a secret-free run log under the profile's runs directory."""
+    safe_id = "".join(ch for ch in run_id if ch.isalnum() or ch in ("-", "_")) or "run"
+    log_path = profile_runs_dir(profile_name) / f"{safe_id}.log"
+    text = content.rstrip("\r\n") + ("\n" if content else "")
+    _atomic_write_text(log_path, text, mode=0o600)
+    return log_path
+
+
+def read_run_log(record: RunRecord) -> str:
+    """Read the persisted plain-text log for a RunRecord (empty if missing)."""
+    if not record.log_path:
+        return ""
+    path = Path(record.log_path)
+    if not path.is_file():
+        return ""
+    try:
+        return path.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return ""
+
+
+def delete_run_record(run_id: str, profile_name: str | None = None) -> bool:
+    """Remove a single run record and its saved log file."""
+    target_profile = (profile_name or "").strip() or active_profile_name()
+    records = load_run_history(target_profile)
+    removed = [r for r in records if r.run_id == run_id]
+    if not removed:
+        return False
+    remaining = [r for r in records if r.run_id != run_id]
+    _save_history_list(remaining, target_profile)
+    for item in removed:
+        _remove_log_file(item.log_path)
+    return True
+
+
+def clear_run_history(profile_name: str | None = None) -> int:
+    """Clear all saved run records and log files for the given or active profile."""
+    target_profile = (profile_name or "").strip() or active_profile_name()
+    records = load_run_history(target_profile)
+    for item in records:
+        _remove_log_file(item.log_path)
+    _save_history_list([], target_profile)
+    return len(records)
+
+
+def reconcile_interrupted_runs(profile_name: str | None = None) -> int:
+    """Mark any stale ``running`` entries left by a crash as ``interrupted``."""
+    target_profile = (profile_name or "").strip() or active_profile_name()
+    records = load_run_history(target_profile)
+    if not records:
+        return 0
+    changed = 0
+    now_iso = datetime.now(UTC).isoformat()
+    for rec in records:
+        if rec.status == RunStatus.RUNNING:
+            rec.status = RunStatus.INTERRUPTED
+            if not rec.finished_at:
+                rec.finished_at = now_iso
+            changed += 1
+    if changed:
+        _save_history_list(records, target_profile)
+    return changed
+
+
+def _remove_log_file(log_path: str) -> None:
+    if not log_path:
+        return
+    try:
+        path = Path(log_path)
+        if path.is_file():
+            path.unlink()
+    except OSError:
+        pass

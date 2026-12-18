@@ -66,12 +66,20 @@ class StatusMixin:
         active_paths = getattr(self, "active_lock_paths", set())
         if not active_paths and getattr(self, "active_lock_path", None):
             active_paths = {self.active_lock_path}
-        is_running = any(is_lock_active(p) for p in active_paths) or (
-            getattr(self, "running_process", False) is True
+        has_manual_run = bool(
+            hasattr(self, "has_active_manual_run") and self.has_active_manual_run()
+        )
+        is_running = (
+            has_manual_run
+            or any(is_lock_active(p) for p in active_paths)
+            or (getattr(self, "running_process", False) is True)
         )
         validation = self.validate_inputs_light()
         active_tab = self._get_active_tab_key()
         self._apply_field_errors(active_tab, validation.field_errors)
+
+        if hasattr(self, "btn_view_run"):
+            self.btn_view_run.setVisible(is_running)
 
         if is_running:
             self.lbl_running_warning.setVisible(True)
@@ -105,7 +113,7 @@ class StatusMixin:
             self._set_footer_readiness(
                 "Server connection failed", "err", config_tab_index=0
             )
-        elif active_tab in ("config", "monitor"):
+        elif active_tab in ("config", "monitor", "runs"):
             self._set_footer_readiness("", "ok")
         elif validation.errors:
             if not is_running:

@@ -254,13 +254,6 @@ def build_config_tab(host) -> QWidget:
     host.inputs["config"]["allow_untested_updates"] = host.allow_untested_check
     adv_form.addRow("", host.allow_untested_check)
 
-    host.preferred_terminal_combo = QComboBox()
-    host.preferred_terminal_combo.addItems(
-        ["auto", "gnome-terminal", "konsole", "xfce4-terminal", "xterm"]
-    )
-    host.inputs["config"]["preferred_terminal"] = host.preferred_terminal_combo
-    adv_form.addRow("Preferred Terminal", host.preferred_terminal_combo)
-
     adv_card.layout.addLayout(adv_form)
     adv_card.setVisible(False)
     page_app.addWidget(adv_card)

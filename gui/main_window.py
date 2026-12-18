@@ -9,6 +9,7 @@ from PySide6.QtWidgets import (
     QLabel,
     QMainWindow,
     QMessageBox,
+    QSystemTrayIcon,
     QWidget,
 )
 
@@ -24,6 +25,7 @@ from core.process_tracker import (
     scan_locks,
 )
 from core.profile_manager import active_profile_name
+from core.run_history import reconcile_interrupted_runs
 from gui.browse_dialogs import BrowseDialogsMixin
 from gui.mixins.app_update import AppUpdateMixin
 from gui.mixins.binary_ui import BinaryUIMixin
@@ -41,6 +43,7 @@ from gui.mixins.profiles_ui import ProfilesUIMixin
 from gui.mixins.status import StatusMixin
 from gui.mixins.theme_mixin import ThemeMixin
 from gui.tabs.config_tab import build_config_tab
+from gui.tabs.runs_tab import RunsPage
 from gui.tray import TrayManager
 from theme import (
     THEME_SYSTEM,
@@ -111,6 +114,7 @@ class ImmichGoGUI(
         "archive",
         "stack",
         "monitor",
+        "runs",
     ]
 
     _MONITOR_WIDGET_ATTRS = (
@@ -192,12 +196,17 @@ class ImmichGoGUI(
         self.archive_page = self._build_archive_page()
         self.stack_tab = self._build_stack_page_slot()
         self.monitor_tab = self._build_monitor_page_slot()
+        reconcile_interrupted_runs(active_profile_name())
+        self.runs_page = RunsPage(self)
+        self.runs_page.runFinished.connect(self._on_manual_run_finished)
+        self.runs_page.runAgainRequested.connect(self._on_run_again_requested)
 
         self.stacked_widget.addWidget(self.config_tab)
         self.stacked_widget.addWidget(self.upload_page)
         self.stacked_widget.addWidget(self.archive_page)
         self.stacked_widget.addWidget(self.stack_tab)
         self.stacked_widget.addWidget(self.monitor_tab)
+        self.stacked_widget.addWidget(self.runs_page)
 
         self.stacked_widget.setCurrentIndex(0)
         self.update_header_crumb("configuration")
@@ -218,6 +227,9 @@ class ImmichGoGUI(
             self.load_configuration()
         else:
             self.load_configuration(async_secrets=True)
+
+        if hasattr(self, "runs_page"):
+            self.runs_page.refresh_history()
 
         if getattr(self, "_applied_theme", None) is None:
             self.apply_theme(self.theme_mode)
@@ -291,16 +303,11 @@ class ImmichGoGUI(
             self._connect_monitor_widget_signals()
 
     def _run_periodic_temp_cleanup(self) -> None:
-        from core.terminal_launcher import cleanup_stale_temp_dirs
-
-        cleanup_stale_temp_dirs(max_age_hours=24)
+        cleanup_stale_locks()
 
     def _run_deferred_startup_cleanup(self) -> None:
         if getattr(self, "_is_closing", False):
             return
-        from core.terminal_launcher import cleanup_stale_temp_dirs
-
-        cleanup_stale_temp_dirs()
         cleanup_stale_locks()
 
     def _on_monitor_enabled_toggled(self, enabled: bool) -> None:
@@ -424,16 +431,53 @@ class ImmichGoGUI(
         self.update_status()
 
     def closeEvent(self, event):
-        if not getattr(self, "_force_close", False) and hasattr(self, "tray_manager"):
-            if self.tray_manager.handle_close(event):
-                return
-
         if getattr(self, "_force_close", False):
             self._is_closing = True
+            self._cancel_active_manual_run()
             self._shutdown_monitor_safely()
             if hasattr(self, "log"):
                 self.log.info("GUI closed")
             event.accept()
+            return
+
+        if hasattr(self, "has_active_manual_run") and self.has_active_manual_run():
+            box = QMessageBox(self)
+            box.setIcon(QMessageBox.Icon.Question)
+            box.setWindowTitle("Run In Progress")
+            box.setText(
+                "An immich-go command is currently running inside the Runs view."
+            )
+            box.setInformativeText(
+                "Closing cancels the active command unless you keep the app running in the tray."
+            )
+            tray = getattr(self, "tray_manager", None)
+            btn_tray = None
+            if tray is not None and getattr(tray, "tray_available", False):
+                btn_tray = box.addButton(
+                    "Keep in Tray", QMessageBox.ButtonRole.AcceptRole
+                )
+            btn_cancel_quit = box.addButton(
+                "Cancel Run && Quit", QMessageBox.ButtonRole.DestructiveRole
+            )
+            btn_stay = box.addButton("Don't Quit", QMessageBox.ButtonRole.RejectRole)
+            box.setDefaultButton(btn_stay)
+            box.exec()
+            clicked = box.clickedButton()
+            if btn_tray is not None and clicked == btn_tray:
+                self.hide()
+                tray._tray.showMessage(
+                    "Immich-Go GUI",
+                    "Run continues in background. Right-click the tray icon to reopen or quit.",
+                    QSystemTrayIcon.MessageIcon.Information,
+                    3000,
+                )
+                event.ignore()
+                return
+            if clicked != btn_cancel_quit:
+                event.ignore()
+                return
+            self._cancel_active_manual_run()
+        elif hasattr(self, "tray_manager") and self.tray_manager.handle_close(event):
             return
 
         active_locks = scan_locks()
@@ -442,7 +486,7 @@ class ImmichGoGUI(
             reply = QMessageBox.question(
                 self,
                 "Running Command Detected",
-                "A command appears to still be running in an external terminal.\n\nClose the GUI anyway?",
+                "A background lock appears active.\n\nClose the GUI anyway?",
                 QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
                 QMessageBox.StandardButton.No,
             )

@@ -204,11 +204,6 @@ class PersistenceMixin:
                 self.app_config.allow_untested_updates
             )
 
-        if "preferred_terminal" in self.inputs["config"]:
-            self.inputs["config"]["preferred_terminal"].setCurrentText(
-                self.app_config.preferred_terminal
-            )
-
         self.theme_mode = normalize_theme_mode(self.app_config.theme_mode)
 
         if hasattr(self, "_reset_password_visibility"):
@@ -337,9 +332,6 @@ class PersistenceMixin:
             ].isChecked()
             if config_inputs.get("allow_untested_updates")
             else False,
-            "preferred_terminal": config_inputs["preferred_terminal"].currentText()
-            if config_inputs.get("preferred_terminal")
-            else "auto",
             "theme_mode": self.theme_mode_combo.currentText()
             if hasattr(self, "theme_mode_combo")
             else normalize_theme_mode(self.theme_mode),
@@ -484,11 +476,6 @@ class PersistenceMixin:
             self.app_config.allow_untested_updates = self.inputs["config"][
                 "allow_untested_updates"
             ].isChecked()
-
-        if "preferred_terminal" in self.inputs["config"]:
-            self.app_config.preferred_terminal = self.inputs["config"][
-                "preferred_terminal"
-            ].currentText()
 
         if hasattr(self, "theme_mode_combo"):
             self.app_config.theme_mode = self.theme_mode_combo.currentText()

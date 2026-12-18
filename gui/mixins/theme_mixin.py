@@ -42,6 +42,8 @@ class ThemeMixin:
                 self.progress_card, "refresh_theme"
             ):
                 self.progress_card.refresh_theme()
+        if hasattr(self, "runs_page") and hasattr(self.runs_page, "refresh_theme"):
+            self.runs_page.refresh_theme(resolved)
         self.update()
 
     def refresh_sidebar_icons(self, theme: str):
@@ -54,6 +56,8 @@ class ThemeMixin:
             self.btn_stack,
             self.btn_monitor,
         ]
+        if hasattr(self, "btn_runs"):
+            nav_buttons.append(self.btn_runs)
         for btn in nav_buttons:
             if hasattr(btn, "icon_name") and btn.icon_name:
                 btn.setIcon(load_themed_icon(btn.icon_name, theme))

@@ -10,11 +10,11 @@ A desktop GUI for [immich-go](https://github.com/simulot/immich-go). It builds, 
 
 ### Does the GUI replace immich-go?
 
-No. The GUI is a front-end. All heavy lifting still happens in the immich-go CLI process that runs in an external terminal.
+No. The GUI is a front-end. All heavy lifting still happens in the immich-go CLI process, which runs inside the app's built-in **Runs** terminal.
 
-### Why open an external terminal instead of logging inside the app?
+### Why embed a terminal inside the app?
 
-immich-go is interactive and long-running. A real terminal gives you live progress, copy-pasteable errors, and the ability to stop the job by closing the window. The GUI tracks the process and re-enables Run when it finishes.
+immich-go provides a rich, interactive terminal UI with live progress and prompts. Embedding an Alacritty-backed terminal directly in the **Runs** view eliminates needing external terminal emulators while giving you live TUI output, scrollback search, copy/paste, cancellation, and saved per-profile run logs.
 
 ### Which immich-go version should I use?
 
@@ -105,9 +105,9 @@ Close the immich-go terminal window and wait a few seconds. On Windows, lock cle
 
 Provide an **Admin API key**, or turn off job pausing. The GUI tries to auto-disable pausing when the admin key is missing; older versions did not. See [Troubleshooting](troubleshooting.md#403-forbidden-when-pausing-immich-jobs).
 
-### Terminal never opens on Linux
+### Run button is disabled while a job is running
 
-Install a terminal emulator (`gnome-terminal`, `konsole`, `xfce4-terminal`, `xterm`, …) or set Preferred Terminal in Config.
+Only one manual run is active at a time in the **Runs** tab. Switch to **Runs** (`View Active Run ->`) to inspect progress or click **Cancel Run**.
 
 ## Backup Monitor
 

@@ -1,0 +1,179 @@
+"""GUI tests for TerminalCanvas, RunsPage, and close-while-running lifecycle."""
+
+from __future__ import annotations
+
+import alacritty_pty
+from PySide6.QtCore import Qt
+from PySide6.QtGui import QCloseEvent, QKeyEvent
+from PySide6.QtWidgets import QMessageBox
+
+from core.models import CommandPlan, RunRecord, RunStatus
+from core.run_history import save_run_log, upsert_run_record
+from gui.widgets.terminal_canvas import TerminalCanvas
+
+
+def test_terminal_canvas_renders_and_translates_keys(qapp) -> None:
+    canvas = TerminalCanvas()
+    canvas.resize(600, 300)
+    session = alacritty_pty.PtySession.new_virtual(cols=70, rows=15, scrollback=200)
+    session.feed_bytes(b"\x1b[38;2;79;179;164mHello Canvas\x1b[0m\r\nSecond Line")
+    canvas.attach_session(session, interactive=True)
+    canvas.show()
+    qapp.processEvents()
+
+    matches = canvas.search("Hello")
+    assert len(matches) == 1
+    pixmap = canvas.grab()
+    assert not pixmap.isNull()
+
+    # Verify key translation for special keys and Ctrl+C
+    ev_up = QKeyEvent(QKeyEvent.Type.KeyPress, Qt.Key.Key_Up, Qt.KeyboardModifier.NoModifier)
+    assert canvas._translate_key_event(ev_up, app_cursor=False) == b"\x1b[A"
+    assert canvas._translate_key_event(ev_up, app_cursor=True) == b"\x1bOA"
+
+    ev_ctrl_c = QKeyEvent(
+        QKeyEvent.Type.KeyPress, Qt.Key.Key_C, Qt.KeyboardModifier.ControlModifier
+    )
+    assert canvas._translate_key_event(ev_ctrl_c, app_cursor=False) == b"\x03"
+
+    canvas.refresh_theme("light")
+    canvas.detach_session()
+    canvas.close()
+
+
+def test_runs_page_displays_history_and_completion_banner(gui, qapp) -> None:
+    log_path = save_run_log("hist_1", "Uploaded 4 files cleanly", profile_name=gui.app_config.profile_name)
+    rec = RunRecord(
+        run_id="hist_1",
+        profile_name=gui.app_config.profile_name,
+        tab_key="upload-folder",
+        dry_run=True,
+        status=RunStatus.SUCCEEDED,
+        display_command="immich-go upload from-folder --dry-run /photos",
+        started_at="2026-01-01T12:00:00+00:00",
+        finished_at="2026-01-01T12:00:05+00:00",
+        duration_seconds=5.0,
+        exit_code=0,
+        log_path=str(log_path),
+    )
+    upsert_run_record(rec)
+    gui.runs_page.refresh_history(select_run_id="hist_1")
+    gui.runs_page.show_record(rec)
+    qapp.processEvents()
+
+    assert not gui.runs_page.completion_banner.isHidden()
+    assert "Dry run — No changes were made." in gui.runs_page.lbl_banner_sub.text()
+
+    gui.runs_page.btn_find_toggle.setChecked(True)
+    gui.runs_page.find_input.setText("Uploaded")
+    qapp.processEvents()
+    assert gui.runs_page.lbl_find_count.text() == "1 / 1"
+
+
+def test_close_event_prompts_on_active_manual_run(gui, monkeypatch) -> None:
+    cancelled_calls: list[bool] = []
+    monkeypatch.setattr(gui, "has_active_manual_run", lambda: True)
+    monkeypatch.setattr(
+        gui, "_cancel_active_manual_run", lambda: cancelled_calls.append(True)
+    )
+    monkeypatch.setattr(gui, "has_unsaved_changes", lambda: False)
+    monkeypatch.setattr(gui, "has_unsaved_server_details", lambda: False)
+    monkeypatch.setattr(gui.tray_manager, "tray_available", True)
+
+    # 1. User clicks "Don't Quit" -> event ignored, not cancelled
+    def fake_exec_stay(box):
+        for btn in box.buttons():
+            if "Don't Quit" in btn.text():
+                box._clicked = btn
+        return 0
+
+    monkeypatch.setattr(QMessageBox, "exec", fake_exec_stay)
+    monkeypatch.setattr(
+        QMessageBox, "clickedButton", lambda box: getattr(box, "_clicked", None)
+    )
+    ev1 = QCloseEvent()
+    gui.closeEvent(ev1)
+    assert not ev1.isAccepted()
+    assert not cancelled_calls
+
+    # 2. User clicks "Keep in Tray" -> hides window, keeps run alive
+    def fake_exec_tray(box):
+        for btn in box.buttons():
+            if "Keep in Tray" in btn.text():
+                box._clicked = btn
+        return 0
+
+    monkeypatch.setattr(QMessageBox, "exec", fake_exec_tray)
+    ev2 = QCloseEvent()
+    gui.closeEvent(ev2)
+    assert not ev2.isAccepted()
+    assert not gui.isVisible()
+    assert not cancelled_calls
+
+    # 3. User clicks "Cancel Run & Quit" -> cancels run and accepts close
+    def fake_exec_cancel(box):
+        for btn in box.buttons():
+            if "Cancel Run" in btn.text():
+                box._clicked = btn
+        return 0
+
+    monkeypatch.setattr(QMessageBox, "exec", fake_exec_cancel)
+    ev3 = QCloseEvent()
+    gui.closeEvent(ev3)
+    assert ev3.isAccepted()
+    assert cancelled_calls == [True]
+
+
+def test_execution_launches_in_runs_page_and_resets_on_finish(
+    gui, tmp_path, qapp, monkeypatch
+) -> None:
+    fake_bin = tmp_path / "immich-go"
+    fake_bin.write_text("#!/bin/sh\necho RUN_OK\n", encoding="utf-8")
+    fake_bin.chmod(0o755)
+
+    class _FakeSession:
+        def set_theme_colors(self, *_a):
+            pass
+
+        def resize(self, *_a):
+            pass
+
+        def revision(self):
+            return 1
+
+        def snapshot(self):
+            return alacritty_pty.PtySession.new_virtual(80, 20, 100).snapshot()
+
+        def poll_exit(self):
+            return 0
+
+        def is_running(self):
+            return False
+
+        def process_id(self):
+            return None
+
+        def export_plain_text(self, _inc=True):
+            return "RUN_OK"
+
+        def viewport_plain_text(self):
+            return "RUN_OK"
+
+    monkeypatch.setattr(
+        "core.run_engine._default_session_factory", lambda **_kw: _FakeSession()
+    )
+
+    plan = CommandPlan(
+        argv=["--dry-run", "stack"],
+        env={"IMMICH_GO_API_KEY": "secret"},
+        display_argv=[str(fake_bin), "--dry-run", "stack"],
+        tab_key="stack",
+        dry_run=True,
+        binary_path=str(fake_bin),
+    )
+    gui.run_command(plan)
+    assert gui.stacked_widget.currentIndex() == 5
+    gui.runs_page._on_poll_controller()
+    qapp.processEvents()
+    assert gui.running_process is False
+    assert gui.btn_runs.text() == "Runs"

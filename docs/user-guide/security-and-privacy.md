@@ -114,7 +114,7 @@ Security-sensitive code lives in:
 | Secret storage | `core/config_manager.py` (`SecretStore`) |
 | Env injection | `core/command_builder.py` (`build_environment`) |
 | Preview redaction | `mask_command_for_display()` |
-| Terminal launch | `core/terminal_launcher.py` |
+| Embedded PTY launch & log redaction | `core/run_engine.py`, `core/run_history.py` |
 | Connection checks | `core/network.py` |
 
 Architecture overview: [Architecture — Security Model](../developer-guide/architecture.md#security-model).

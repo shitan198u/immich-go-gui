@@ -775,3 +775,9 @@ QListWidget#WatchedFolderList::item:selected {{
     background-color: {accent_subtle};
     color: {accent};
 }}
+
+QFrame#TerminalContainer {{
+    background-color: {terminal_bg};
+    border: 1px solid {border};
+    border-radius: 8px;
+}}

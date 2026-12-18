@@ -154,15 +154,17 @@ Run lock files to prevent concurrent immich-go executions.
 | `cleanup_stale_locks()` | Remove orphaned locks |
 | `scan_locks()` | List active locks |
 
-### `core/terminal_launcher.py`
+### `core/run_engine.py` & `core/run_history.py`
 
-Cross-platform external terminal launch.
+In-app embedded PTY execution and per-profile run transcript persistence.
 
-| Function | Purpose |
-|----------|---------|
-| `launch_external_terminal()` | Open terminal with immich-go command |
-
-Platform-specific: gnome-terminal/konsole/xterm on Linux, Terminal.app on macOS, cmd.exe batch on Windows with heartbeat cleanup.
+| Function / Class | Purpose |
+|------------------|---------|
+| `RunController` | Owns active `alacritty_pty` PTY process, cancellation, and elapsed timing |
+| `prepare_pty_environment()` | Scrubs host CI/API tokens, restores AppImage `LD_LIBRARY_PATH`, and injects `plan.env` in memory |
+| `redact_secrets()` | Redacts secret values before saving `.log` transcripts |
+| `load_run_history()` / `upsert_run_record()` | Per-profile `history.toml` storage capped with automatic log pruning |
+| `reconcile_interrupted_runs()` | Marks stale `running` entries as `interrupted` after an unclean exit |
 
 ### `core/cli_help.py` / `core/cli_contract.py`
 
