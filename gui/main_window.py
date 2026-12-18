@@ -154,6 +154,8 @@ class ImmichGoGUI(
         self.resize(1250, 750)
         self.setMinimumSize(900, 600)
 
+        self._pending_close_after_cancel = False
+        self._quit_on_deferred_close = False
         self.log = setup_logging()
         self.log.info("GUI started, profile=%s", active_profile_name())
 
@@ -195,7 +197,15 @@ class ImmichGoGUI(
         self.archive_page = self._build_archive_page()
         self.stack_tab = self._build_stack_page_slot()
         self.monitor_tab = self._build_monitor_page_slot()
-        reconcile_interrupted_runs(active_profile_name())
+        startup_profile = active_profile_name()
+        try:
+            reconcile_interrupted_runs(startup_profile)
+        except OSError as exc:
+            self.log.warning(
+                "Failed to reconcile interrupted runs for profile %s: %s",
+                startup_profile,
+                exc,
+            )
         self.runs_page = RunsPage(self)
         self.runs_page.runFinished.connect(self._on_manual_run_finished)
         self.runs_page.runAgainRequested.connect(self._on_run_again_requested)
@@ -394,8 +404,13 @@ class ImmichGoGUI(
 
     def closeEvent(self, event):
         if getattr(self, "_force_close", False):
+            self._pending_close_after_cancel = False
+            if self._cancel_active_manual_run() is False:
+                self._pending_close_after_cancel = True
+                event.ignore()
+                return
+            self._quit_on_deferred_close = False
             self._is_closing = True
-            self._cancel_active_manual_run()
             self._shutdown_monitor_safely()
             if hasattr(self, "log"):
                 self.log.info("GUI closed")
@@ -451,8 +466,32 @@ class ImmichGoGUI(
             self._save_pending_configuration(show_popup=False)
 
         if cancel_manual_on_close:
-            self._cancel_active_manual_run()
+            self._pending_close_after_cancel = False
+            if self._cancel_active_manual_run() is False:
+                pending_box = QMessageBox(self)
+                pending_box.setIcon(QMessageBox.Icon.Warning)
+                pending_box.setWindowTitle("Run Finalization Pending")
+                pending_box.setText(
+                    "The active run was cancelled, but saving its log or history is still pending."
+                )
+                pending_box.setInformativeText(
+                    "Wait to automatically finish closing once persistence succeeds, or force quit now."
+                )
+                btn_wait = pending_box.addButton(
+                    "Wait && Close When Saved", QMessageBox.ButtonRole.AcceptRole
+                )
+                btn_force = pending_box.addButton(
+                    "Force Quit Without Saving", QMessageBox.ButtonRole.DestructiveRole
+                )
+                pending_box.setDefaultButton(btn_wait)
+                pending_box.exec()
+                if pending_box.clickedButton() != btn_force:
+                    self._pending_close_after_cancel = True
+                    event.ignore()
+                    return
 
+        self._pending_close_after_cancel = False
+        self._quit_on_deferred_close = False
         self._is_closing = True
         self._shutdown_monitor_safely()
         if hasattr(self, "log"):

@@ -206,8 +206,12 @@ class TrayManager:
         """Quit the application."""
         # Force close flag to skip confirmation
         self._window._force_close = True
-        self._window.close()
-        QApplication.instance().quit()
+        self._window._quit_on_deferred_close = True
+        if self._window.close():
+            self._window._quit_on_deferred_close = False
+            app = QApplication.instance()
+            if app is not None:
+                app.quit()
 
     def _on_tray_activated(self, reason: QSystemTrayIcon.ActivationReason) -> None:
         """Handle tray icon click/double-click."""

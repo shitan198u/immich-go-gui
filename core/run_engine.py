@@ -118,36 +118,84 @@ def _default_session_factory(
     )
 
 
-def _kill_process_tree_fallback(pid: int | None) -> None:
-    if not pid or pid <= 0:
-        return
+def _matches_process_identity(proc: Any, expected_start_time: float) -> bool:
+    try:
+        actual = float(proc.create_time())
+    except Exception:
+        return False
+    return abs(actual - expected_start_time) <= 0.05
+
+
+def _snapshot_process_tree(
+    pid: int | None, expected_start_time: float | None
+) -> list[tuple[Any, float]]:
+    """Capture the original process and its descendants only if identity matches."""
+    if not pid or pid <= 0 or expected_start_time is None:
+        return []
     try:
         import psutil
 
         parent = psutil.Process(pid)
     except Exception:
-        return
+        return []
+    if not _matches_process_identity(parent, expected_start_time):
+        return []
 
-    children: list[Any] = []
+    captured: list[tuple[Any, float]] = []
     try:
         children = parent.children(recursive=True)
     except Exception:
-        pass
-
+        children = []
     for child in reversed(children):
         try:
-            child.terminate()
+            ct = float(child.create_time())
+        except Exception:
+            continue
+        captured.append((child, ct))
+    captured.append((parent, expected_start_time))
+    return captured
+
+
+def _kill_process_tree_fallback(
+    pid: int | None,
+    expected_start_time: float | None = None,
+    *,
+    captured_targets: list[tuple[Any, float]] | None = None,
+) -> None:
+    targets_with_ct = (
+        list(captured_targets)
+        if captured_targets is not None
+        else _snapshot_process_tree(pid, expected_start_time)
+    )
+    if not targets_with_ct:
+        return
+    try:
+        import psutil
+    except Exception:
+        return
+
+    surviving_pairs: list[tuple[Any, float]] = []
+    for proc, expected_ct in targets_with_ct:
+        if not _matches_process_identity(proc, expected_ct):
+            continue
+        surviving_pairs.append((proc, expected_ct))
+        try:
+            proc.terminate()
         except Exception:
             pass
-    try:
-        parent.terminate()
-    except Exception:
-        pass
 
-    targets = children + [parent]
+    if not surviving_pairs:
+        return
     try:
-        _, alive = psutil.wait_procs(targets, timeout=0.5)
+        _, alive = psutil.wait_procs([proc for proc, _ in surviving_pairs], timeout=0.5)
+        ct_by_pid = {
+            getattr(proc, "pid", None): expected_ct
+            for proc, expected_ct in surviving_pairs
+        }
         for proc in alive:
+            expected_ct = ct_by_pid.get(getattr(proc, "pid", None))
+            if expected_ct is None or not _matches_process_identity(proc, expected_ct):
+                continue
             try:
                 proc.kill()
             except Exception:
@@ -178,6 +226,15 @@ class RunController:
         self._pending_completion: tuple[int, float, str, str] | None = None
         self._pending_final_status: RunStatus | None = None
         self._pending_log_path: str = ""
+        self._child_pid: int | None = None
+        self._child_start_time: float | None = None
+        try:
+            raw_pid = session.process_id()
+        except Exception:
+            raw_pid = None
+        if raw_pid and int(raw_pid) > 0:
+            self._child_pid = int(raw_pid)
+            self._child_start_time = process_start_time(self._child_pid)
 
     @classmethod
     def start(
@@ -384,16 +441,25 @@ class RunController:
         if self.finished:
             return self.record
         self.cancelled = True
-        pid = None
-        try:
-            pid = self.session.process_id()
-        except Exception:
-            pass
+        pid = self._child_pid
+        start_time = self._child_start_time
+        if pid is None:
+            try:
+                raw_pid = self.session.process_id()
+            except Exception:
+                raw_pid = None
+            if raw_pid and int(raw_pid) > 0:
+                pid = int(raw_pid)
+        captured_targets = _snapshot_process_tree(pid, start_time)
         try:
             self.session.terminate(grace_ms)
         finally:
-            if pid:
-                _kill_process_tree_fallback(pid)
+            if captured_targets:
+                _kill_process_tree_fallback(
+                    pid,
+                    start_time,
+                    captured_targets=captured_targets,
+                )
         return self.poll()
 
     def write_bytes(self, data: bytes) -> None:

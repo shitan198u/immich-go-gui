@@ -382,6 +382,8 @@ class RunsPage(QWidget):
                 has_visible_text = False
             if ctrl.cancelled or not has_visible_text:
                 self.show_record(finished_record)
+            else:
+                self.terminal_canvas.set_interactive(False)
         else:
             assert self._displayed_record is not None
             self.refresh_history(
@@ -542,10 +544,10 @@ class RunsPage(QWidget):
         if isinstance(rec, RunRecord):
             self.show_record(rec)
 
-    def cancel_active_run(self) -> None:
+    def cancel_active_run(self) -> bool:
         ctrl = self._controller
         if ctrl is None or ctrl.finished:
-            return
+            return True
         finished = ctrl.cancel()
         if finished is None:
             # Persistence failed transiently or child exit is pending; keep
@@ -554,8 +556,9 @@ class RunsPage(QWidget):
             self.btn_cancel_run.setEnabled(False)
             if not self._poll_timer.isActive():
                 self._poll_timer.start()
-            return
+            return False
         self._finalize_finished_run(ctrl, finished)
+        return True
 
     def _on_quit_tui_clicked(self) -> None:
         ctrl = self._controller

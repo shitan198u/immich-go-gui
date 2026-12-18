@@ -589,6 +589,28 @@ struct SharedState {
     reader_done: Arc<(StdMutex<bool>, Condvar)>,
 }
 
+fn drain_bridge_replies(proxy: &BridgeEventProxy, colors: &Colors, replies: &mut Vec<Vec<u8>>) {
+    let events = proxy.take_events();
+    if events.is_empty() {
+        return;
+    }
+    let theme = *proxy.theme_rgb.lock();
+    for event in events {
+        match event {
+            PendingBridgeEvent::PtyWrite(text) => {
+                replies.push(text.into_bytes());
+            }
+            PendingBridgeEvent::ColorRequest(index, formatter) => {
+                let rgb = resolve_palette_rgb(index, colors, theme);
+                let reply = formatter(rgb);
+                if !reply.is_empty() {
+                    replies.push(reply.into_bytes());
+                }
+            }
+        }
+    }
+}
+
 impl SharedState {
     fn new_virtual(cols: usize, rows: usize, scrollback: usize) -> Self {
         let proxy = BridgeEventProxy::new();
@@ -647,30 +669,23 @@ impl SharedState {
         let replies = {
             let mut proc = self.processor.lock();
             let mut term = self.term.lock();
-            proc.advance(&mut *term, data);
-            let events = self.proxy.take_events();
-            if events.is_empty() {
-                Vec::new()
-            } else {
-                let theme = *self.proxy.theme_rgb.lock();
-                let colors = term.colors();
-                let mut replies = Vec::with_capacity(events.len());
-                for event in events {
-                    match event {
-                        PendingBridgeEvent::PtyWrite(text) => {
-                            replies.push(text.into_bytes());
-                        }
-                        PendingBridgeEvent::ColorRequest(index, formatter) => {
-                            let rgb = resolve_palette_rgb(index, colors, theme);
-                            let reply = formatter(rgb);
-                            if !reply.is_empty() {
-                                replies.push(reply.into_bytes());
-                            }
-                        }
-                    }
+            let mut replies = Vec::new();
+            // Flush replies immediately at OSC terminators so a query followed
+            // by a palette override in the same buffer observes pre-override state.
+            let mut start = 0usize;
+            for (idx, &byte) in data.iter().enumerate() {
+                if byte == 0x07 || byte == b'\\' || byte == 0x9c {
+                    let end = idx + 1;
+                    proc.advance(&mut *term, &data[start..end]);
+                    drain_bridge_replies(&self.proxy, term.colors(), &mut replies);
+                    start = end;
                 }
-                replies
             }
+            if start < data.len() {
+                proc.advance(&mut *term, &data[start..]);
+                drain_bridge_replies(&self.proxy, term.colors(), &mut replies);
+            }
+            replies
         };
         for reply in replies {
             let _ = self.enqueue_write(reply);
@@ -1636,6 +1651,24 @@ mod tests {
         pal.feed(b"\x1b]104;1\x07\x1b]4;1;?\x07");
         let reset_reply = prx.try_recv().expect("expected reset OSC 4 reply");
         assert!(String::from_utf8_lossy(&reset_reply).contains("f3f3/8b8b/a8a8"));
+
+        // Single-buffer query before override must observe the pre-override color
+        pal.feed(b"\x1b]4;1;?\x07\x1b]4;1;#010203\x07\x1b]4;1;?\x07");
+        let before_reply = prx
+            .try_recv()
+            .expect("expected pre-override reply in combined buffer");
+        let after_reply = prx
+            .try_recv()
+            .expect("expected post-override reply in combined buffer");
+        assert!(String::from_utf8_lossy(&before_reply).contains("f3f3/8b8b/a8a8"));
+        assert!(String::from_utf8_lossy(&after_reply).contains("0101/0202/0303"));
+        // Same ordering holds for split ESC-\ ST terminators across feeds
+        pal.feed(b"\x1b]104;1\x07\x1b]4;1;?\x1b");
+        pal.feed(b"\\\x1b]4;1;#040506\x1b\\\x1b]4;1;?\x07");
+        let st_before = prx.try_recv().expect("expected pre-override ST reply");
+        let st_after = prx.try_recv().expect("expected post-override ST reply");
+        assert!(String::from_utf8_lossy(&st_before).contains("f3f3/8b8b/a8a8"));
+        assert!(String::from_utf8_lossy(&st_after).contains("0404/0505/0606"));
 
         // 6. Selection starting on trailing wide spacer includes the wide glyph
         let wide_sel = SharedState::new_virtual(10, 2, 10);

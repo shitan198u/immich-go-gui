@@ -2,7 +2,7 @@ import os
 import sys
 from pathlib import Path
 
-from PySide6.QtWidgets import QMessageBox, QSystemTrayIcon
+from PySide6.QtWidgets import QApplication, QMessageBox, QSystemTrayIcon
 
 from core import (
     CommandPlan,
@@ -49,10 +49,11 @@ class ExecutionMixin:
             return bool(runs_page.has_active_run())
         return False
 
-    def _cancel_active_manual_run(self) -> None:
+    def _cancel_active_manual_run(self) -> bool:
         runs_page = getattr(self, "runs_page", None)
         if runs_page is not None and hasattr(runs_page, "cancel_active_run"):
-            runs_page.cancel_active_run()
+            return bool(runs_page.cancel_active_run())
+        return True
 
     def _set_runs_nav_live(self, active: bool) -> None:
         btn = getattr(self, "btn_runs", None)
@@ -145,6 +146,18 @@ class ExecutionMixin:
     def _on_manual_run_finished(self, record: RunRecord) -> None:
         self._set_runs_nav_live(False)
         self.update_status()
+
+        if getattr(self, "_pending_close_after_cancel", False):
+            self._pending_close_after_cancel = False
+            quit_app = bool(getattr(self, "_quit_on_deferred_close", False))
+            self._quit_on_deferred_close = False
+            self._force_close = True
+            closed = self.close()
+            if closed and quit_app:
+                app = QApplication.instance()
+                if app is not None:
+                    app.quit()
+            return
 
         tray = getattr(self, "tray_manager", None)
         if (

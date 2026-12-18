@@ -2,12 +2,15 @@
 
 from __future__ import annotations
 
+from pathlib import Path
+
 import alacritty_pty
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QCloseEvent, QKeyEvent
 from PySide6.QtWidgets import QMessageBox
 
 from core.models import CommandPlan, RunRecord, RunStatus
+from core.run_engine import RunController
 from core.run_history import save_run_log, upsert_run_record
 from gui.widgets.terminal_canvas import TerminalCanvas
 
@@ -496,3 +499,250 @@ def test_on_profile_changed_resets_state_even_when_reconcile_fails(
     assert page._last_plan_key is None
     assert page._displayed_record is None
     assert page.lbl_run_title.text() == "No run selected"
+
+
+def test_startup_tolerates_reconcile_oserror(tmp_path, monkeypatch) -> None:
+    from unittest.mock import patch
+
+    from PySide6.QtWidgets import QMessageBox
+
+    from gui import ImmichGoGUI
+
+    monkeypatch.setenv("IMMICH_GO_GUI_CONFIG", str(tmp_path / "config.toml"))
+    monkeypatch.setattr(
+        "gui.main_window.reconcile_interrupted_runs",
+        lambda _p: (_ for _ in ()).throw(OSError("readonly")),
+    )
+    with (
+        patch.object(ImmichGoGUI, "check_binary_version"),
+        patch.object(ImmichGoGUI, "_probe_keyring", return_value=True),
+        patch.object(ImmichGoGUI, "load_configuration"),
+        patch("PySide6.QtWidgets.QMessageBox.warning"),
+        patch(
+            "PySide6.QtWidgets.QMessageBox.question",
+            return_value=QMessageBox.StandardButton.Discard,
+        ),
+    ):
+        win = ImmichGoGUI()
+        try:
+            assert win.runs_page is not None
+        finally:
+            win._force_close = True
+            win.close()
+
+
+def test_retained_terminal_becomes_read_only_after_non_cancelled_completion(
+    gui, qapp, monkeypatch
+) -> None:
+    session = alacritty_pty.PtySession.new_virtual(cols=80, rows=12, scrollback=100)
+    session.feed_bytes(b"TUI final output\r\n")
+    write_calls: list[bytes] = []
+
+    class _RetainedSession:
+        def __getattr__(self, name: str):
+            return getattr(session, name)
+
+        def write_bytes(self, data: bytes) -> None:
+            write_calls.append(data)
+
+        def poll_exit(self) -> int:
+            return 0
+
+        def process_id(self) -> None:
+            return None
+
+        def terminate(self, _grace_ms: int = 1500) -> None:
+            return None
+
+    record = RunRecord(
+        run_id="readonly_after_done",
+        profile_name="default",
+        tab_key="stack",
+        dry_run=True,
+        status=RunStatus.RUNNING,
+        display_command="immich-go stack",
+        started_at="2026-01-01T00:00:00+00:00",
+    )
+    plan = CommandPlan(
+        argv=["--dry-run", "stack"],
+        env={},
+        display_argv=["immich-go", "--dry-run", "stack"],
+        tab_key="stack",
+        dry_run=True,
+        binary_path="./immich-go",
+    )
+    ctrl = RunController(
+        record=record,
+        session=_RetainedSession(),
+        secret_values=[],
+        monotonic_start=0.0,
+    )
+    page = gui.runs_page
+    monkeypatch.setattr(page, "refresh_history", lambda **kwargs: None)
+    page.attach_controller(ctrl, plan)
+    try:
+        assert page.terminal_canvas._interactive is True
+        page._on_poll_controller()
+        assert ctrl.finished is True
+        # Retained grid preserved AND switched read-only with interactive timers stopped
+        assert "TUI final output" in session.viewport_plain_text()
+        assert page.terminal_canvas._interactive is False
+        assert not page.terminal_canvas._poll_timer.isActive()
+        assert not page.terminal_canvas._blink_timer.isActive()
+        assert page.terminal_canvas.paste_clipboard() is False
+        key_ev = QKeyEvent(
+            QKeyEvent.Type.KeyPress,
+            Qt.Key.Key_A,
+            Qt.KeyboardModifier.NoModifier,
+            "a",
+        )
+        page.terminal_canvas.keyPressEvent(key_ev)
+        assert write_calls == []
+    finally:
+        page._controller = None
+        page._poll_timer.stop()
+        page.terminal_canvas.detach_session()
+
+
+def test_close_event_and_tray_quit_wait_for_pending_cancel_persistence(
+    gui, qapp, monkeypatch
+) -> None:
+    from PySide6.QtWidgets import QApplication
+
+    fail_flag = {"fail": True}
+
+    def _make_ctrl(run_id: str) -> RunController:
+        session = alacritty_pty.PtySession.new_virtual(cols=80, rows=12, scrollback=100)
+        session.feed_bytes(b"active line\r\n")
+
+        class _LiveThenDone:
+            def __getattr__(self, name: str):
+                return getattr(session, name)
+
+            def poll_exit(self) -> int:
+                return 130
+
+            def process_id(self) -> None:
+                return None
+
+            def terminate(self, _grace_ms: int = 1500) -> None:
+                return None
+
+        rec = RunRecord(
+            run_id=run_id,
+            profile_name="default",
+            tab_key="stack",
+            dry_run=True,
+            status=RunStatus.RUNNING,
+            display_command="immich-go stack",
+            started_at="2026-01-01T00:00:00+00:00",
+        )
+        return RunController(
+            record=rec,
+            session=_LiveThenDone(),
+            secret_values=[],
+            monotonic_start=0.0,
+        )
+
+    def _flaky_save(run_id: str, content: str, profile_name: str | None = None):
+        if fail_flag["fail"]:
+            raise OSError("transient disk error")
+        return Path("/tmp") / f"{run_id}.log"
+
+    monkeypatch.setattr("core.run_engine.save_run_log", _flaky_save)
+    monkeypatch.setattr("core.run_engine.upsert_run_record", lambda _rec: None)
+    monkeypatch.setattr(
+        gui,
+        "_prompt_save_pending_configuration",
+        lambda _ctx: QMessageBox.StandardButton.Discard,
+    )
+    monkeypatch.setattr(gui, "_shutdown_monitor_safely", lambda: None)
+
+    page = gui.runs_page
+    monkeypatch.setattr(page, "refresh_history", lambda **kwargs: None)
+    plan = CommandPlan(
+        argv=["--dry-run", "stack"],
+        env={},
+        display_argv=["immich-go", "--dry-run", "stack"],
+        tab_key="stack",
+        dry_run=True,
+        binary_path="./immich-go",
+    )
+
+    orig_force = getattr(gui, "_force_close", False)
+    orig_closing = getattr(gui, "_is_closing", False)
+    quit_calls: list[bool] = []
+    monkeypatch.setattr(
+        QApplication, "quit", staticmethod(lambda: quit_calls.append(True))
+    )
+    monkeypatch.setattr(
+        QMessageBox, "clickedButton", lambda box: getattr(box, "_clicked", None)
+    )
+
+    try:
+        # 1. Normal close -> Wait & Close When Saved defers until retry succeeds
+        fail_flag["fail"] = True
+        gui._force_close = False
+        gui._is_closing = False
+        page.attach_controller(_make_ctrl("wait_close"), plan)
+
+        def _fake_exec_wait(box):
+            for btn in box.buttons():
+                if "Cancel Run" in btn.text() or "Wait" in btn.text():
+                    box._clicked = btn
+                    break
+            return 0
+
+        monkeypatch.setattr(QMessageBox, "exec", _fake_exec_wait)
+        ev = QCloseEvent()
+        gui.closeEvent(ev)
+        assert not ev.isAccepted()
+        assert gui._pending_close_after_cancel is True
+        assert not gui._is_closing
+
+        fail_flag["fail"] = False
+        page._on_poll_controller()
+        assert gui._pending_close_after_cancel is False
+        assert gui._is_closing is True
+
+        # 2. Normal close -> Force Quit Without Saving accepts immediately
+        fail_flag["fail"] = True
+        gui._force_close = False
+        gui._is_closing = False
+        page.attach_controller(_make_ctrl("force_quit"), plan)
+
+        def _fake_exec_force(box):
+            for btn in box.buttons():
+                if "Cancel Run" in btn.text() or "Force Quit" in btn.text():
+                    box._clicked = btn
+                    break
+            return 0
+
+        monkeypatch.setattr(QMessageBox, "exec", _fake_exec_force)
+        ev2 = QCloseEvent()
+        gui.closeEvent(ev2)
+        assert ev2.isAccepted()
+        assert gui._is_closing is True
+
+        # 3. Tray Quit does not call QApplication.quit while persistence is pending
+        fail_flag["fail"] = True
+        gui._force_close = False
+        gui._is_closing = False
+        quit_calls.clear()
+        page.attach_controller(_make_ctrl("tray_quit"), plan)
+        gui.tray_manager._quit_app()
+        assert quit_calls == []
+        assert gui._pending_close_after_cancel is True
+
+        fail_flag["fail"] = False
+        page._on_poll_controller()
+        assert quit_calls == [True]
+        assert gui._is_closing is True
+    finally:
+        page._controller = None
+        page._poll_timer.stop()
+        page.terminal_canvas.detach_session()
+        gui._pending_close_after_cancel = False
+        gui._quit_on_deferred_close = False
+        gui._force_close = orig_force
+        gui._is_closing = orig_closing

@@ -348,24 +348,51 @@ def create_profile(name: str, copy_from: str | None = None) -> ProfileInfo:
     if copy_from:
         src_dir = profile_dir(copy_from)
         if src_dir.exists():
-            src_cfg = profile_config_path(copy_from)
-            if src_cfg.exists():
-                shutil.copy2(src_cfg, profile_config_path(clean_name))
-            src_sec = profile_secrets_path(copy_from)
-            if src_sec.exists():
-                shutil.copy2(src_sec, profile_secrets_path(clean_name))
-            if not SecretStore.copy_secrets(copy_from, clean_name):
+            created_files: list[Path] = []
+            backups: list[tuple[Path, bytes, int]] = []
+
+            def _copy_with_rollback(src_path: Path, dst_path: Path) -> None:
+                if not src_path.exists():
+                    return
+                if dst_path.exists():
+                    try:
+                        mode = dst_path.stat().st_mode & 0o777
+                    except OSError:
+                        mode = 0o600
+                    backups.append((dst_path, dst_path.read_bytes(), mode))
+                else:
+                    created_files.append(dst_path)
+                shutil.copy2(src_path, dst_path)
+
+            def _rollback_copied_files() -> None:
                 if not p_dir_existed:
                     shutil.rmtree(p_dir, ignore_errors=True)
-                else:
-                    for copied in (
-                        profile_config_path(clean_name),
-                        profile_secrets_path(clean_name),
-                    ):
-                        try:
-                            copied.unlink(missing_ok=True)
-                        except OSError:
-                            pass
+                    return
+                for dst_path, raw_bytes, mode in backups:
+                    try:
+                        dst_path.write_bytes(raw_bytes)
+                        os.chmod(dst_path, mode)
+                    except OSError:
+                        pass
+                for dst_path in created_files:
+                    try:
+                        dst_path.unlink(missing_ok=True)
+                    except OSError:
+                        pass
+
+            try:
+                _copy_with_rollback(
+                    profile_config_path(copy_from), profile_config_path(clean_name)
+                )
+                _copy_with_rollback(
+                    profile_secrets_path(copy_from), profile_secrets_path(clean_name)
+                )
+                copied_ok = SecretStore.copy_secrets(copy_from, clean_name)
+            except BaseException:
+                _rollback_copied_files()
+                raise
+            if not copied_ok:
+                _rollback_copied_files()
                 raise RuntimeError("Failed to copy secrets to new profile.")
 
     now_iso = datetime.now(UTC).isoformat()

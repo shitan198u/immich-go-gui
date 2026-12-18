@@ -147,16 +147,28 @@ class SecretStore:
     def copy_secrets(src_profile: str, dst_profile: str) -> bool:
         if _keyring_disabled():
             return False
+        previous: dict[str, str] = {}
+        written_keys: list[str] = []
         ok = True
         for k in ("api_key", "admin_api_key"):
             val = SecretStore.get_secret(src_profile, k)
             if not val:
                 continue
+            previous[k] = SecretStore.get_secret(dst_profile, k)
             if not SecretStore.set_secret(dst_profile, k, val):
                 ok = False
-                continue
+                break
+            written_keys.append(k)
             if SecretStore.get_secret(dst_profile, k) != val:
                 ok = False
+                break
+        if not ok:
+            for k in reversed(written_keys):
+                prev = previous.get(k, "")
+                if prev:
+                    SecretStore.set_secret(dst_profile, k, prev)
+                else:
+                    SecretStore.clear_secret(dst_profile, k)
         return ok
 
     @staticmethod

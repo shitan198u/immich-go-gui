@@ -158,7 +158,7 @@ def upsert_run_record(
     max_entries: int = DEFAULT_HISTORY_LIMIT,
 ) -> None:
     """Insert or update a run record at the head of history and prune stale logs."""
-    existing = load_run_history(record.profile_name)
+    existing = load_run_history(record.profile_name, strict=True)
     updated = [record] + [item for item in existing if item.run_id != record.run_id]
     limit = max(1, int(max_entries))
     kept = updated[:limit]

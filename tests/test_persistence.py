@@ -837,3 +837,81 @@ def test_explicit_empty_api_key_save_prevents_legacy_resurrection(monkeypatch):
     assert SecretStore.set_secret("default", "api_key", "") is True
     assert SecretStore.get_secret("default", "api_key") == ""
     assert "immich_api_key" not in store
+
+
+def test_copy_secrets_rolls_back_partial_writes_and_restores_previous(monkeypatch):
+    store: dict[str, str] = {
+        "src:api_key": "SRC_API",
+        "src:admin_api_key": "SRC_ADMIN",
+        "dst:api_key": "PREV_DST_API",
+    }
+
+    class _MockKeyring:
+        def get_password(self, _svc, user):
+            return store.get(user, "")
+
+        def set_password(self, _svc, user, val):
+            if user == "dst:admin_api_key":
+                raise RuntimeError("keyring write failed")
+            store[user] = val
+
+        def delete_password(self, _svc, user):
+            store.pop(user, None)
+
+    monkeypatch.setattr("core.config_manager._get_keyring", lambda: _MockKeyring())
+    monkeypatch.delenv("IMMICH_GO_GUI_NO_KEYRING", raising=False)
+
+    assert SecretStore.copy_secrets("src", "dst") is False
+    # Pre-existing dst:api_key restored; dst:admin_api_key absent
+    assert store["dst:api_key"] == "PREV_DST_API"
+    assert "dst:admin_api_key" not in store
+
+    # When destination had no prior entries, newly written api_key is removed
+    store.pop("dst:api_key")
+    assert SecretStore.copy_secrets("src", "dst") is False
+    assert "dst:api_key" not in store
+    assert "dst:admin_api_key" not in store
+
+
+def test_create_profile_rollback_preserves_preexisting_destination_files(
+    tmp_path, monkeypatch
+):
+    from core.config_manager import SecretStore
+    from core.profile_manager import (
+        clear_profiles_cache,
+        create_profile,
+        profile_config_path,
+        profile_dir,
+        profile_secrets_path,
+    )
+
+    monkeypatch.setenv("IMMICH_GO_GUI_CONFIG", str(tmp_path / "config.toml"))
+    clear_profiles_cache()
+    create_profile("src")
+    profile_config_path("src").write_text('server = "http://src"\n', encoding="utf-8")
+    # Intentionally omit src secrets.toml to verify dst's pre-existing secrets.toml survives
+
+    dst_dir = profile_dir("dst")
+    dst_dir.mkdir(parents=True, exist_ok=True)
+    dst_sec = profile_secrets_path("dst")
+    dst_sec.write_text('api_key = "keep-preexisting-secret"\n', encoding="utf-8")
+    extra_note = dst_dir / "notes.txt"
+    extra_note.write_text("keep-note", encoding="utf-8")
+
+    monkeypatch.setattr(SecretStore, "copy_secrets", staticmethod(lambda _s, _d: False))
+    with pytest.raises(RuntimeError, match="Failed to copy secrets"):
+        create_profile("dst", copy_from="src")
+
+    # Newly created dst config.toml is rolled back; pre-existing files remain intact
+    assert not profile_config_path("dst").exists()
+    assert (
+        dst_sec.read_text(encoding="utf-8") == 'api_key = "keep-preexisting-secret"\n'
+    )
+    assert extra_note.read_text(encoding="utf-8") == "keep-note"
+
+    # When dst config.toml ALSO pre-existed, rollback restores its original contents
+    dst_cfg = profile_config_path("dst")
+    dst_cfg.write_text('server = "http://original-dst"\n', encoding="utf-8")
+    with pytest.raises(RuntimeError, match="Failed to copy secrets"):
+        create_profile("dst", copy_from="src")
+    assert dst_cfg.read_text(encoding="utf-8") == 'server = "http://original-dst"\n'

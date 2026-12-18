@@ -237,6 +237,22 @@ class TerminalCanvas(QWidget):
         self.contentInvalidated.emit()
         self.update()
 
+    def set_interactive(self, interactive: bool) -> None:
+        """Toggle interactive input and live cursor/poll timers without replacing the grid."""
+        self._interactive = bool(interactive and self._session is not None)
+        if self._interactive:
+            if not self._poll_timer.isActive():
+                self._poll_timer.start()
+            if not self._blink_timer.isActive():
+                self._blink_timer.start()
+        else:
+            self._poll_timer.stop()
+            self._blink_timer.stop()
+            self._cursor_blink_on = True
+            if self._refresh_snapshot_if_dirty():
+                self.contentInvalidated.emit()
+        self.update()
+
     def show_static_text(self, text: str) -> None:
         """Render read-only saved log text inside the themed Alacritty grid."""
         pty_mod = importlib.import_module("alacritty_pty")

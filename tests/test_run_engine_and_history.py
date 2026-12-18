@@ -567,3 +567,123 @@ def test_rename_profile_blocks_live_run_and_strict_rebase_error(
     hist.write_text("{{not toml", encoding="utf-8")
     with pytest.raises(OSError, match="Failed to read run history"):
         load_run_history("alpha", strict=True)
+
+
+def test_upsert_run_record_uses_strict_read_and_preserves_existing_history(
+    tmp_path: Path, monkeypatch
+) -> None:
+    from core.run_history import history_file_path
+
+    monkeypatch.setenv("IMMICH_GO_GUI_CONFIG", str(tmp_path / "config.toml"))
+    first = RunRecord(
+        run_id="keep_history",
+        profile_name="default",
+        tab_key="stack",
+        dry_run=True,
+        status=RunStatus.SUCCEEDED,
+        display_command="immich-go stack",
+        started_at="2026-01-01T00:00:00+00:00",
+    )
+    upsert_run_record(first)
+    hist_path = history_file_path("default")
+    original_bytes = hist_path.read_bytes()
+
+    monkeypatch.setattr(
+        "tomllib.loads", lambda _s: (_ for _ in ()).throw(OSError("EIO"))
+    )
+    second = RunRecord(
+        run_id="new_run",
+        profile_name="default",
+        tab_key="stack",
+        dry_run=True,
+        status=RunStatus.RUNNING,
+        display_command="immich-go stack",
+        started_at="2026-01-01T00:01:00+00:00",
+    )
+    with pytest.raises(OSError, match="Failed to read run history"):
+        upsert_run_record(second)
+    assert hist_path.read_bytes() == original_bytes
+
+
+def test_cancel_skips_fallback_kill_when_child_pid_identity_mismatched(
+    monkeypatch,
+) -> None:
+    from types import SimpleNamespace
+
+    terminated_pids: list[int] = []
+
+    class _FakeChild:
+        def __init__(self, pid: int, create_time_val: float) -> None:
+            self.pid = pid
+            self._ct = create_time_val
+
+        def create_time(self) -> float:
+            return self._ct
+
+        def terminate(self) -> None:
+            terminated_pids.append(self.pid)
+
+        def kill(self) -> None:
+            terminated_pids.append(self.pid)
+
+    class _FakeParent:
+        def __init__(self, pid: int) -> None:
+            self.pid = pid
+
+        def create_time(self) -> float:
+            return 2000.0  # Recycled PID has newer create_time than captured 1000.0
+
+        def children(self, recursive: bool = True) -> list[object]:
+            return [_FakeChild(9999, 2001.0)]
+
+        def terminate(self) -> None:
+            terminated_pids.append(self.pid)
+
+        def kill(self) -> None:
+            terminated_pids.append(self.pid)
+
+    fake_psutil = SimpleNamespace(
+        Process=lambda pid: _FakeParent(pid),
+        wait_procs=lambda procs, timeout=0.5: ([], []),
+    )
+    monkeypatch.setitem(__import__("sys").modules, "psutil", fake_psutil)
+    monkeypatch.setattr("core.run_engine.process_start_time", lambda _pid: 1000.0)
+
+    class _ExitedSession:
+        def process_id(self) -> int:
+            return 42424
+
+        def terminate(self, _grace_ms: int = 1500) -> None:
+            return None
+
+        def poll_exit(self) -> int:
+            return 0
+
+        def export_plain_text(self, _trim: bool = True) -> str:
+            return ""
+
+        def revision(self) -> int:
+            return 1
+
+        def snapshot(self) -> object:
+            return SimpleNamespace(alt_screen=False)
+
+    record = RunRecord(
+        run_id="pid_reuse",
+        profile_name="default",
+        tab_key="stack",
+        dry_run=True,
+        status=RunStatus.RUNNING,
+        display_command="immich-go stack",
+        started_at="2026-01-01T00:00:00+00:00",
+    )
+    ctrl = RunController(
+        record=record,
+        session=_ExitedSession(),
+        secret_values=[],
+        monotonic_start=time.monotonic(),
+    )
+    # Prevent upsert/save side effects during cancel
+    monkeypatch.setattr("core.run_engine.upsert_run_record", lambda _rec: None)
+    ctrl.cancel()
+    assert terminated_pids == []
