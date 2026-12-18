@@ -49,6 +49,14 @@ from theme import (
 )
 
 
+def create_qsettings() -> QSettings:
+    """Create app settings, honoring an INI-path override for isolated harnesses."""
+    override = os.environ.get("IMMICH_GO_GUI_SETTINGS_PATH", "").strip()
+    if override:
+        return QSettings(override, QSettings.Format.IniFormat)
+    return QSettings("Shitan198u", "ImmichGoGUI")
+
+
 def _monitor_widget_property(name: str) -> property:
     """Defer Monitor tab widget creation until first access on ImmichGoGUI."""
 
@@ -151,7 +159,7 @@ class ImmichGoGUI(
 
         self.binary_manager = BinaryManager()
         self.app_config = AppConfig()
-        self.settings = QSettings("Shitan198u", "ImmichGoGUI")
+        self.settings = create_qsettings()
 
         SecretStore.migrate_from_qsettings(self.settings)
 

@@ -10,6 +10,7 @@ import sys
 import threading
 import time
 import tomllib
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
@@ -144,6 +145,8 @@ class SecretStore:
 
     @staticmethod
     def copy_secrets(src_profile: str, dst_profile: str) -> bool:
+        if _keyring_disabled():
+            return False
         ok = True
         for k in ("api_key", "admin_api_key"):
             val = SecretStore.get_secret(src_profile, k)
@@ -485,6 +488,31 @@ def save_secrets(secrets: dict, path: Path | None = None) -> None:
     _atomic_write_text(path, text, mode=0o600)
 
 
+_FALLBACK_OVERRIDE_KEY = "_file_override_keys"
+
+
+def _file_override_keys(secrets: dict) -> list[str]:
+    raw = secrets.get(_FALLBACK_OVERRIDE_KEY)
+    if isinstance(raw, list):
+        return [str(item) for item in raw]
+    return []
+
+
+def _mark_file_override(secrets: dict, key: str) -> None:
+    keys = _file_override_keys(secrets)
+    if key not in keys:
+        keys.append(key)
+    secrets[_FALLBACK_OVERRIDE_KEY] = keys
+
+
+def _unmark_file_override(secrets: dict, key: str) -> None:
+    keys = [item for item in _file_override_keys(secrets) if item != key]
+    if keys:
+        secrets[_FALLBACK_OVERRIDE_KEY] = keys
+    else:
+        secrets.pop(_FALLBACK_OVERRIDE_KEY, None)
+
+
 def _get_secret_with_source(
     profile_name: str = "default",
     key: str = "api_key",
@@ -510,10 +538,13 @@ def _get_secret_with_source(
         kr_val = SecretStore.get_secret(profile_name, key)
         return (kr_val, "keyring") if kr_val else ("", "none")
 
+    secrets = load_secrets(target_secrets_path)
+    if key in _file_override_keys(secrets):
+        file_val = str(secrets.get(key, "")).strip()
+        return (file_val, "config") if file_val else ("", "none")
     val = SecretStore.get_secret(profile_name, key)
     if val:
         return val, "keyring"
-    secrets = load_secrets(target_secrets_path)
     file_val = str(secrets.get(key, "")).strip()
     return (file_val, "config") if file_val else ("", "none")
 
@@ -540,6 +571,7 @@ def save_secret_with_fallback(
     value: str = "",
     provider: str = "keyring",
     secrets_path: Path | None = None,
+    warn_fn: Callable[[str], None] | None = None,
 ) -> SecretSaveResult:
     """Saves secret according to provider preference with keyring write failure fallback."""
     value = value.strip()
@@ -548,29 +580,48 @@ def save_secret_with_fallback(
     )
 
     if provider == "keyring":
+        disabled = _keyring_disabled()
+        if disabled and value and warn_fn is not None:
+            warn_fn(
+                "OS keyring access is disabled. This secret will be stored in "
+                "plaintext in secrets.toml."
+            )
         if SecretStore.set_secret(profile_name, key, value):
             # Verify read back
             read_back = SecretStore.get_secret(profile_name, key)
             if read_back == value:
                 # Clear local file secret if present
                 secrets = load_secrets(target_secrets_path)
+                changed = False
                 if key in secrets:
                     secrets.pop(key, None)
+                    changed = True
+                if key in _file_override_keys(secrets):
+                    _unmark_file_override(secrets, key)
+                    changed = True
+                if changed:
                     save_secrets(secrets, target_secrets_path)
                 return SecretSaveResult(ok=True, provider_used="keyring")
 
         # Keyring write failed or failed verification -> Fallback to file
         secrets = load_secrets(target_secrets_path)
         secrets[key] = value
+        _mark_file_override(secrets, key)
         save_secrets(secrets, target_secrets_path)
+        message = (
+            "OS keyring access is disabled. Secret was saved to local secrets file instead."
+            if disabled
+            else "OS keyring is unavailable. Secret was saved to local secrets file instead."
+        )
         return SecretSaveResult(
             ok=True,
             provider_used="config",
-            message="OS keyring is unavailable. Secret was saved to local secrets file instead.",
+            message=message,
         )
     # provider == "config"
     secrets = load_secrets(target_secrets_path)
     secrets[key] = value
+    _unmark_file_override(secrets, key)
     save_secrets(secrets, target_secrets_path)
     SecretStore.clear_secret(profile_name, key)
     return SecretSaveResult(ok=True, provider_used="config")
@@ -589,8 +640,14 @@ def clear_api_key(config: AppConfig | None = None) -> None:
     SecretStore.clear_secret("default", "api_key")
     secrets_path = default_secrets_path("default")
     secrets = load_secrets(secrets_path)
+    changed = False
     if "api_key" in secrets:
         secrets.pop("api_key", None)
+        changed = True
+    if "api_key" in _file_override_keys(secrets):
+        _unmark_file_override(secrets, "api_key")
+        changed = True
+    if changed:
         save_secrets(secrets, secrets_path)
 
 

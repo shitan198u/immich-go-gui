@@ -249,6 +249,71 @@ def test_config_roundtrip(tmp_path, monkeypatch):
     assert loaded.allow_untested_updates is True
 
 
+def test_keyring_disabled_warns_shadows_stale_keyring_and_blocks_copy(
+    tmp_path, monkeypatch, gui
+):
+    from core.config_manager import (
+        SecretStore,
+        _keyring_disabled,
+        clear_api_key,
+        load_secrets,
+    )
+    from gui.mixins.persistence import PersistenceMixin
+
+    cfg_file = tmp_path / "config.toml"
+    monkeypatch.setenv("IMMICH_GO_GUI_CONFIG", str(cfg_file))
+
+    monkeypatch.setenv("IMMICH_GO_GUI_NO_KEYRING", "on")
+    assert _keyring_disabled() is False
+
+    monkeypatch.setenv("IMMICH_GO_GUI_NO_KEYRING", " True ")
+    assert _keyring_disabled() is True
+    assert PersistenceMixin._probe_keyring(gui) is False
+    assert SecretStore.copy_secrets("default", "copy") is False
+
+    warnings: list[str] = []
+    res = save_secret_with_fallback(
+        profile_name="default",
+        key="api_key",
+        value="new-secret",
+        provider="keyring",
+        warn_fn=warnings.append,
+    )
+    assert res.provider_used == "config"
+    assert len(warnings) == 1
+    assert "plaintext" in warnings[0].lower()
+    assert "_file_override_keys" in load_secrets()
+
+    # Re-enabling keyring must still prefer the replacement shadowed by override marker
+    monkeypatch.delenv("IMMICH_GO_GUI_NO_KEYRING", raising=False)
+    monkeypatch.setattr(
+        SecretStore, "get_secret", staticmethod(lambda _p, _k: "stale-kr-value")
+    )
+    assert (
+        get_secret_with_fallback(
+            profile_name="default",
+            key="api_key",
+            provider="keyring",
+        )
+        == "new-secret"
+    )
+
+    clear_api_key()
+    assert "api_key" not in load_secrets().get("_file_override_keys", [])
+
+
+def test_create_qsettings_honors_ini_override(tmp_path, monkeypatch):
+    from PySide6.QtCore import QSettings
+
+    from gui.main_window import create_qsettings
+
+    ini_path = tmp_path / "isolated" / "settings.ini"
+    monkeypatch.setenv("IMMICH_GO_GUI_SETTINGS_PATH", str(ini_path))
+    settings = create_qsettings()
+    assert settings.format() == QSettings.Format.IniFormat
+    assert settings.fileName() == str(ini_path)
+
+
 def test_secret_store_profile_scoped(monkeypatch):
     store = {}
 

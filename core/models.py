@@ -49,6 +49,7 @@ class RunRecord:
     log_path: str = ""
     destination_path: str = ""
     owner_pid: int | None = None
+    owner_start_time: float | None = None
 
 
 @dataclass

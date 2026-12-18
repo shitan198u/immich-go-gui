@@ -59,6 +59,8 @@ def _record_to_dict(record: RunRecord) -> dict[str, object]:
         data["exit_code"] = int(record.exit_code)
     if record.owner_pid is not None:
         data["owner_pid"] = int(record.owner_pid)
+    if record.owner_start_time is not None:
+        data["owner_start_time"] = float(record.owner_start_time)
     return data
 
 
@@ -87,6 +89,12 @@ def _dict_to_record(raw: dict) -> RunRecord | None:
         owner_pid = int(pid_raw) if pid_raw is not None else None
     except (TypeError, ValueError):
         owner_pid = None
+    start_raw = raw.get("owner_start_time")
+    owner_start_time: float | None
+    try:
+        owner_start_time = float(start_raw) if start_raw is not None else None
+    except (TypeError, ValueError):
+        owner_start_time = None
     return RunRecord(
         run_id=run_id,
         profile_name=str(raw.get("profile_name", "default")),
@@ -101,6 +109,7 @@ def _dict_to_record(raw: dict) -> RunRecord | None:
         log_path=str(raw.get("log_path", "")),
         destination_path=str(raw.get("destination_path", "")),
         owner_pid=owner_pid,
+        owner_start_time=owner_start_time,
     )
 
 
@@ -113,8 +122,14 @@ def _save_history_list(
     _atomic_write_text(path, tomli_w.dumps(payload), mode=0o600)
 
 
-def load_run_history(profile_name: str | None = None) -> list[RunRecord]:
-    """Load persisted run records (newest first) for the given or active profile."""
+def load_run_history(
+    profile_name: str | None = None, *, strict: bool = False
+) -> list[RunRecord]:
+    """Load persisted run records (newest first) for the given or active profile.
+
+    When *strict* is true, an existing but unreadable history file raises
+    ``OSError`` instead of being treated as empty.
+    """
     path = history_file_path(profile_name)
     if not path.is_file():
         return []
@@ -122,6 +137,8 @@ def load_run_history(profile_name: str | None = None) -> list[RunRecord]:
         data = tomllib.loads(path.read_text(encoding="utf-8"))
     except Exception as exc:
         _log.warning("Failed to read run history %s: %s", path, exc)
+        if strict:
+            raise OSError(f"Failed to read run history {path}: {exc}") from exc
         return []
     raw_runs = data.get("runs", [])
     if not isinstance(raw_runs, list):
@@ -195,10 +212,10 @@ def clear_run_history(profile_name: str | None = None) -> int:
     """Clear all saved run records and log files for the given or active profile."""
     target_profile = (profile_name or "").strip() or active_profile_name()
     records = load_run_history(target_profile)
-    for item in records:
-        _remove_log_file(item.log_path)
     if records or history_file_path(target_profile).is_file():
         _save_history_list([], target_profile)
+    for item in records:
+        _remove_log_file(item.log_path)
     return len(records)
 
 
@@ -238,6 +255,40 @@ def _pid_is_running(pid: int) -> bool:
     return True
 
 
+def process_start_time(pid: int) -> float | None:
+    """Return the OS process creation time for stable owner identity checks."""
+    if pid <= 0:
+        return None
+    try:
+        import psutil
+
+        return float(psutil.Process(pid).create_time())
+    except Exception:
+        return None
+
+
+def _owner_is_alive(record: RunRecord) -> bool:
+    if record.owner_pid is None:
+        return False
+    if not _pid_is_running(record.owner_pid):
+        return False
+    if record.owner_start_time is not None:
+        current = process_start_time(record.owner_pid)
+        if current is None or abs(current - record.owner_start_time) > 0.05:
+            return False
+    # Legacy records without owner_start_time fall back to PID liveness.
+    return True
+
+
+def profile_has_live_run(profile_name: str | None = None) -> bool:
+    """Return True when a persisted RUNNING record has a live owner process."""
+    target_profile = (profile_name or "").strip() or active_profile_name()
+    return any(
+        rec.status == RunStatus.RUNNING and _owner_is_alive(rec)
+        for rec in load_run_history(target_profile)
+    )
+
+
 def reconcile_interrupted_runs(profile_name: str | None = None) -> int:
     """Mark stale ``running`` entries whose owner GUI exited as ``interrupted``."""
     target_profile = (profile_name or "").strip() or active_profile_name()
@@ -248,7 +299,8 @@ def reconcile_interrupted_runs(profile_name: str | None = None) -> int:
     now_iso = datetime.now(UTC).isoformat()
     for rec in records:
         if rec.status == RunStatus.RUNNING:
-            if rec.owner_pid is not None and _pid_is_running(rec.owner_pid):
+            if _owner_is_alive(rec):
+                # Legacy records without an owner_start_time use PID liveness only.
                 continue
             rec.status = RunStatus.INTERRUPTED
             if not rec.finished_at:
@@ -263,7 +315,7 @@ def rebase_run_history_profile(old_name: str, new_name: str) -> None:
     """Update ``profile_name`` and ``log_path`` inside renamed profile's history."""
     if not old_name or not new_name or old_name == new_name:
         return
-    records = load_run_history(new_name)
+    records = load_run_history(new_name, strict=True)
     if not records:
         return
     new_runs = profile_runs_dir(new_name)

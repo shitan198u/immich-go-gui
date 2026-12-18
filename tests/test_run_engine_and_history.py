@@ -7,6 +7,7 @@ import time
 from pathlib import Path
 
 import alacritty_pty
+import pytest
 
 from core.config_manager import load_config
 from core.models import CommandPlan, RunRecord, RunStatus
@@ -373,3 +374,196 @@ def test_read_paths_do_not_create_runs_directory(tmp_path: Path, monkeypatch) ->
     if not sys.platform.startswith("win"):
         assert (log_path.stat().st_mode & 0o777) == 0o600
         assert (hist_path.stat().st_mode & 0o777) == 0o600
+
+
+def test_start_reserves_history_before_spawn_and_rolls_back_on_error(
+    tmp_path: Path, monkeypatch
+) -> None:
+    monkeypatch.setenv("IMMICH_GO_GUI_CONFIG", str(tmp_path / "config.toml"))
+    plan = CommandPlan(
+        argv=["--dry-run", "stack"],
+        env={},
+        display_argv=["immich-go", "--dry-run", "stack"],
+        tab_key="stack",
+        dry_run=True,
+        binary_path="./immich-go",
+    )
+
+    def _boom_save(_record: RunRecord) -> None:
+        raise OSError("history unwritable")
+
+    spawned = {"count": 0}
+
+    def _fake_factory(**_kwargs):
+        spawned["count"] += 1
+        raise RuntimeError("spawn failed")
+
+    monkeypatch.setattr("core.run_engine.upsert_run_record", _boom_save)
+    with pytest.raises(OSError, match="history unwritable"):
+        RunController.start(plan, session_factory=_fake_factory)
+    assert spawned["count"] == 0
+
+    monkeypatch.undo()
+    monkeypatch.setenv("IMMICH_GO_GUI_CONFIG", str(tmp_path / "config.toml"))
+    with pytest.raises(RuntimeError, match="spawn failed"):
+        RunController.start(plan, session_factory=_fake_factory)
+    assert load_run_history() == []
+
+
+def test_poll_stages_final_status_across_retry_even_after_cancel(
+    tmp_path: Path, monkeypatch
+) -> None:
+    import time
+
+    monkeypatch.setenv("IMMICH_GO_GUI_CONFIG", str(tmp_path / "config.toml"))
+    session = alacritty_pty.PtySession.new_virtual(cols=80, rows=10, scrollback=100)
+    session.feed_bytes(b"done\r\n")
+
+    class _DoneSession:
+        def __getattr__(self, name: str):
+            return getattr(session, name)
+
+        def poll_exit(self) -> int:
+            return 0
+
+        def process_id(self):
+            return None
+
+        def terminate(self, _grace_ms: int = 1500) -> None:
+            return None
+
+    record = RunRecord(
+        run_id="stage_retry_1",
+        profile_name="default",
+        tab_key="stack",
+        dry_run=True,
+        status=RunStatus.RUNNING,
+        display_command="immich-go stack",
+        started_at="2026-01-01T00:00:00+00:00",
+    )
+    ctrl = RunController(
+        record=record,
+        session=_DoneSession(),
+        secret_values=[],
+        monotonic_start=time.monotonic(),
+    )
+
+    fail_save = {"flag": True}
+    orig_save = save_run_log
+
+    def _flaky_save(run_id: str, content: str, profile_name: str | None = None):
+        if fail_save["flag"]:
+            fail_save["flag"] = False
+            raise OSError("temporary write error")
+        return orig_save(run_id, content, profile_name=profile_name)
+
+    monkeypatch.setattr("core.run_engine.save_run_log", _flaky_save)
+
+    assert ctrl.poll() is None
+    finished = ctrl.cancel()
+    assert finished is not None
+    assert finished.status == RunStatus.SUCCEEDED
+    assert finished.exit_code == 0
+
+
+def test_reconcile_rejects_reused_pid_with_mismatched_start_time(
+    tmp_path: Path, monkeypatch
+) -> None:
+    import os
+
+    from core.run_history import process_start_time
+
+    monkeypatch.setenv("IMMICH_GO_GUI_CONFIG", str(tmp_path / "config.toml"))
+    real_start = process_start_time(os.getpid())
+    if real_start is None:
+        pytest.skip("psutil process creation time unavailable")
+
+    reused = RunRecord(
+        run_id="reused_pid",
+        profile_name="alpha",
+        tab_key="stack",
+        dry_run=True,
+        status=RunStatus.RUNNING,
+        display_command="immich-go stack",
+        started_at="2026-01-01T00:00:00+00:00",
+        owner_pid=os.getpid(),
+        owner_start_time=real_start - 120.0,
+    )
+    same = RunRecord(
+        run_id="same_owner",
+        profile_name="alpha",
+        tab_key="stack",
+        dry_run=True,
+        status=RunStatus.RUNNING,
+        display_command="immich-go stack",
+        started_at="2026-01-01T00:00:00+00:00",
+        owner_pid=os.getpid(),
+        owner_start_time=real_start,
+    )
+    upsert_run_record(reused)
+    upsert_run_record(same)
+
+    changed = reconcile_interrupted_runs("alpha")
+    assert changed == 1
+    by_id = {r.run_id: r for r in load_run_history("alpha")}
+    assert by_id["reused_pid"].status == RunStatus.INTERRUPTED
+    assert by_id["same_owner"].status == RunStatus.RUNNING
+
+
+def test_clear_run_history_saves_before_deleting_logs(
+    tmp_path: Path, monkeypatch
+) -> None:
+    monkeypatch.setenv("IMMICH_GO_GUI_CONFIG", str(tmp_path / "config.toml"))
+    log_path = save_run_log("keep_me", "transcript", profile_name="default")
+    upsert_run_record(
+        RunRecord(
+            run_id="keep_me",
+            profile_name="default",
+            tab_key="stack",
+            dry_run=True,
+            status=RunStatus.SUCCEEDED,
+            display_command="immich-go stack",
+            started_at="2026-01-01T00:00:00+00:00",
+            log_path=str(log_path),
+        )
+    )
+
+    def _boom_save(_records, _profile=None):
+        raise OSError("cannot save history")
+
+    monkeypatch.setattr("core.run_history._save_history_list", _boom_save)
+    with pytest.raises(OSError, match="cannot save history"):
+        clear_run_history("default")
+    assert log_path.is_file()
+
+
+def test_rename_profile_blocks_live_run_and_strict_rebase_error(
+    tmp_path: Path, monkeypatch
+) -> None:
+    import os
+
+    from core.profile_manager import create_profile, rename_profile
+    from core.run_history import history_file_path, process_start_time
+
+    monkeypatch.setenv("IMMICH_GO_GUI_CONFIG", str(tmp_path / "config.toml"))
+    create_profile("alpha")
+    live = RunRecord(
+        run_id="live_rename",
+        profile_name="alpha",
+        tab_key="stack",
+        dry_run=True,
+        status=RunStatus.RUNNING,
+        display_command="immich-go stack",
+        started_at="2026-01-01T00:00:00+00:00",
+        owner_pid=os.getpid(),
+        owner_start_time=process_start_time(os.getpid()),
+    )
+    upsert_run_record(live)
+    with pytest.raises(RuntimeError, match="still active"):
+        rename_profile("alpha", "beta")
+
+    # Strict load raises on corrupt existing history file
+    hist = history_file_path("alpha")
+    hist.write_text("{{not toml", encoding="utf-8")
+    with pytest.raises(OSError, match="Failed to read run history"):
+        load_run_history("alpha", strict=True)

@@ -10,6 +10,7 @@ use alacritty_terminal::event::{Event, EventListener};
 use alacritty_terminal::grid::Dimensions;
 use alacritty_terminal::index::{Column, Line};
 use alacritty_terminal::term::cell::Flags;
+use alacritty_terminal::term::color::{COUNT as COLOR_COUNT, Colors};
 use alacritty_terminal::term::{Config, Term, TermMode};
 use alacritty_terminal::vte::ansi::{Color, CursorShape, NamedColor, Processor, Rgb};
 use parking_lot::Mutex;
@@ -22,22 +23,86 @@ const MIN_COLUMNS: usize = 2;
 const INPUT_QUEUE_CAPACITY: usize = 256;
 
 const ANSI_16_RGB: [Rgb; 16] = [
-    Rgb { r: 0x18, g: 0x1B, b: 0x20 },
-    Rgb { r: 0xF3, g: 0x8B, b: 0xA8 },
-    Rgb { r: 0x4F, g: 0xB3, b: 0xA4 },
-    Rgb { r: 0xE5, g: 0xC0, b: 0x7B },
-    Rgb { r: 0x7A, g: 0xA2, b: 0xF7 },
-    Rgb { r: 0xC6, g: 0x78, b: 0xDD },
-    Rgb { r: 0x56, g: 0xB6, b: 0xC2 },
-    Rgb { r: 0xD0, g: 0xD7, b: 0xDE },
-    Rgb { r: 0x5B, g: 0x65, b: 0x70 },
-    Rgb { r: 0xFF, g: 0x7B, b: 0x9C },
-    Rgb { r: 0x6F, g: 0xD6, b: 0xC5 },
-    Rgb { r: 0xF5, g: 0xD3, b: 0x8E },
-    Rgb { r: 0x8F, g: 0xB5, b: 0xFF },
-    Rgb { r: 0xD9, g: 0x98, b: 0xEC },
-    Rgb { r: 0x7A, g: 0xD3, b: 0xDF },
-    Rgb { r: 0xF4, g: 0xF7, b: 0xFA },
+    Rgb {
+        r: 0x18,
+        g: 0x1B,
+        b: 0x20,
+    },
+    Rgb {
+        r: 0xF3,
+        g: 0x8B,
+        b: 0xA8,
+    },
+    Rgb {
+        r: 0x4F,
+        g: 0xB3,
+        b: 0xA4,
+    },
+    Rgb {
+        r: 0xE5,
+        g: 0xC0,
+        b: 0x7B,
+    },
+    Rgb {
+        r: 0x7A,
+        g: 0xA2,
+        b: 0xF7,
+    },
+    Rgb {
+        r: 0xC6,
+        g: 0x78,
+        b: 0xDD,
+    },
+    Rgb {
+        r: 0x56,
+        g: 0xB6,
+        b: 0xC2,
+    },
+    Rgb {
+        r: 0xD0,
+        g: 0xD7,
+        b: 0xDE,
+    },
+    Rgb {
+        r: 0x5B,
+        g: 0x65,
+        b: 0x70,
+    },
+    Rgb {
+        r: 0xFF,
+        g: 0x7B,
+        b: 0x9C,
+    },
+    Rgb {
+        r: 0x6F,
+        g: 0xD6,
+        b: 0xC5,
+    },
+    Rgb {
+        r: 0xF5,
+        g: 0xD3,
+        b: 0x8E,
+    },
+    Rgb {
+        r: 0x8F,
+        g: 0xB5,
+        b: 0xFF,
+    },
+    Rgb {
+        r: 0xD9,
+        g: 0x98,
+        b: 0xEC,
+    },
+    Rgb {
+        r: 0x7A,
+        g: 0xD3,
+        b: 0xDF,
+    },
+    Rgb {
+        r: 0xF4,
+        g: 0xF7,
+        b: 0xFA,
+    },
 ];
 
 fn indexed_palette_rgb(index: usize, theme: ThemeRgb) -> Rgb {
@@ -136,9 +201,74 @@ impl Default for ThemeRgb {
     }
 }
 
+fn resolve_palette_rgb(index: usize, colors: &Colors, theme: ThemeRgb) -> Rgb {
+    if index < COLOR_COUNT
+        && let Some(rgb) = colors[index]
+    {
+        return rgb;
+    }
+    indexed_palette_rgb(index, theme)
+}
+
+fn fold_for_search(text: &str) -> String {
+    let mut folded = String::with_capacity(text.len());
+    for ch in text.chars() {
+        for lower in ch.to_lowercase() {
+            if lower == 'ς' {
+                folded.push('σ');
+            } else {
+                folded.push(lower);
+            }
+        }
+    }
+    folded
+}
+
+#[cfg(unix)]
+fn process_group_exists(pgid: i32) -> bool {
+    if pgid <= 0 {
+        return false;
+    }
+    let result = unsafe { libc::kill(-pgid, 0) };
+    if result == 0 {
+        return true;
+    }
+    std::io::Error::last_os_error().raw_os_error() != Some(libc::ESRCH)
+}
+
+fn join_with_timeout(handle: JoinHandle<()>, timeout: Duration) -> bool {
+    let deadline = Instant::now() + timeout;
+    while !handle.is_finished() {
+        if Instant::now() >= deadline {
+            return false;
+        }
+        thread::sleep(Duration::from_millis(10));
+    }
+    let _ = handle.join();
+    true
+}
+
+fn wait_reader_done(reader_done: &Arc<(StdMutex<bool>, Condvar)>, timeout: Duration) -> bool {
+    let (done_lock, done_cv) = &**reader_done;
+    let guard = done_lock.lock().expect("reader_done poisoned");
+    if *guard {
+        true
+    } else {
+        let (after, _) = done_cv
+            .wait_timeout_while(guard, timeout, |done| !*done)
+            .expect("reader_done poisoned");
+        *after
+    }
+}
+
+enum PendingBridgeEvent {
+    PtyWrite(String),
+    ColorRequest(usize, Arc<dyn Fn(Rgb) -> String + Send + Sync + 'static>),
+}
+
 #[derive(Clone)]
 struct BridgeEventProxy {
-    pending_replies: Arc<Mutex<Vec<Vec<u8>>>>,
+    pending_events: Arc<Mutex<Vec<PendingBridgeEvent>>>,
     theme_rgb: Arc<Mutex<ThemeRgb>>,
     title: Arc<Mutex<Option<String>>>,
 }
@@ -146,14 +276,14 @@ struct BridgeEventProxy {
 impl BridgeEventProxy {
     fn new() -> Self {
         Self {
-            pending_replies: Arc::new(Mutex::new(Vec::new())),
+            pending_events: Arc::new(Mutex::new(Vec::new())),
             theme_rgb: Arc::new(Mutex::new(ThemeRgb::default())),
             title: Arc::new(Mutex::new(None)),
         }
     }
 
-    fn take_replies(&self) -> Vec<Vec<u8>> {
-        let mut guard = self.pending_replies.lock();
+    fn take_events(&self) -> Vec<PendingBridgeEvent> {
+        let mut guard = self.pending_events.lock();
         if guard.is_empty() {
             Vec::new()
         } else {
@@ -167,16 +297,15 @@ impl EventListener for BridgeEventProxy {
         match event {
             Event::PtyWrite(text) => {
                 if !text.is_empty() {
-                    self.pending_replies.lock().push(text.into_bytes());
+                    self.pending_events
+                        .lock()
+                        .push(PendingBridgeEvent::PtyWrite(text));
                 }
             }
             Event::ColorRequest(index, formatter) => {
-                let theme = *self.theme_rgb.lock();
-                let rgb = indexed_palette_rgb(index, theme);
-                let reply = formatter(rgb);
-                if !reply.is_empty() {
-                    self.pending_replies.lock().push(reply.into_bytes());
-                }
+                self.pending_events
+                    .lock()
+                    .push(PendingBridgeEvent::ColorRequest(index, formatter));
             }
             Event::Title(new_title) => {
                 *self.title.lock() = Some(new_title);
@@ -189,9 +318,19 @@ impl EventListener for BridgeEventProxy {
     }
 }
 
-fn encode_color(color: Color) -> u32 {
+fn rgb_packed_value(Rgb { r, g, b }: Rgb) -> u32 {
+    (COLOR_KIND_RGB << 24) | (u32::from(r) << 16) | (u32::from(g) << 8) | u32::from(b)
+}
+
+fn encode_color(color: Color, colors: &Colors) -> u32 {
     match color {
         Color::Named(named) => {
+            let index = named as usize;
+            if index < COLOR_COUNT
+                && let Some(rgb) = colors[index]
+            {
+                return rgb_packed_value(rgb);
+            }
             let code = match named {
                 NamedColor::Black => 0,
                 NamedColor::Red => 1,
@@ -225,10 +364,13 @@ fn encode_color(color: Color) -> u32 {
             };
             (COLOR_KIND_NAMED << 24) | code
         }
-        Color::Indexed(idx) => (COLOR_KIND_INDEXED << 24) | u32::from(idx),
-        Color::Spec(Rgb { r, g, b }) => {
-            (COLOR_KIND_RGB << 24) | (u32::from(r) << 16) | (u32::from(g) << 8) | u32::from(b)
+        Color::Indexed(idx) => {
+            if let Some(rgb) = colors[idx as usize] {
+                return rgb_packed_value(rgb);
+            }
+            (COLOR_KIND_INDEXED << 24) | u32::from(idx)
         }
+        Color::Spec(rgb) => rgb_packed_value(rgb),
     }
 }
 
@@ -440,8 +582,10 @@ struct SharedState {
     #[cfg(windows)]
     win_job: Mutex<Option<WinJobHandle>>,
     exit_code: Mutex<Option<i32>>,
+    spawned: AtomicBool,
     running: AtomicBool,
     revision: AtomicU64,
+    terminate_lock: Mutex<()>,
     reader_done: Arc<(StdMutex<bool>, Condvar)>,
 }
 
@@ -470,8 +614,10 @@ impl SharedState {
             #[cfg(windows)]
             win_job: Mutex::new(None),
             exit_code: Mutex::new(None),
+            spawned: AtomicBool::new(false),
             running: AtomicBool::new(false),
             revision: AtomicU64::new(1),
+            terminate_lock: Mutex::new(()),
             reader_done: Arc::new((StdMutex::new(true), Condvar::new())),
         }
     }
@@ -487,6 +633,8 @@ impl SharedState {
                 Err(TrySendError::Full(_)) => Err("PTY input buffer is full"),
                 Err(TrySendError::Disconnected(_)) => Err("PTY writer has closed"),
             }
+        } else if self.spawned.load(Ordering::Acquire) {
+            Err("PTY writer has closed")
         } else {
             Ok(())
         }
@@ -496,12 +644,34 @@ impl SharedState {
         if data.is_empty() {
             return;
         }
-        {
+        let replies = {
             let mut proc = self.processor.lock();
             let mut term = self.term.lock();
             proc.advance(&mut *term, data);
-        }
-        let replies = self.proxy.take_replies();
+            let events = self.proxy.take_events();
+            if events.is_empty() {
+                Vec::new()
+            } else {
+                let theme = *self.proxy.theme_rgb.lock();
+                let colors = term.colors();
+                let mut replies = Vec::with_capacity(events.len());
+                for event in events {
+                    match event {
+                        PendingBridgeEvent::PtyWrite(text) => {
+                            replies.push(text.into_bytes());
+                        }
+                        PendingBridgeEvent::ColorRequest(index, formatter) => {
+                            let rgb = resolve_palette_rgb(index, colors, theme);
+                            let reply = formatter(rgb);
+                            if !reply.is_empty() {
+                                replies.push(reply.into_bytes());
+                            }
+                        }
+                    }
+                }
+                replies
+            }
+        };
         for reply in replies {
             let _ = self.enqueue_write(reply);
         }
@@ -574,6 +744,7 @@ impl SharedState {
         let term = self.term.lock();
         let content = term.renderable_content();
         let grid = term.grid();
+        let colors = term.colors();
         let cols = grid.columns();
         let rows = grid.screen_lines();
         let history_size = grid.history_size();
@@ -609,8 +780,8 @@ impl SharedState {
                 } else {
                     1
                 };
-                let fg = encode_color(cell.fg);
-                let bg = encode_color(cell.bg);
+                let fg = encode_color(cell.fg, colors);
+                let bg = encode_color(cell.bg, colors);
                 let style = encode_flags(cell.flags);
                 let is_wide = span > 1;
                 let can_merge = has_run
@@ -775,7 +946,18 @@ impl SharedState {
             let row = &grid[line];
             let wrapped = row[Column(cols - 1)].flags.contains(Flags::WRAPLINE);
             let c0 = if abs_idx == s_line {
-                start_col.min(cols)
+                let mut start = start_col.min(cols);
+                if start > 0
+                    && start < cols
+                    && row[Column(start)].flags.contains(Flags::WIDE_CHAR_SPACER)
+                    && !row[Column(start)]
+                        .flags
+                        .contains(Flags::LEADING_WIDE_CHAR_SPACER)
+                    && row[Column(start - 1)].flags.contains(Flags::WIDE_CHAR)
+                {
+                    start -= 1;
+                }
+                start
             } else {
                 0
             };
@@ -822,7 +1004,7 @@ impl SharedState {
         if query.is_empty() {
             return Vec::new();
         }
-        let needle = query.to_lowercase();
+        let needle = fold_for_search(query);
         if needle.is_empty() {
             return Vec::new();
         }
@@ -859,7 +1041,7 @@ impl SharedState {
                         cell_text.push(ch);
                     }
                 }
-                let folded = cell_text.to_lowercase();
+                let folded = fold_for_search(&cell_text);
                 for _ in 0..folded.len() {
                     byte_to_cells.push((col, cell_end));
                 }
@@ -890,27 +1072,37 @@ impl SharedState {
     }
 
     fn terminate_child(&self, grace_ms: u64) {
+        let _term_guard = self.terminate_lock.lock();
         // Close the input queue so the writer thread exits cleanly.
         self.input_tx.lock().take();
 
         #[cfg(unix)]
         {
-            if let Some(pgid) = *self.pgid.lock()
+            let pgid_opt = *self.pgid.lock();
+            if let Some(pgid) = pgid_opt
                 && pgid > 0
+                && process_group_exists(pgid)
             {
                 unsafe {
                     libc::kill(-pgid, libc::SIGTERM);
                 }
                 let deadline = Instant::now() + Duration::from_millis(grace_ms);
-                while self.running.load(Ordering::Acquire) && Instant::now() < deadline {
+                while (self.running.load(Ordering::Acquire) || process_group_exists(pgid))
+                    && Instant::now() < deadline
+                {
                     thread::sleep(Duration::from_millis(25));
                 }
-                if self.running.load(Ordering::Acquire) {
+                if process_group_exists(pgid) {
                     unsafe {
                         libc::kill(-pgid, libc::SIGKILL);
                     }
+                    let kill_deadline = Instant::now() + Duration::from_millis(250);
+                    while process_group_exists(pgid) && Instant::now() < kill_deadline {
+                        thread::sleep(Duration::from_millis(10));
+                    }
                 }
             }
+            *self.pgid.lock() = None;
         }
         #[cfg(windows)]
         {
@@ -1054,14 +1246,20 @@ impl PtySession {
         }
         #[cfg(windows)]
         {
-            if let Some(child_pid) = pid {
-                *state.win_job.lock() = WinJobHandle::create_and_assign(child_pid);
-            }
+            let job = pid
+                .and_then(WinJobHandle::create_and_assign)
+                .ok_or_else(|| {
+                    PyRuntimeError::new_err(
+                        "Failed to create Windows Job Object for process tree containment",
+                    )
+                })?;
+            *state.win_job.lock() = Some(job);
         }
         {
             let (done_lock, _) = &*state.reader_done;
             *done_lock.lock().expect("reader_done poisoned") = false;
         }
+        state.spawned.store(true, Ordering::Release);
         state.running.store(true, Ordering::Release);
 
         let writer_state = Arc::clone(&state);
@@ -1077,7 +1275,9 @@ impl PtySession {
                 }
                 writer_state.input_tx.lock().take();
             })
-            .map_err(|e| PyRuntimeError::new_err(format!("Failed to start PTY writer thread: {e}")))?;
+            .map_err(|e| {
+                PyRuntimeError::new_err(format!("Failed to start PTY writer thread: {e}"))
+            })?;
 
         let reader_state = Arc::clone(&state);
         let reader_thread = match thread::Builder::new()
@@ -1104,7 +1304,7 @@ impl PtySession {
             Ok(handle) => handle,
             Err(e) => {
                 state.input_tx.lock().take();
-                let _ = writer_thread.join();
+                let _ = join_with_timeout(writer_thread, Duration::from_millis(200));
                 return Err(PyRuntimeError::new_err(format!(
                     "Failed to start PTY reader thread: {e}"
                 )));
@@ -1127,23 +1327,29 @@ impl PtySession {
                 let (done_lock, done_cv) = &*waiter_state.reader_done;
                 let guard = done_lock.lock().expect("reader_done poisoned");
                 if !*guard {
-                    let _ = done_cv.wait_timeout_while(
-                        guard,
-                        Duration::from_millis(150),
-                        |done| !*done,
-                    );
+                    let _ = done_cv
+                        .wait_timeout_while(guard, Duration::from_millis(150), |done| !*done);
                 } else {
                     drop(guard);
                 }
                 *waiter_state.exit_code.lock() = Some(code);
                 waiter_state.running.store(false, Ordering::Release);
                 waiter_state.input_tx.lock().take();
+                #[cfg(unix)]
+                {
+                    let pgid_opt = *waiter_state.pgid.lock();
+                    if let Some(pgid) = pgid_opt
+                        && !process_group_exists(pgid)
+                    {
+                        *waiter_state.pgid.lock() = None;
+                    }
+                }
                 waiter_state.revision.fetch_add(1, Ordering::Release);
             }) {
             Ok(handle) => handle,
             Err(e) => {
                 state.terminate_child(200);
-                let _ = writer_thread.join();
+                let _ = join_with_timeout(writer_thread, Duration::from_millis(200));
                 return Err(PyRuntimeError::new_err(format!(
                     "Failed to start PTY waiter thread: {e}"
                 )));
@@ -1196,27 +1402,17 @@ impl PtySession {
         });
         if let Some(handle) = self.waiter_thread.take() {
             py.detach(move || {
-                let _ = handle.join();
+                let _ = join_with_timeout(handle, Duration::from_millis(250));
             });
         }
         if let Some(handle) = self.writer_thread.take() {
             py.detach(move || {
-                let _ = handle.join();
+                let _ = join_with_timeout(handle, Duration::from_millis(250));
             });
         }
         let reader_done = Arc::clone(&self.state.reader_done);
-        let reader_finished = py.detach(move || {
-            let (done_lock, done_cv) = &*reader_done;
-            let guard = done_lock.lock().expect("reader_done poisoned");
-            if *guard {
-                true
-            } else {
-                let (after, _) = done_cv
-                    .wait_timeout_while(guard, Duration::from_millis(250), |done| !*done)
-                    .expect("reader_done poisoned");
-                *after
-            }
-        });
+        let reader_finished =
+            py.detach(move || wait_reader_done(&reader_done, Duration::from_millis(250)));
         if reader_finished && let Some(handle) = self.reader_thread.take() {
             py.detach(move || {
                 let _ = handle.join();
@@ -1308,28 +1504,29 @@ impl PtySession {
 
 impl Drop for PtySession {
     fn drop(&mut self) {
-        if self.state.running.load(Ordering::Acquire) {
+        let needs_terminate = self.state.running.load(Ordering::Acquire) || {
+            #[cfg(unix)]
+            {
+                self.state.pgid.lock().is_some()
+            }
+            #[cfg(not(unix))]
+            {
+                false
+            }
+        };
+        if needs_terminate {
             self.state.terminate_child(500);
         } else {
             self.state.input_tx.lock().take();
             self.state.master.lock().take();
         }
         if let Some(handle) = self.waiter_thread.take() {
-            let _ = handle.join();
+            let _ = join_with_timeout(handle, Duration::from_millis(200));
         }
         if let Some(handle) = self.writer_thread.take() {
-            let _ = handle.join();
+            let _ = join_with_timeout(handle, Duration::from_millis(200));
         }
-        let (done_lock, done_cv) = &*self.state.reader_done;
-        let guard = done_lock.lock().expect("reader_done poisoned");
-        let finished = if *guard {
-            true
-        } else {
-            let (after, _) = done_cv
-                .wait_timeout_while(guard, Duration::from_millis(200), |done| !*done)
-                .expect("reader_done poisoned");
-            *after
-        };
+        let finished = wait_reader_done(&self.state.reader_done, Duration::from_millis(200));
         if finished && let Some(handle) = self.reader_thread.take() {
             let _ = handle.join();
         }
@@ -1376,7 +1573,10 @@ mod tests {
         assert!(!snap.alt_screen);
         let first_run = &snap.rows_runs[0][0];
         assert_eq!(first_run.2, "Hello");
-        assert_eq!(first_run.3, (COLOR_KIND_RGB << 24) | (255 << 16) | (128 << 8));
+        assert_eq!(
+            first_run.3,
+            (COLOR_KIND_RGB << 24) | (255 << 16) | (128 << 8)
+        );
         assert_eq!(state.export_plain_text(true), "Hello World\nLine 2");
     }
 
@@ -1420,5 +1620,42 @@ mod tests {
         wrapped.feed(b"abcdefghijklmnopqrstUV\r\nNEXT");
         assert_eq!(wrapped.extract_selection_text(1, 0, 1, 1), "UV");
         assert_eq!(wrapped.extract_selection_text(0, 18, 1, 1), "stUV");
+
+        // 5. OSC 4 override updates both reply and snapshot RGB, then OSC 104 resets
+        let pal = SharedState::new_virtual(20, 4, 10);
+        let (ptx, prx) = mpsc::sync_channel::<Vec<u8>>(8);
+        *pal.input_tx.lock() = Some(ptx);
+        pal.feed(b"\x1b]4;1;#010203\x07\x1b[31mR\x1b]4;1;?\x07");
+        let override_reply = prx.try_recv().expect("expected overridden OSC 4 reply");
+        assert!(String::from_utf8_lossy(&override_reply).contains("0101/0202/0303"));
+        let override_snap = pal.snapshot_data();
+        assert_eq!(
+            override_snap.rows_runs[0][0].3,
+            (COLOR_KIND_RGB << 24) | (0x01 << 16) | (0x02 << 8) | 0x03
+        );
+        pal.feed(b"\x1b]104;1\x07\x1b]4;1;?\x07");
+        let reset_reply = prx.try_recv().expect("expected reset OSC 4 reply");
+        assert!(String::from_utf8_lossy(&reset_reply).contains("f3f3/8b8b/a8a8"));
+
+        // 6. Selection starting on trailing wide spacer includes the wide glyph
+        let wide_sel = SharedState::new_virtual(10, 2, 10);
+        wide_sel.feed("界X".as_bytes());
+        assert_eq!(wide_sel.extract_selection_text(0, 1, 0, 2), "界X");
+        assert_eq!(wide_sel.extract_selection_text(0, 2, 0, 2), "X");
+
+        // 7. Greek final sigma folds identically for query and cells
+        let greek = SharedState::new_virtual(20, 2, 10);
+        greek.feed("ΟΣ οσ ος".as_bytes());
+        assert_eq!(
+            greek.search_text("ΟΣ"),
+            vec![(0, 0, 2), (0, 3, 2), (0, 6, 2)]
+        );
+
+        // 8. Spawned session rejects nonempty writes after writer closes; virtual/empty are ok
+        let closed = SharedState::new_virtual(10, 2, 10);
+        assert!(closed.enqueue_write(b"x".to_vec()).is_ok());
+        closed.spawned.store(true, Ordering::Release);
+        assert!(closed.enqueue_write(Vec::new()).is_ok());
+        assert!(closed.enqueue_write(b"x".to_vec()).is_err());
     }
 }

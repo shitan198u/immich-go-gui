@@ -45,7 +45,7 @@ Common issues and how to resolve them. For short Q&A, see the [FAQ](faq.md). For
 **Solutions:**
 
 - Check file permissions on the `immich-go` binary in `~/.immich-go-gui/bin/{version}/` (or legacy flat path under `~/.immich-go-gui/bin/`).
-- Confirm the **Config** tab resolves a valid executable path (click **Check Binary** or re-download).
+- Confirm the **Config** tab resolves a valid executable path (**Binary Path**, **Check for Updates**, or **Download Immich-Go** when the binary check fails).
 - If running from source, ensure `uv sync --dev` built the `alacritty_pty` native extension cleanly.
 
 ## Server Connection Failed

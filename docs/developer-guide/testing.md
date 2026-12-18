@@ -1,6 +1,6 @@
 # Testing
 
-The test suite lives in `tests/` (570 tests across 33 modules) using `pytest` and `pytest-qt`.
+The test suite lives in `tests/` (579 tests across 33 modules) using `pytest` and `pytest-qt`.
 
 ## Running Tests
 
@@ -68,11 +68,27 @@ This ensures tests pass on Linux, macOS, and Windows CI runners.
 
 ### Headless Terminal Mocks
 
-`Runs` execution tests stub `RunController` or swap `core.run_engine._default_session_factory` with `alacritty_pty.PtySession.new_virtual(...)`:
+`Runs` execution tests stub `RunController` or pass a `session_factory` wrapping `alacritty_pty.PtySession.new_virtual(...)` with a controllable `poll_exit()` result:
 
 ```python
-session = alacritty_pty.PtySession.new_virtual(cols=80, rows=20, scrollback=100)
-session.feed_bytes(b"RUN_OK\r\n")
+class _FakeSession:
+    def __init__(self, inner, exit_code=0):
+        self._inner = inner
+        self._exit_code = exit_code
+
+    def __getattr__(self, name):
+        return getattr(self._inner, name)
+
+    def poll_exit(self):
+        return self._exit_code
+
+
+def fake_factory(*, argv, env, cwd, cols, rows, scrollback):
+    inner = alacritty_pty.PtySession.new_virtual(
+        cols=cols, rows=rows, scrollback=scrollback
+    )
+    inner.feed_bytes(b"RUN_OK\r\n")
+    return _FakeSession(inner, exit_code=0)
 ```
 
 This tests full ANSI rendering, scrollback, and Find without spawning external processes or desktop terminal emulators.

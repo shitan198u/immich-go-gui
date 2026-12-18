@@ -300,6 +300,37 @@ class TerminalCanvas(QWidget):
             self._refresh_snapshot_if_dirty()
         self.update()
 
+    def active_search_index(self) -> int:
+        return self._active_match_idx
+
+    def refresh_search(self, query: str) -> list[tuple[int, int, int]]:
+        """Recompute Find matches without navigating/scrolling to a result."""
+        if self._session is None or not query:
+            self.clear_search()
+            return []
+        old_index = self._active_match_idx
+        old_match = (
+            self._search_matches[old_index]
+            if 0 <= old_index < len(self._search_matches)
+            else None
+        )
+        matches = self._session.search_text(query)
+        if not matches:
+            self._search_matches = []
+            self._active_match_idx = -1
+            self.update()
+            return []
+        if old_match is not None and old_match in matches:
+            active = matches.index(old_match)
+        elif old_index >= 0:
+            active = min(old_index, len(matches) - 1)
+        else:
+            active = 0
+        self._search_matches = list(matches)
+        self._active_match_idx = active
+        self.update()
+        return matches
+
     def clear_search(self) -> None:
         self._search_matches = []
         self._active_match_idx = -1

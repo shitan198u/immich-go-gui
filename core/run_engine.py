@@ -18,7 +18,12 @@ from typing import Any
 from .binary_manager import _SENSITIVE_CHILD_ENV_KEYS, scrub_sensitive_env
 from .models import CommandPlan, RunRecord, RunStatus
 from .profile_manager import active_profile_name
-from .run_history import save_run_log, upsert_run_record
+from .run_history import (
+    delete_run_record,
+    process_start_time,
+    save_run_log,
+    upsert_run_record,
+)
 
 _log = logging.getLogger(__name__)
 
@@ -171,6 +176,7 @@ class RunController:
         self._last_alt_frame = ""
         self._last_alt_rev = 0
         self._pending_completion: tuple[int, float, str, str] | None = None
+        self._pending_final_status: RunStatus | None = None
         self._pending_log_path: str = ""
 
     @classmethod
@@ -225,18 +231,28 @@ class RunController:
             started_at=now_iso,
             destination_path=dest,
             owner_pid=os.getpid(),
+            owner_start_time=process_start_time(os.getpid()),
         )
 
-        factory = session_factory or _default_session_factory
-        session = factory(
-            argv=argv,
-            env=child_env,
-            cwd=safe_cwd,
-            cols=max(1, int(cols)),
-            rows=max(1, int(rows)),
-            scrollback=max(100, int(scrollback)),
-        )
+        # Persist the RUNNING record before allowing the child to execute so a
+        # history failure cannot strand a live process with no record.
         upsert_run_record(record)
+        factory = session_factory or _default_session_factory
+        try:
+            session = factory(
+                argv=argv,
+                env=child_env,
+                cwd=safe_cwd,
+                cols=max(1, int(cols)),
+                rows=max(1, int(rows)),
+                scrollback=max(100, int(scrollback)),
+            )
+        except BaseException:
+            try:
+                delete_run_record(run_id, target_profile)
+            except Exception:
+                pass
+            raise
         return cls(
             record=record,
             session=session,
@@ -296,6 +312,11 @@ class RunController:
 
             clean_log = redact_secrets(raw_log, self._secret_values)
             finished_at = datetime.now(UTC).isoformat()
+            self._pending_final_status = (
+                RunStatus.CANCELLED
+                if self.cancelled
+                else (RunStatus.SUCCEEDED if int(exit_code) == 0 else RunStatus.FAILED)
+            )
             self._pending_completion = (
                 int(exit_code),
                 duration,
@@ -318,7 +339,7 @@ class RunController:
                 )
                 return None
 
-        final_status = (
+        final_status = self._pending_final_status or (
             RunStatus.CANCELLED
             if self.cancelled
             else (RunStatus.SUCCEEDED if exit_code_i == 0 else RunStatus.FAILED)
@@ -337,6 +358,7 @@ class RunController:
             log_path=self._pending_log_path,
             destination_path=self.record.destination_path,
             owner_pid=self.record.owner_pid,
+            owner_start_time=self.record.owner_start_time,
         )
         try:
             upsert_run_record(candidate)
@@ -349,6 +371,7 @@ class RunController:
         self.record = candidate
         self._secret_values.clear()
         self._pending_completion = None
+        self._pending_final_status = None
         self.finished = True
         return self.record
 
@@ -369,7 +392,7 @@ class RunController:
         try:
             self.session.terminate(grace_ms)
         finally:
-            if pid and self.session.is_running():
+            if pid:
                 _kill_process_tree_fallback(pid)
         return self.poll()
 

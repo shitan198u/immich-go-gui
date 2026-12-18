@@ -207,6 +207,7 @@ case "$cmd" in
     export IMMICH_GO_GUI_NO_KEYRING=1
     export XDG_CONFIG_HOME="$DEV_CONFIG_HOME"
     export XDG_DATA_HOME="${DEV_DIR}/xdg-data"
+    export IMMICH_GO_GUI_SETTINGS_PATH="$DEV_CONFIG_HOME/immich-go-gui/settings.ini"
     cd "$REPO_ROOT"
     exec uv run python app.py "$@"
     ;;

@@ -163,6 +163,9 @@ def test_execution_launches_in_runs_page_and_resets_on_finish(
         def viewport_plain_text(self):
             return "RUN_OK"
 
+        def search_text(self, _query):
+            return []
+
     monkeypatch.setattr(
         "core.run_engine._default_session_factory", lambda **_kw: _FakeSession()
     )
@@ -431,3 +434,65 @@ def test_profile_switch_reconciles_runs_and_guards_active_run(
     assert reloaded["work_dead"].status == RunStatus.INTERRUPTED
     assert reloaded["work_live"].status == RunStatus.RUNNING
     assert gui.runs_page.history_list.count() == 2
+
+
+def test_find_refresh_preserves_active_match_and_syncs_on_detach(gui, qapp) -> None:
+    session = alacritty_pty.PtySession.new_virtual(cols=80, rows=12, scrollback=100)
+    session.feed_bytes(b"target one\r\ntarget two\r\n")
+    page = gui.runs_page
+    page.terminal_canvas.attach_session(session, interactive=False)
+    page._toggle_find_bar(True)
+    page.find_input.setText("target")
+    qapp.processEvents()
+    assert page.lbl_find_count.text() == "1 / 2"
+
+    page._on_find_next()
+    assert page.lbl_find_count.text() == "2 / 2"
+
+    # Appending unrelated output preserves active match 2 / 2
+    session.feed_bytes(b"more unrelated output\r\n")
+    page.terminal_canvas.contentInvalidated.emit()
+    qapp.processEvents()
+    assert page.lbl_find_count.text() == "2 / 2"
+
+    # Detaching clears both canvas and page Find cache
+    page.terminal_canvas.detach_session()
+    qapp.processEvents()
+    assert page._search_matches == []
+    assert page.lbl_find_count.text() == "0 / 0"
+    page._toggle_find_bar(False)
+
+
+def test_on_profile_changed_resets_state_even_when_reconcile_fails(
+    gui, monkeypatch
+) -> None:
+    plan = CommandPlan(
+        argv=["--dry-run", "stack"],
+        env={},
+        display_argv=["immich-go", "--dry-run", "stack"],
+        tab_key="stack",
+        dry_run=True,
+        binary_path="./immich-go",
+    )
+    page = gui.runs_page
+    page._last_plan = plan
+    page._last_plan_key = ("old_run", "default")
+    page._displayed_record = RunRecord(
+        run_id="old_run",
+        profile_name="default",
+        tab_key="stack",
+        dry_run=True,
+        status=RunStatus.SUCCEEDED,
+        display_command="immich-go stack",
+        started_at="2026-01-01T00:00:00+00:00",
+    )
+
+    def _boom(_profile: str) -> int:
+        raise OSError("disk error")
+
+    monkeypatch.setattr("gui.tabs.runs_tab.reconcile_interrupted_runs", _boom)
+    page.on_profile_changed("other")
+    assert page._last_plan is None
+    assert page._last_plan_key is None
+    assert page._displayed_record is None
+    assert page.lbl_run_title.text() == "No run selected"

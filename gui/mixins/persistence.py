@@ -403,6 +403,7 @@ class PersistenceMixin:
                 key="api_key",
                 value=api_key,
                 provider=self.app_config.secrets_provider,
+                warn_fn=self._warn_keyring_disabled_plaintext,
             )
         except OSError as exc:
             QMessageBox.critical(
@@ -528,6 +529,7 @@ class PersistenceMixin:
                 key="admin_api_key",
                 value=admin_key,
                 provider=self.app_config.secrets_provider,
+                warn_fn=self._warn_keyring_disabled_plaintext,
             )
         except OSError as exc:
             QMessageBox.critical(
@@ -873,6 +875,10 @@ class PersistenceMixin:
 
     def _probe_keyring(self) -> bool:
         """One-time check: can we actually talk to the keyring?"""
+        from core.config_manager import _keyring_disabled
+
+        if _keyring_disabled():
+            return False
         try:
             import keyring
 
@@ -880,6 +886,20 @@ class PersistenceMixin:
             return True
         except Exception:
             return False
+
+    def _warn_keyring_disabled_plaintext(self, message: str) -> None:
+        """Warn before storing secrets in plaintext while keyring is disabled."""
+        import os
+
+        if os.environ.get("IMMICH_GO_GUI_HEADLESS"):
+            if hasattr(self, "log"):
+                self.log.warning(message)
+            return
+        QMessageBox.warning(
+            cast(QWidget, self),
+            "Keyring Disabled",
+            message,
+        )
 
     def _secrets_file_has_key(self) -> bool:
         from core.config_manager import load_secrets

@@ -342,6 +342,7 @@ def create_profile(name: str, copy_from: str | None = None) -> ProfileInfo:
         raise ValueError(err or "Invalid profile name.")
 
     p_dir = profile_dir(clean_name)
+    p_dir_existed = p_dir.exists()
     p_dir.mkdir(parents=True, exist_ok=True)
 
     if copy_from:
@@ -353,7 +354,19 @@ def create_profile(name: str, copy_from: str | None = None) -> ProfileInfo:
             src_sec = profile_secrets_path(copy_from)
             if src_sec.exists():
                 shutil.copy2(src_sec, profile_secrets_path(clean_name))
-            SecretStore.copy_secrets(copy_from, clean_name)
+            if not SecretStore.copy_secrets(copy_from, clean_name):
+                if not p_dir_existed:
+                    shutil.rmtree(p_dir, ignore_errors=True)
+                else:
+                    for copied in (
+                        profile_config_path(clean_name),
+                        profile_secrets_path(clean_name),
+                    ):
+                        try:
+                            copied.unlink(missing_ok=True)
+                        except OSError:
+                            pass
+                raise RuntimeError("Failed to copy secrets to new profile.")
 
     now_iso = datetime.now(UTC).isoformat()
     idx_data = _load_profiles_index()
@@ -395,6 +408,13 @@ def rename_profile(old_name: str, new_name: str) -> None:
     valid, err = validate_profile_name(clean_new, other_existing)
     if not valid:
         raise ValueError(err or "Invalid new profile name.")
+
+    from .run_history import profile_has_live_run
+
+    if profile_has_live_run(clean_old):
+        raise RuntimeError(
+            "Cannot rename a profile while one of its runs is still active."
+        )
 
     old_p_dir = profile_dir(clean_old)
     new_p_dir = profile_dir(clean_new)

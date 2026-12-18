@@ -152,6 +152,7 @@ def run_terminal_smoke_test(timeout_seconds: float = 20.0) -> int:
     temp_dir: Path | None = None
     temp_cfg_dir: Path | None = None
     prev_cfg_env = os.environ.get("IMMICH_GO_GUI_CONFIG")
+    prev_settings_env = os.environ.get("IMMICH_GO_GUI_SETTINGS_PATH")
     controller = None
     canvas = None
 
@@ -170,6 +171,7 @@ def run_terminal_smoke_test(timeout_seconds: float = 20.0) -> int:
 
         temp_cfg_dir = Path(tempfile.mkdtemp(prefix="immich-smoke-cfg-"))
         os.environ["IMMICH_GO_GUI_CONFIG"] = str(temp_cfg_dir / "config.toml")
+        os.environ["IMMICH_GO_GUI_SETTINGS_PATH"] = str(temp_cfg_dir / "settings.ini")
 
         from core.models import CommandPlan, RunStatus
         from core.run_engine import RunController
@@ -275,6 +277,10 @@ def run_terminal_smoke_test(timeout_seconds: float = 20.0) -> int:
             os.environ.pop("IMMICH_GO_GUI_CONFIG", None)
         else:
             os.environ["IMMICH_GO_GUI_CONFIG"] = prev_cfg_env
+        if prev_settings_env is None:
+            os.environ.pop("IMMICH_GO_GUI_SETTINGS_PATH", None)
+        else:
+            os.environ["IMMICH_GO_GUI_SETTINGS_PATH"] = prev_settings_env
         if temp_cfg_dir is not None:
             shutil.rmtree(temp_cfg_dir, ignore_errors=True)
         if temp_dir is not None:
@@ -435,6 +441,7 @@ def run_gui_smoke_test(
 
     temp_cfg_dir: Path | None = None
     prev_cfg_env = os.environ.get("IMMICH_GO_GUI_CONFIG")
+    prev_settings_env = os.environ.get("IMMICH_GO_GUI_SETTINGS_PATH")
     prev_headless_env = os.environ.get("IMMICH_GO_GUI_HEADLESS")
     resolved_screenshot = (
         Path(screenshot_path)
@@ -463,9 +470,11 @@ def run_gui_smoke_test(
         prev_excepthook(exc_type, exc_value, exc_tb)
 
     try:
-        if prev_cfg_env is None:
-            temp_cfg_dir = Path(tempfile.mkdtemp(prefix="immich-gui-smoke-"))
-            os.environ["IMMICH_GO_GUI_CONFIG"] = str(temp_cfg_dir / "config.toml")
+        # Always use a temporary config root and settings file so smoke testing
+        # never reconciles or modifies a caller's real profiles/history.
+        temp_cfg_dir = Path(tempfile.mkdtemp(prefix="immich-gui-smoke-"))
+        os.environ["IMMICH_GO_GUI_CONFIG"] = str(temp_cfg_dir / "config.toml")
+        os.environ["IMMICH_GO_GUI_SETTINGS_PATH"] = str(temp_cfg_dir / "settings.ini")
         os.environ["IMMICH_GO_GUI_HEADLESS"] = "1"
 
         setup_logging()
@@ -552,6 +561,10 @@ def run_gui_smoke_test(
             os.environ.pop("IMMICH_GO_GUI_CONFIG", None)
         else:
             os.environ["IMMICH_GO_GUI_CONFIG"] = prev_cfg_env
+        if prev_settings_env is None:
+            os.environ.pop("IMMICH_GO_GUI_SETTINGS_PATH", None)
+        else:
+            os.environ["IMMICH_GO_GUI_SETTINGS_PATH"] = prev_settings_env
         if prev_headless_env is None:
             os.environ.pop("IMMICH_GO_GUI_HEADLESS", None)
         else:

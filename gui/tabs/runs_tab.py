@@ -498,7 +498,16 @@ class RunsPage(QWidget):
 
     def on_profile_changed(self, profile_name: str = "") -> None:
         target_profile = self._effective_profile_name(profile_name)
-        reconcile_interrupted_runs(target_profile)
+        try:
+            reconcile_interrupted_runs(target_profile)
+        except OSError as exc:
+            log = getattr(self.host, "log", None)
+            if log is not None:
+                log.warning(
+                    "Failed to reconcile interrupted runs for profile %s: %s",
+                    target_profile,
+                    exc,
+                )
         if not self.has_active_run():
             self._last_plan = None
             self._last_plan_key = None
@@ -590,12 +599,15 @@ class RunsPage(QWidget):
             self.terminal_canvas.clear_search()
 
     def _on_terminal_content_changed(self) -> None:
-        if not self.find_bar.isVisible():
+        if self.find_bar.isHidden():
+            self._search_matches = []
+            self._search_index = -1
+            self.lbl_find_count.setText("0 / 0")
             return
         query = self.find_input.text()
         if query:
-            self._search_matches = self.terminal_canvas.search(query)
-            self._search_index = 0 if self._search_matches else -1
+            self._search_matches = self.terminal_canvas.refresh_search(query)
+            self._search_index = self.terminal_canvas.active_search_index()
         else:
             self._search_matches = []
             self._search_index = -1
