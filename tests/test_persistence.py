@@ -303,6 +303,8 @@ def test_keyring_disabled_warns_shadows_stale_keyring_and_blocks_copy(
 
 
 def test_create_qsettings_honors_ini_override(tmp_path, monkeypatch):
+    from pathlib import Path
+
     from PySide6.QtCore import QSettings
 
     from gui.main_window import create_qsettings
@@ -311,7 +313,7 @@ def test_create_qsettings_honors_ini_override(tmp_path, monkeypatch):
     monkeypatch.setenv("IMMICH_GO_GUI_SETTINGS_PATH", str(ini_path))
     settings = create_qsettings()
     assert settings.format() == QSettings.Format.IniFormat
-    assert settings.fileName() == str(ini_path)
+    assert Path(settings.fileName()) == ini_path
 
 
 def test_secret_store_profile_scoped(monkeypatch):
