@@ -32,6 +32,7 @@ from core import (
     delete_run_record,
     load_run_history,
     read_run_log,
+    reconcile_interrupted_runs,
 )
 from core.profile_manager import active_profile_name
 from gui.widgets import TerminalCanvas
@@ -84,6 +85,7 @@ class RunsPage(QWidget):
         self._controller: RunController | None = None
         self._last_plan: CommandPlan | None = None
         self._last_plan_key: tuple[str, str] | None = None
+        self._last_finalized_run_id: str | None = None
         self._displayed_record: RunRecord | None = None
         self._search_matches: list[tuple[int, int, int]] = []
         self._search_index = -1
@@ -328,6 +330,7 @@ class RunsPage(QWidget):
         self._controller = controller
         self._last_plan = plan
         self._last_plan_key = (controller.run_id, controller.record.profile_name)
+        self._last_finalized_run_id = None
         self._displayed_record = controller.record
         self.completion_banner.setVisible(False)
         self.terminal_canvas.attach_session(controller.session, interactive=True)
@@ -336,9 +339,56 @@ class RunsPage(QWidget):
         self.btn_quit_tui.setEnabled(True)
         self.btn_cancel_run.setEnabled(True)
         self.btn_copy_cmd.setEnabled(bool(controller.record.display_command))
-        self.refresh_history(select_run_id=controller.run_id)
+        self.refresh_history(
+            select_run_id=controller.run_id,
+            profile_name=controller.record.profile_name,
+        )
         if not self._poll_timer.isActive():
             self._poll_timer.start()
+
+    def _effective_profile_name(self, profile_name: str | None = None) -> str:
+        explicit = (profile_name or "").strip()
+        if explicit:
+            return explicit
+        return (
+            getattr(getattr(self.host, "app_config", None), "profile_name", None)
+            or active_profile_name()
+        )
+
+    def _finalize_finished_run(
+        self, ctrl: RunController, finished_record: RunRecord
+    ) -> None:
+        self._poll_timer.stop()
+        self.btn_quit_tui.setEnabled(False)
+        self.btn_cancel_run.setEnabled(False)
+        if self._last_finalized_run_id == finished_record.run_id:
+            return
+        self._last_finalized_run_id = finished_record.run_id
+        viewing_this = (
+            self._displayed_record is None
+            or self._displayed_record.run_id == finished_record.run_id
+        )
+        if viewing_this:
+            self._displayed_record = finished_record
+            self._update_header_for_record(finished_record)
+            self._update_completion_banner(finished_record)
+            self.refresh_history(
+                select_run_id=finished_record.run_id,
+                profile_name=finished_record.profile_name,
+            )
+            try:
+                has_visible_text = bool(ctrl.session.viewport_plain_text().strip())
+            except Exception:
+                has_visible_text = False
+            if ctrl.cancelled or not has_visible_text:
+                self.show_record(finished_record)
+        else:
+            assert self._displayed_record is not None
+            self.refresh_history(
+                select_run_id=self._displayed_record.run_id,
+                profile_name=self._displayed_record.profile_name,
+            )
+        self.runFinished.emit(finished_record)
 
     def _on_poll_controller(self) -> None:
         ctrl = self._controller
@@ -351,27 +401,7 @@ class RunsPage(QWidget):
 
         finished_record = ctrl.poll()
         if finished_record is not None:
-            self._poll_timer.stop()
-            self.btn_quit_tui.setEnabled(False)
-            self.btn_cancel_run.setEnabled(False)
-            viewing_this = (
-                self._displayed_record is None
-                or self._displayed_record.run_id == finished_record.run_id
-            )
-            if viewing_this:
-                self._displayed_record = finished_record
-                self._update_header_for_record(finished_record)
-                self._update_completion_banner(finished_record)
-                self.refresh_history(select_run_id=finished_record.run_id)
-                try:
-                    has_visible_text = bool(ctrl.session.viewport_plain_text().strip())
-                except Exception:
-                    has_visible_text = False
-                if ctrl.cancelled or not has_visible_text:
-                    self.show_record(finished_record)
-            else:
-                self.refresh_history(select_run_id=self._displayed_record.run_id)
-            self.runFinished.emit(finished_record)
+            self._finalize_finished_run(ctrl, finished_record)
 
     def _update_header_for_record(self, record: RunRecord) -> None:
         tab_title = (
@@ -437,11 +467,13 @@ class RunsPage(QWidget):
             log_text = f"$ {record.display_command}\n\n[No saved output for this run.]"
         self.terminal_canvas.show_static_text(log_text)
 
-    def refresh_history(self, *, select_run_id: str | None = None) -> None:
-        profile = (
-            getattr(getattr(self.host, "app_config", None), "profile_name", None)
-            or active_profile_name()
-        )
+    def refresh_history(
+        self,
+        *,
+        select_run_id: str | None = None,
+        profile_name: str | None = None,
+    ) -> None:
+        profile = self._effective_profile_name(profile_name)
         records = load_run_history(profile)
         self.history_list.blockSignals(True)
         try:
@@ -464,10 +496,13 @@ class RunsPage(QWidget):
         finally:
             self.history_list.blockSignals(False)
 
-    def on_profile_changed(self, _profile_name: str) -> None:
-        self._last_plan = None
-        self._last_plan_key = None
-        self.refresh_history()
+    def on_profile_changed(self, profile_name: str = "") -> None:
+        target_profile = self._effective_profile_name(profile_name)
+        reconcile_interrupted_runs(target_profile)
+        if not self.has_active_run():
+            self._last_plan = None
+            self._last_plan_key = None
+        self.refresh_history(profile_name=target_profile)
         if not self.has_active_run():
             self._displayed_record = None
             self.completion_banner.setVisible(False)
@@ -503,23 +538,15 @@ class RunsPage(QWidget):
         if ctrl is None or ctrl.finished:
             return
         finished = ctrl.cancel()
-        self._poll_timer.stop()
-        self.btn_quit_tui.setEnabled(False)
-        self.btn_cancel_run.setEnabled(False)
-        if finished is not None:
-            viewing_this = (
-                self._displayed_record is None
-                or self._displayed_record.run_id == finished.run_id
-            )
-            if viewing_this:
-                self._displayed_record = finished
-                self._update_header_for_record(finished)
-                self._update_completion_banner(finished)
-                self.refresh_history(select_run_id=finished.run_id)
-                self.show_record(finished)
-            else:
-                self.refresh_history(select_run_id=self._displayed_record.run_id)
-            self.runFinished.emit(finished)
+        if finished is None:
+            # Persistence failed transiently or child exit is pending; keep
+            # polling so _on_poll_controller retries without wedging the UI.
+            self.btn_quit_tui.setEnabled(False)
+            self.btn_cancel_run.setEnabled(False)
+            if not self._poll_timer.isActive():
+                self._poll_timer.start()
+            return
+        self._finalize_finished_run(ctrl, finished)
 
     def _on_quit_tui_clicked(self) -> None:
         ctrl = self._controller

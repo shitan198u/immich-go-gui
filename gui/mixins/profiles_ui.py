@@ -32,9 +32,25 @@ class ProfilesUIMixin:
             self._save_pending_configuration(show_popup=False)
         return True
 
+    def _block_if_active_run(self, action_desc: str) -> bool:
+        """Show an info dialog and return True if an active run blocks action_desc."""
+        if hasattr(self, "has_active_manual_run") and self.has_active_manual_run():
+            QMessageBox.information(
+                self,
+                "Run Active",
+                f"Wait for or cancel the active run before {action_desc}.",
+            )
+            return True
+        return False
+
     def switch_profile(self, target_name: str):
         active = active_profile_name()
         if target_name == active:
+            return
+
+        if self._block_if_active_run("switching profiles"):
+            if hasattr(self, "update_profiles_menu"):
+                self.update_profiles_menu()
             return
 
         if self.has_unsaved_server_details() or self.has_unsaved_changes():
@@ -57,6 +73,8 @@ class ProfilesUIMixin:
             QMessageBox.critical(self, "Error Switching Profile", str(e))
 
     def on_new_profile_clicked(self):
+        if self._block_if_active_run("creating and switching profiles"):
+            return
         name, ok = QInputDialog.getText(self, "New Profile", "Enter profile name:")
         if ok and name.strip():
             clean_n = name.strip()
@@ -74,6 +92,8 @@ class ProfilesUIMixin:
                 QMessageBox.critical(self, "Error Creating Profile", str(e))
 
     def on_duplicate_profile_clicked(self):
+        if self._block_if_active_run("duplicating and switching profiles"):
+            return
         active = active_profile_name()
         name, ok = QInputDialog.getText(
             self, "Duplicate Profile", f"Enter name for duplicate of '{active}':"
@@ -101,12 +121,7 @@ class ProfilesUIMixin:
             )
             return
 
-        if hasattr(self, "has_active_manual_run") and self.has_active_manual_run():
-            QMessageBox.information(
-                self,
-                "Run Active",
-                "Wait for or cancel the active run before renaming this profile.",
-            )
+        if self._block_if_active_run("renaming this profile"):
             return
 
         name, ok = QInputDialog.getText(
@@ -145,6 +160,9 @@ class ProfilesUIMixin:
             )
             return
 
+        if self._block_if_active_run("deleting this profile"):
+            return
+
         reply = QMessageBox.question(
             self,
             "Delete Profile",
@@ -158,6 +176,10 @@ class ProfilesUIMixin:
                 self.load_configuration()
                 self.update_profiles_menu()
                 self.update_window_title()
+                if hasattr(self, "runs_page") and hasattr(
+                    self.runs_page, "on_profile_changed"
+                ):
+                    self.runs_page.on_profile_changed(active_profile_name())
                 if hasattr(self, "update_status"):
                     self.update_status()
             except Exception as e:
