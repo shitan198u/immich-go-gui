@@ -184,3 +184,102 @@ def test_execution_launches_in_runs_page_and_resets_on_finish(
     qapp.processEvents()
     assert gui.running_process is False
     assert gui.btn_runs.text() == "Runs"
+
+
+def test_runs_page_has_opaque_styled_background(gui, qapp) -> None:
+    assert gui.runs_page.testAttribute(Qt.WidgetAttribute.WA_StyledBackground)
+    orig_mode = gui.theme_mode
+    prev_tab = gui.stacked_widget.currentIndex()
+    try:
+        gui.switch_tab(5, "runs", gui.btn_runs)
+        for mode in ("Dark", "Light"):
+            gui.apply_theme(mode)
+            qapp.processEvents()
+            img = gui.grab().toImage()
+            transparent = sum(
+                1
+                for y in range(0, img.height(), 4)
+                for x in range(0, img.width(), 4)
+                if img.pixelColor(x, y).alpha() < 255
+            )
+            assert transparent == 0
+    finally:
+        gui.apply_theme(orig_mode)
+        gui.stacked_widget.setCurrentIndex(prev_tab)
+
+
+def test_close_event_defers_cancel_until_save_prompt_accepted(gui, monkeypatch) -> None:
+    cancelled_calls: list[bool] = []
+    monkeypatch.setattr("gui.main_window.scan_locks", list)
+    monkeypatch.setattr(gui, "active_lock_paths", set())
+    monkeypatch.setattr(gui, "active_lock_path", None)
+    monkeypatch.setattr(gui, "has_active_manual_run", lambda: True)
+    monkeypatch.setattr(
+        gui, "_cancel_active_manual_run", lambda: cancelled_calls.append(True)
+    )
+    monkeypatch.setattr(
+        gui,
+        "_prompt_save_pending_configuration",
+        lambda _ctx: QMessageBox.StandardButton.Cancel,
+    )
+
+    def fake_exec_cancel(box):
+        for btn in box.buttons():
+            if "Cancel Run" in btn.text():
+                box._clicked = btn
+        return 0
+
+    monkeypatch.setattr(QMessageBox, "exec", fake_exec_cancel)
+    monkeypatch.setattr(
+        QMessageBox, "clickedButton", lambda box: getattr(box, "_clicked", None)
+    )
+    ev = QCloseEvent()
+    gui.closeEvent(ev)
+    assert not ev.isAccepted()
+    assert cancelled_calls == []
+
+
+def test_run_again_reuses_plan_only_for_matching_run_id(gui, monkeypatch) -> None:
+    replayed: list[CommandPlan] = []
+    confirmed: list[bool] = []
+    monkeypatch.setattr(gui, "has_active_manual_run", lambda: False)
+    monkeypatch.setattr(gui, "run_command", lambda plan: replayed.append(plan))
+    monkeypatch.setattr(gui, "show_confirm_dialog", lambda dry: confirmed.append(dry))
+    monkeypatch.setattr(gui, "_navigate_to_tab_key", lambda _k: True)
+
+    plan_a = CommandPlan(
+        argv=["--dry-run", "stack"],
+        env={},
+        display_argv=["immich-go", "--dry-run", "stack"],
+        tab_key="stack",
+        dry_run=True,
+        binary_path="./immich-go",
+    )
+    rec_a = RunRecord(
+        run_id="run_a",
+        profile_name="default",
+        tab_key="stack",
+        dry_run=True,
+        status=RunStatus.SUCCEEDED,
+        display_command="immich-go --dry-run stack",
+        started_at="2026-01-01T00:00:00+00:00",
+    )
+    rec_b = RunRecord(
+        run_id="run_b",
+        profile_name="default",
+        tab_key="stack",
+        dry_run=True,
+        status=RunStatus.SUCCEEDED,
+        display_command="immich-go --dry-run stack",
+        started_at="2026-01-01T00:01:00+00:00",
+    )
+
+    gui.runs_page._last_plan = plan_a
+    gui.runs_page._last_plan_key = ("run_a", "default")
+
+    gui._on_run_again_requested(rec_b)
+    assert replayed == []
+    assert confirmed == [True]
+
+    gui._on_run_again_requested(rec_a)
+    assert replayed == [plan_a]

@@ -168,9 +168,8 @@ def run_terminal_smoke_test(timeout_seconds: float = 20.0) -> int:
                 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
             app = QApplication(sys.argv)
 
-        if prev_cfg_env is None:
-            temp_cfg_dir = Path(tempfile.mkdtemp(prefix="immich-smoke-cfg-"))
-            os.environ["IMMICH_GO_GUI_CONFIG"] = str(temp_cfg_dir / "config.toml")
+        temp_cfg_dir = Path(tempfile.mkdtemp(prefix="immich-smoke-cfg-"))
+        os.environ["IMMICH_GO_GUI_CONFIG"] = str(temp_cfg_dir / "config.toml")
 
         from core.models import CommandPlan, RunStatus
         from core.run_engine import RunController
@@ -282,6 +281,8 @@ def run_terminal_smoke_test(timeout_seconds: float = 20.0) -> int:
                 pass
         if prev_cfg_env is None:
             os.environ.pop("IMMICH_GO_GUI_CONFIG", None)
+        else:
+            os.environ["IMMICH_GO_GUI_CONFIG"] = prev_cfg_env
         if temp_cfg_dir is not None:
             shutil.rmtree(temp_cfg_dir, ignore_errors=True)
         if temp_dir is not None:
@@ -557,6 +558,8 @@ def run_gui_smoke_test(
             pass
         if prev_cfg_env is None:
             os.environ.pop("IMMICH_GO_GUI_CONFIG", None)
+        else:
+            os.environ["IMMICH_GO_GUI_CONFIG"] = prev_cfg_env
         if prev_headless_env is None:
             os.environ.pop("IMMICH_GO_GUI_HEADLESS", None)
         else:

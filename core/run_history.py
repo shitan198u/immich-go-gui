@@ -6,6 +6,8 @@ Pure Python, Qt-free module.
 from __future__ import annotations
 
 import logging
+import os
+import sys
 import tomllib
 from datetime import UTC, datetime
 from pathlib import Path
@@ -50,6 +52,8 @@ def _record_to_dict(record: RunRecord) -> dict[str, object]:
     }
     if record.exit_code is not None:
         data["exit_code"] = int(record.exit_code)
+    if record.owner_pid is not None:
+        data["owner_pid"] = int(record.owner_pid)
     return data
 
 
@@ -72,6 +76,12 @@ def _dict_to_record(raw: dict) -> RunRecord | None:
         duration = float(raw.get("duration_seconds", 0.0) or 0.0)
     except (TypeError, ValueError):
         duration = 0.0
+    pid_raw = raw.get("owner_pid")
+    owner_pid: int | None
+    try:
+        owner_pid = int(pid_raw) if pid_raw is not None else None
+    except (TypeError, ValueError):
+        owner_pid = None
     return RunRecord(
         run_id=run_id,
         profile_name=str(raw.get("profile_name", "default")),
@@ -85,6 +95,7 @@ def _dict_to_record(raw: dict) -> RunRecord | None:
         exit_code=exit_code,
         log_path=str(raw.get("log_path", "")),
         destination_path=str(raw.get("destination_path", "")),
+        owner_pid=owner_pid,
     )
 
 
@@ -184,8 +195,44 @@ def clear_run_history(profile_name: str | None = None) -> int:
     return len(records)
 
 
+def _pid_is_running(pid: int) -> bool:
+    if pid <= 0:
+        return False
+    if sys.platform.startswith("win"):
+        try:
+            import ctypes
+
+            process_query_limited = 0x1000
+            still_active = 259
+            handle = ctypes.windll.kernel32.OpenProcess(
+                process_query_limited, False, pid
+            )
+            if not handle:
+                return False
+            try:
+                exit_code = ctypes.c_ulong(0)
+                if ctypes.windll.kernel32.GetExitCodeProcess(
+                    handle, ctypes.byref(exit_code)
+                ):
+                    return exit_code.value == still_active
+                return False
+            finally:
+                ctypes.windll.kernel32.CloseHandle(handle)
+        except Exception:
+            return False
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    except OSError:
+        return False
+    return True
+
+
 def reconcile_interrupted_runs(profile_name: str | None = None) -> int:
-    """Mark any stale ``running`` entries left by a crash as ``interrupted``."""
+    """Mark stale ``running`` entries whose owner GUI exited as ``interrupted``."""
     target_profile = (profile_name or "").strip() or active_profile_name()
     records = load_run_history(target_profile)
     if not records:
@@ -194,6 +241,8 @@ def reconcile_interrupted_runs(profile_name: str | None = None) -> int:
     now_iso = datetime.now(UTC).isoformat()
     for rec in records:
         if rec.status == RunStatus.RUNNING:
+            if rec.owner_pid is not None and _pid_is_running(rec.owner_pid):
+                continue
             rec.status = RunStatus.INTERRUPTED
             if not rec.finished_at:
                 rec.finished_at = now_iso
@@ -201,6 +250,28 @@ def reconcile_interrupted_runs(profile_name: str | None = None) -> int:
     if changed:
         _save_history_list(records, target_profile)
     return changed
+
+
+def rebase_run_history_profile(old_name: str, new_name: str) -> None:
+    """Update ``profile_name`` and ``log_path`` inside renamed profile's history."""
+    if not old_name or not new_name or old_name == new_name:
+        return
+    records = load_run_history(new_name)
+    if not records:
+        return
+    new_runs = profile_runs_dir(new_name)
+    changed = False
+    for rec in records:
+        if rec.profile_name == old_name:
+            rec.profile_name = new_name
+            changed = True
+        if rec.log_path:
+            candidate = new_runs / Path(rec.log_path).name
+            if str(candidate) != rec.log_path and candidate.is_file():
+                rec.log_path = str(candidate)
+                changed = True
+    if changed:
+        _save_history_list(records, new_name)
 
 
 def _remove_log_file(log_path: str) -> None:

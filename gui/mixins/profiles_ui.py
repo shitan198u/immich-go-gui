@@ -101,6 +101,14 @@ class ProfilesUIMixin:
             )
             return
 
+        if hasattr(self, "has_active_manual_run") and self.has_active_manual_run():
+            QMessageBox.information(
+                self,
+                "Run Active",
+                "Wait for or cancel the active run before renaming this profile.",
+            )
+            return
+
         name, ok = QInputDialog.getText(
             self,
             "Rename Profile",
@@ -118,12 +126,14 @@ class ProfilesUIMixin:
                 return
             try:
                 rename_profile(active, clean_n)
+                if hasattr(self, "app_config") and self.app_config is not None:
+                    self.app_config.profile_name = clean_n
                 self.update_profiles_menu()
                 self.update_window_title()
                 if hasattr(self, "runs_page") and hasattr(
-                    self.runs_page, "refresh_history"
+                    self.runs_page, "on_profile_changed"
                 ):
-                    self.runs_page.refresh_history()
+                    self.runs_page.on_profile_changed(clean_n)
             except Exception as e:
                 QMessageBox.critical(self, "Error Renaming Profile", str(e))
 

@@ -117,7 +117,7 @@ immich-go-gui/
 │   ├── activity_monitor.py# Activity-based auto-pause detection
 │   ├── network_awareness.py # Metered/SSID/offline detection & policy
 │   └── __init__.py        # Public re-exports
-├── tests/                 # Focused Pytest modules (33 modules, ~568 tests)
+├── tests/                 # Focused Pytest modules (33 modules, ~574 tests)
 ├── scripts/               # CLI help capture, sync checks, packaged Linux verifier, review bundles
 ├── docs/                  # User + developer + reference docs
 ├── packaging/             # Linux nfpm + Windows Inno Setup
@@ -220,12 +220,12 @@ See [Environment Variables](../reference/environment-variables.md) for the env v
 - **Session-only:** Workflow tab widgets and per-tab advanced rows (`collect_form_state()` at run time; not written to disk)
 - Legacy QSettings and v2 `form_state` migration handled on startup
 
-## Process Lock Lifecycle
+## Embedded Run & History Lifecycle
 
-Lock files live in `{config_dir}/locks/run_{id}.lock` as JSON documents tracking GUI PID, tab key, and command summary.
+Manual commands run directly inside `RunsPage` (`TerminalCanvas` + `core/run_engine.RunController`) using an embedded `alacritty_pty.PtySession`:
 
-- **POSIX:** Launcher uses a temporary run directory with safe `$HOME` fallback to avoid CWD deletion errors.
-- **Windows:** `.bat` launcher runs a background `.heartbeat` process to clean `.lock` files if the terminal is killed abruptly.
+- **POSIX & Windows:** `alacritty_pty` isolates environment variables strictly in memory, strips `GITHUB_TOKEN`/`GH_TOKEN` and AppImage `LD_LIBRARY_PATH` overrides, and manages child process groups (POSIX) or Job Objects (Windows) for deterministic cancellation.
+- **History & Recovery:** Active and finished runs persist per profile under `runs/history.toml` and `0600` `.log` files (`core/run_history.py`); stale `running` entries whose owning GUI PID has exited are reconciled to `interrupted` at startup.
 
 ## Monitor (Backup) Subsystem
 

@@ -10,12 +10,13 @@ import alacritty_pty
 
 from core.config_manager import load_config
 from core.models import CommandPlan, RunRecord, RunStatus
-from core.run_engine import RunController
+from core.run_engine import RunController, prepare_pty_environment
 from core.run_history import (
     clear_run_history,
     delete_run_record,
     load_run_history,
     read_run_log,
+    rebase_run_history_profile,
     reconcile_interrupted_runs,
     save_run_log,
     upsert_run_record,
@@ -206,3 +207,115 @@ def test_poll_preserves_alt_screen_on_normal_exit(tmp_path: Path, monkeypatch) -
     saved = read_run_log(done)
     assert "Asset Tracking Report" in saved
     assert "Upload completed summary" in saved
+
+
+def test_prepare_pty_environment_restores_ld_library_path_after_plan_env(
+    monkeypatch,
+) -> None:
+    monkeypatch.setenv("LD_LIBRARY_PATH", "/tmp/appimage/usr/lib")
+    monkeypatch.setenv("IMMICH_GO_GUI_ORIG_LD_LIBRARY_PATH", "/usr/lib/orig")
+    env = prepare_pty_environment(
+        {"LD_LIBRARY_PATH": "/tmp/appimage/usr/lib", "CUSTOM_KEY": "val"}
+    )
+    assert env["LD_LIBRARY_PATH"] == "/usr/lib/orig"
+    assert "IMMICH_GO_GUI_ORIG_LD_LIBRARY_PATH" not in env
+    assert env["CUSTOM_KEY"] == "val"
+
+
+def test_poll_retries_persistence_without_losing_secrets(
+    tmp_path: Path, monkeypatch
+) -> None:
+    monkeypatch.setenv("IMMICH_GO_GUI_CONFIG", str(tmp_path / "config.toml"))
+    session = alacritty_pty.PtySession.new_virtual(cols=80, rows=10, scrollback=100)
+    session.feed_bytes(b"key=super_secret_value\r\n")
+    record = RunRecord(
+        run_id="retry_1",
+        profile_name="default",
+        tab_key="upload-folder",
+        dry_run=False,
+        status=RunStatus.RUNNING,
+        display_command="immich-go upload from-folder /tmp",
+        started_at="2026-01-01T00:00:00+00:00",
+    )
+
+    class _DoneProxy:
+        def __getattr__(self, name: str):
+            return getattr(session, name)
+
+        def poll_exit(self) -> int:
+            return 0
+
+    ctrl = RunController(
+        record=record,
+        session=_DoneProxy(),
+        secret_values=["super_secret_value"],
+        monotonic_start=time.monotonic(),
+    )
+
+    calls = {"fail": True}
+    orig_save = save_run_log
+
+    def flaky_save(run_id: str, content: str, profile_name: str | None = None):
+        if calls["fail"]:
+            calls["fail"] = False
+            raise OSError("disk full")
+        return orig_save(run_id, content, profile_name=profile_name)
+
+    monkeypatch.setattr("core.run_engine.save_run_log", flaky_save)
+
+    assert ctrl.poll() is None
+    assert not ctrl.finished
+
+    done = ctrl.poll()
+    assert done is not None and ctrl.finished
+    assert done.status == RunStatus.SUCCEEDED
+    saved = read_run_log(done)
+    assert "super_secret_value" not in saved
+    assert "***REDACTED***" in saved
+
+
+def test_reconcile_skips_live_owner_pid_and_rebase_updates_renamed_profile(
+    tmp_path: Path, monkeypatch
+) -> None:
+    import os
+
+    monkeypatch.setenv("IMMICH_GO_GUI_CONFIG", str(tmp_path / "config.toml"))
+    live = RunRecord(
+        run_id="live_other",
+        profile_name="alpha",
+        tab_key="stack",
+        dry_run=True,
+        status=RunStatus.RUNNING,
+        display_command="immich-go stack",
+        started_at="2026-01-01T00:00:00+00:00",
+        owner_pid=os.getpid(),
+    )
+    dead = RunRecord(
+        run_id="dead_other",
+        profile_name="alpha",
+        tab_key="stack",
+        dry_run=True,
+        status=RunStatus.RUNNING,
+        display_command="immich-go stack",
+        started_at="2026-01-01T00:00:00+00:00",
+        owner_pid=9999999,
+    )
+    log_file = save_run_log("live_other", "hello", profile_name="alpha")
+    live.log_path = str(log_file)
+    upsert_run_record(live)
+    upsert_run_record(dead)
+
+    changed = reconcile_interrupted_runs("alpha")
+    assert changed == 1
+    reloaded = {r.run_id: r for r in load_run_history("alpha")}
+    assert reloaded["live_other"].status == RunStatus.RUNNING
+    assert reloaded["dead_other"].status == RunStatus.INTERRUPTED
+
+    from core.profile_manager import profile_dir
+
+    profile_dir("alpha").rename(profile_dir("beta"))
+    rebase_run_history_profile("alpha", "beta")
+    rebased = {r.run_id: r for r in load_run_history("beta")}
+    assert rebased["live_other"].profile_name == "beta"
+    assert "beta" in rebased["live_other"].log_path
+    assert Path(rebased["live_other"].log_path).is_file()

@@ -35,8 +35,8 @@ def prepare_pty_environment(plan_env: dict[str, str] | None = None) -> dict[str,
     child_env = scrub_sensitive_env()
     caller_extra = dict(plan_env or {})
 
-    # Mirror AppImage LD_LIBRARY_PATH restoration before spawning child binaries
-    # so bundled Qt shared libraries are never leaked into immich-go.
+    # Merge caller/plan env first so AppImage LD_LIBRARY_PATH restoration overrides
+    # any bundled AppImage path copied from os.environ by build_environment().
     unset_ld = caller_extra.pop(
         "IMMICH_GO_GUI_UNSET_LD_LIBRARY_PATH",
         child_env.pop("IMMICH_GO_GUI_UNSET_LD_LIBRARY_PATH", None),
@@ -45,14 +45,17 @@ def prepare_pty_environment(plan_env: dict[str, str] | None = None) -> dict[str,
         "IMMICH_GO_GUI_ORIG_LD_LIBRARY_PATH",
         child_env.pop("IMMICH_GO_GUI_ORIG_LD_LIBRARY_PATH", None),
     )
+    for key, val in caller_extra.items():
+        if key not in _APPIMAGE_LD_MARKERS:
+            child_env[key] = val
+
     if unset_ld:
         child_env.pop("LD_LIBRARY_PATH", None)
     elif orig_ld is not None:
         child_env["LD_LIBRARY_PATH"] = orig_ld
 
-    for key, val in caller_extra.items():
-        if key not in _APPIMAGE_LD_MARKERS:
-            child_env[key] = val
+    for key in _APPIMAGE_LD_MARKERS:
+        child_env.pop(key, None)
 
     for key in _SENSITIVE_CHILD_ENV_KEYS:
         child_env.pop(key, None)
@@ -167,6 +170,8 @@ class RunController:
         self.finished = False
         self._last_alt_frame = ""
         self._last_alt_rev = 0
+        self._pending_completion: tuple[int, float, str, str] | None = None
+        self._pending_log_path: str = ""
 
     @classmethod
     def start(
@@ -219,6 +224,7 @@ class RunController:
             display_command=display_cmd,
             started_at=now_iso,
             destination_path=dest,
+            owner_pid=os.getpid(),
         )
 
         factory = session_factory or _default_session_factory
@@ -265,46 +271,85 @@ class RunController:
         except Exception:
             pass
 
-        exit_code = self.session.poll_exit()
-        if exit_code is None:
-            return None
+        if self._pending_completion is None:
+            exit_code = self.session.poll_exit()
+            if exit_code is None:
+                return None
 
-        self.finished = True
-        duration = max(0.0, time.monotonic() - self._monotonic_start)
-        raw_log = ""
-        try:
-            raw_log = self.session.export_plain_text(True)
-        except Exception:
+            duration = max(0.0, time.monotonic() - self._monotonic_start)
             raw_log = ""
-        if not raw_log.strip() and self._last_alt_frame.strip():
-            raw_log = self._last_alt_frame
-        elif (
-            self._last_alt_frame.strip() and self._last_alt_frame.strip() not in raw_log
-        ):
-            raw_log = (
-                f"{raw_log.rstrip()}\n\n--- Last TUI screen ---\n{self._last_alt_frame}"
-                if raw_log.strip()
-                else self._last_alt_frame
+            try:
+                raw_log = self.session.export_plain_text(True)
+            except Exception:
+                raw_log = ""
+            if not raw_log.strip() and self._last_alt_frame.strip():
+                raw_log = self._last_alt_frame
+            elif (
+                self._last_alt_frame.strip()
+                and self._last_alt_frame.strip() not in raw_log
+            ):
+                raw_log = (
+                    f"{raw_log.rstrip()}\n\n--- Last TUI screen ---\n{self._last_alt_frame}"
+                    if raw_log.strip()
+                    else self._last_alt_frame
+                )
+
+            clean_log = redact_secrets(raw_log, self._secret_values)
+            finished_at = datetime.now(UTC).isoformat()
+            self._pending_completion = (
+                int(exit_code),
+                duration,
+                finished_at,
+                clean_log,
             )
 
-        clean_log = redact_secrets(raw_log, self._secret_values)
-        self._secret_values.clear()
-        log_path = save_run_log(
-            self.record.run_id, clean_log, profile_name=self.record.profile_name
+        exit_code_i, duration, finished_at, clean_log = self._pending_completion
+        if not self._pending_log_path:
+            try:
+                log_path = save_run_log(
+                    self.record.run_id,
+                    clean_log,
+                    profile_name=self.record.profile_name,
+                )
+                self._pending_log_path = str(log_path)
+            except OSError as exc:
+                _log.warning(
+                    "Transient error saving run log %s: %s", self.record.run_id, exc
+                )
+                return None
+
+        final_status = (
+            RunStatus.CANCELLED
+            if self.cancelled
+            else (RunStatus.SUCCEEDED if exit_code_i == 0 else RunStatus.FAILED)
         )
+        candidate = RunRecord(
+            run_id=self.record.run_id,
+            profile_name=self.record.profile_name,
+            tab_key=self.record.tab_key,
+            dry_run=self.record.dry_run,
+            status=final_status,
+            display_command=self.record.display_command,
+            started_at=self.record.started_at,
+            finished_at=finished_at,
+            duration_seconds=duration,
+            exit_code=exit_code_i,
+            log_path=self._pending_log_path,
+            destination_path=self.record.destination_path,
+            owner_pid=self.record.owner_pid,
+        )
+        try:
+            upsert_run_record(candidate)
+        except OSError as exc:
+            _log.warning(
+                "Transient error saving run history %s: %s", self.record.run_id, exc
+            )
+            return None
 
-        self.record.finished_at = datetime.now(UTC).isoformat()
-        self.record.duration_seconds = duration
-        self.record.exit_code = int(exit_code)
-        self.record.log_path = str(log_path)
-        if self.cancelled:
-            self.record.status = RunStatus.CANCELLED
-        elif exit_code == 0:
-            self.record.status = RunStatus.SUCCEEDED
-        else:
-            self.record.status = RunStatus.FAILED
-
-        upsert_run_record(self.record)
+        self.record = candidate
+        self._secret_values.clear()
+        self._pending_completion = None
+        self.finished = True
         return self.record
 
     def send_interrupt(self) -> None:

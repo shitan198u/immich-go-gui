@@ -79,9 +79,11 @@ class RunsPage(QWidget):
         super().__init__(parent)
         self.host = host
         self.setObjectName("RunsPage")
+        self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
 
         self._controller: RunController | None = None
         self._last_plan: CommandPlan | None = None
+        self._last_plan_key: tuple[str, str] | None = None
         self._displayed_record: RunRecord | None = None
         self._search_matches: list[tuple[int, int, int]] = []
         self._search_index = -1
@@ -263,6 +265,9 @@ class RunsPage(QWidget):
         self.terminal_canvas.findRequested.connect(
             lambda: self.btn_find_toggle.setChecked(True)
         )
+        self.terminal_canvas.contentInvalidated.connect(
+            self._on_terminal_content_changed
+        )
         tf_lay.addWidget(self.terminal_canvas)
 
         self.splitter.addWidget(self.terminal_frame)
@@ -322,6 +327,7 @@ class RunsPage(QWidget):
         """Bind a newly started RunController + CommandPlan and show live PTY output."""
         self._controller = controller
         self._last_plan = plan
+        self._last_plan_key = (controller.run_id, controller.record.profile_name)
         self._displayed_record = controller.record
         self.completion_banner.setVisible(False)
         self.terminal_canvas.attach_session(controller.session, interactive=True)
@@ -348,16 +354,23 @@ class RunsPage(QWidget):
             self._poll_timer.stop()
             self.btn_quit_tui.setEnabled(False)
             self.btn_cancel_run.setEnabled(False)
-            self._displayed_record = finished_record
-            self._update_header_for_record(finished_record)
-            self._update_completion_banner(finished_record)
-            self.refresh_history(select_run_id=finished_record.run_id)
-            try:
-                has_visible_text = bool(ctrl.session.viewport_plain_text().strip())
-            except Exception:
-                has_visible_text = False
-            if ctrl.cancelled or not has_visible_text:
-                self.show_record(finished_record)
+            viewing_this = (
+                self._displayed_record is None
+                or self._displayed_record.run_id == finished_record.run_id
+            )
+            if viewing_this:
+                self._displayed_record = finished_record
+                self._update_header_for_record(finished_record)
+                self._update_completion_banner(finished_record)
+                self.refresh_history(select_run_id=finished_record.run_id)
+                try:
+                    has_visible_text = bool(ctrl.session.viewport_plain_text().strip())
+                except Exception:
+                    has_visible_text = False
+                if ctrl.cancelled or not has_visible_text:
+                    self.show_record(finished_record)
+            else:
+                self.refresh_history(select_run_id=self._displayed_record.run_id)
             self.runFinished.emit(finished_record)
 
     def _update_header_for_record(self, record: RunRecord) -> None:
@@ -452,6 +465,8 @@ class RunsPage(QWidget):
             self.history_list.blockSignals(False)
 
     def on_profile_changed(self, _profile_name: str) -> None:
+        self._last_plan = None
+        self._last_plan_key = None
         self.refresh_history()
         if not self.has_active_run():
             self._displayed_record = None
@@ -492,11 +507,18 @@ class RunsPage(QWidget):
         self.btn_quit_tui.setEnabled(False)
         self.btn_cancel_run.setEnabled(False)
         if finished is not None:
-            self._displayed_record = finished
-            self._update_header_for_record(finished)
-            self._update_completion_banner(finished)
-            self.refresh_history(select_run_id=finished.run_id)
-            self.show_record(finished)
+            viewing_this = (
+                self._displayed_record is None
+                or self._displayed_record.run_id == finished.run_id
+            )
+            if viewing_this:
+                self._displayed_record = finished
+                self._update_header_for_record(finished)
+                self._update_completion_banner(finished)
+                self.refresh_history(select_run_id=finished.run_id)
+                self.show_record(finished)
+            else:
+                self.refresh_history(select_run_id=self._displayed_record.run_id)
             self.runFinished.emit(finished)
 
     def _on_quit_tui_clicked(self) -> None:
@@ -539,6 +561,18 @@ class RunsPage(QWidget):
             self._search_index = -1
             self.lbl_find_count.setText("0 / 0")
             self.terminal_canvas.clear_search()
+
+    def _on_terminal_content_changed(self) -> None:
+        if not self.find_bar.isVisible():
+            return
+        query = self.find_input.text()
+        if query:
+            self._search_matches = self.terminal_canvas.search(query)
+            self._search_index = 0 if self._search_matches else -1
+        else:
+            self._search_matches = []
+            self._search_index = -1
+        self._update_find_count()
 
     def _on_find_text_changed(self, query: str) -> None:
         self._search_matches = self.terminal_canvas.search(query)

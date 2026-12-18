@@ -58,9 +58,9 @@ On first launch, the GUI can automatically download a compatible `immich-go` bin
 7. **Pick a workflow** — if unsure, open [Choose Your Workflow](choose-your-workflow.md).
 8. **Fill required fields** (source path, write folder, etc.). Drag-and-drop works on path inputs.
 9. **Review the command preview** (secrets appear as `***`).
-10. **Click Run** — immich-go opens in a new terminal window.
+10. **Click Run** — the GUI switches to the **Runs** view and streams live `immich-go` TUI output inside the app.
 
-While a command is running, the Run button is disabled and the GUI shows a status indicator. Close the terminal window when the job completes before starting another run.
+While a command is running, the **Run** button shows a live indicator and **Runs** displays a `Runs • Live` badge. Press **Enter** (or **Close TUI (Enter)**) when `immich-go` prompts you to quit after finishing, or click **Cancel Run** at any time.
 
 !!! tip "Pro Tip"
     Use **Dry run** the first time you try a new source or advanced stacking option.
@@ -76,6 +76,7 @@ The main window has three areas:
 - **Archive** — Five sub-tabs for exporting media to local folders
 - **Stack** — Deduplicate/stack assets on the Immich server
 - **Monitor** — Background monitoring of local folders (real-time watching, scheduled scans, tray) — see [Backup Monitor](monitoring.md)
+- **Runs** — Embedded interactive terminal view, Find in transcript, and per-profile run history
 
 ### Stacked Pages
 

@@ -203,6 +203,8 @@ case "$cmd" in
       exit 1
     fi
     write_isolated_gui_profile
+    unset IMMICH_GO_GUI_CONFIG
+    export IMMICH_GO_GUI_NO_KEYRING=1
     export XDG_CONFIG_HOME="$DEV_CONFIG_HOME"
     export XDG_DATA_HOME="${DEV_DIR}/xdg-data"
     cd "$REPO_ROOT"
@@ -217,6 +219,8 @@ case "$cmd" in
     # shellcheck source=/dev/null
     . "$DEV_ENV_FILE"
     set +a
+    unset IMMICH_GO_GUI_CONFIG
+    export IMMICH_GO_GUI_NO_KEYRING=1
     export IMMICH_E2E_MEDIA_DIR="$DEV_MEDIA_DIR"
     export XDG_CONFIG_HOME="$DEV_CONFIG_HOME"
     export XDG_DATA_HOME="${DEV_DIR}/xdg-data"
@@ -227,7 +231,7 @@ case "$cmd" in
     cleanup_dev_dir
     ;;
   reset)
-    cleanup_dev_dir || true
+    cleanup_dev_dir
     E2E_PROJECT="$DEV_PROJECT" \
       E2E_PORT="$DEV_PORT" \
       E2E_INSTALL_DIR="$DEV_DIR" \

@@ -440,6 +440,7 @@ class ImmichGoGUI(
             event.accept()
             return
 
+        cancel_manual_on_close = False
         if hasattr(self, "has_active_manual_run") and self.has_active_manual_run():
             box = QMessageBox(self)
             box.setIcon(QMessageBox.Icon.Question)
@@ -476,7 +477,7 @@ class ImmichGoGUI(
             if clicked != btn_cancel_quit:
                 event.ignore()
                 return
-            self._cancel_active_manual_run()
+            cancel_manual_on_close = True
         elif hasattr(self, "tray_manager") and self.tray_manager.handle_close(event):
             return
 
@@ -500,6 +501,9 @@ class ImmichGoGUI(
             return
         if reply == QMessageBox.StandardButton.Save:
             self._save_pending_configuration(show_popup=False)
+
+        if cancel_manual_on_close:
+            self._cancel_active_manual_run()
 
         self._is_closing = True
         self._shutdown_monitor_safely()

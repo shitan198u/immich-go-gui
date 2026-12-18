@@ -93,6 +93,7 @@ class TerminalCanvas(QWidget):
 
     findRequested = Signal()
     viewportChanged = Signal(int, int)  # (cols, rows)
+    contentInvalidated = Signal()
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
@@ -233,6 +234,7 @@ class TerminalCanvas(QWidget):
         else:
             self._poll_timer.stop()
             self._blink_timer.stop()
+        self.contentInvalidated.emit()
         self.update()
 
     def show_static_text(self, text: str) -> None:
@@ -256,10 +258,12 @@ class TerminalCanvas(QWidget):
         self._last_revision = -1
         self.clear_selection()
         self.clear_search()
+        self.contentInvalidated.emit()
         self.update()
 
     def _on_poll_tick(self) -> None:
         if self._refresh_snapshot_if_dirty():
+            self.contentInvalidated.emit()
             self.update()
 
     def _on_blink_tick(self) -> None:
@@ -363,36 +367,12 @@ class TerminalCanvas(QWidget):
         sel = self._normalized_selection()
         if sel is None or self._session is None:
             return ""
-        snap = self._cached_snap or self._session.snapshot()
         start, end = sel
         if start == end:
             return ""
-        # Use full exported text when selection spans outside current viewport,
-        # or extract visible cells for viewport-local selections.
-        lines = self._session.export_plain_text(True).splitlines()
-        out: list[str] = []
         s_line, s_col = start
         e_line, e_col = end
-        for abs_l in range(s_line, e_line + 1):
-            if 0 <= abs_l < len(lines):
-                line = lines[abs_l]
-            elif abs_l - snap.history_size < len(snap.rows_runs):
-                v_row = abs_l - snap.history_size + snap.display_offset
-                if 0 <= v_row < len(snap.rows_runs):
-                    buf = [" "] * snap.cols
-                    for col0, _span, txt, _fg, _bg, _st in snap.rows_runs[v_row]:
-                        for offset, ch in enumerate(txt):
-                            if col0 + offset < snap.cols:
-                                buf[col0 + offset] = ch
-                    line = "".join(buf).rstrip()
-                else:
-                    line = ""
-            else:
-                line = ""
-            c0 = s_col if abs_l == s_line else 0
-            c1 = e_col + 1 if abs_l == e_line else len(line)
-            out.append(line[c0:c1])
-        return "\n".join(out)
+        return self._session.extract_selection_text(s_line, s_col, e_line, e_col)
 
     def copy_selection(self) -> bool:
         text = self.selected_text()
@@ -444,6 +424,7 @@ class TerminalCanvas(QWidget):
                 except Exception:
                     pass
             self.viewportChanged.emit(new_cols, new_rows)
+            self.contentInvalidated.emit()
             self.update()
 
     def paintEvent(self, _event: QPaintEvent) -> None:

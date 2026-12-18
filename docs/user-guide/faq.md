@@ -97,10 +97,6 @@ Yes on path fields. Drop onto the input, not empty chrome. Wayland compositors c
 
 ## Runtime Problems
 
-### Run is disabled / "process already running"
-
-Close the immich-go terminal window and wait a few seconds. On Windows, lock cleanup is heartbeat-based. Last resort: remove stale files under `{config_dir}/locks/` only when no job is running. See [Troubleshooting](troubleshooting.md#run-button-disabled-process-already-running).
-
 ### Upload fails with 403 when pausing jobs
 
 Provide an **Admin API key**, or turn off job pausing. The GUI tries to auto-disable pausing when the admin key is missing; older versions did not. See [Troubleshooting](troubleshooting.md#403-forbidden-when-pausing-immich-jobs).

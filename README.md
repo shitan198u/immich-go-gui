@@ -78,7 +78,7 @@ See **[Platform Notes](docs/user-guide/platform-notes.md)** for Gatekeeper, AppI
 
 For contributors or users who prefer source:
 
-**Prerequisites:** Python **3.13** and [uv](https://docs.astral.sh/uv/getting-started/installation/).
+**Prerequisites:** Python **3.13**, [uv](https://docs.astral.sh/uv/getting-started/installation/), a C compiler/linker (e.g. `gcc` / Xcode Command Line Tools / MSVC Build Tools), and network access to build the bundled `alacritty_pty` native extension (`maturin` installs a Rust toolchain automatically if `cargo` is missing).
 
 ```bash
 git clone https://github.com/shitan198u/immich-go-gui.git

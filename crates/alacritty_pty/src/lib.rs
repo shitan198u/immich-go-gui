@@ -1,8 +1,8 @@
 use std::collections::HashMap;
 use std::ffi::OsString;
 use std::io::{Read, Write};
-use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::mpsc::{self, SyncSender, TrySendError};
+use std::sync::{Arc, Condvar, Mutex as StdMutex};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
@@ -16,6 +16,52 @@ use parking_lot::Mutex;
 use portable_pty::{Child, ChildKiller, CommandBuilder, MasterPty, PtySize, native_pty_system};
 use pyo3::exceptions::{PyRuntimeError, PyValueError};
 use pyo3::prelude::*;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+
+const MIN_COLUMNS: usize = 2;
+const INPUT_QUEUE_CAPACITY: usize = 256;
+
+const ANSI_16_RGB: [Rgb; 16] = [
+    Rgb { r: 0x18, g: 0x1B, b: 0x20 },
+    Rgb { r: 0xF3, g: 0x8B, b: 0xA8 },
+    Rgb { r: 0x4F, g: 0xB3, b: 0xA4 },
+    Rgb { r: 0xE5, g: 0xC0, b: 0x7B },
+    Rgb { r: 0x7A, g: 0xA2, b: 0xF7 },
+    Rgb { r: 0xC6, g: 0x78, b: 0xDD },
+    Rgb { r: 0x56, g: 0xB6, b: 0xC2 },
+    Rgb { r: 0xD0, g: 0xD7, b: 0xDE },
+    Rgb { r: 0x5B, g: 0x65, b: 0x70 },
+    Rgb { r: 0xFF, g: 0x7B, b: 0x9C },
+    Rgb { r: 0x6F, g: 0xD6, b: 0xC5 },
+    Rgb { r: 0xF5, g: 0xD3, b: 0x8E },
+    Rgb { r: 0x8F, g: 0xB5, b: 0xFF },
+    Rgb { r: 0xD9, g: 0x98, b: 0xEC },
+    Rgb { r: 0x7A, g: 0xD3, b: 0xDF },
+    Rgb { r: 0xF4, g: 0xF7, b: 0xFA },
+];
+
+fn indexed_palette_rgb(index: usize, theme: ThemeRgb) -> Rgb {
+    match index {
+        0..=15 => ANSI_16_RGB[index],
+        16..=231 => {
+            let idx = index - 16;
+            const STEPS: [u8; 6] = [0, 95, 135, 175, 215, 255];
+            Rgb {
+                r: STEPS[idx / 36],
+                g: STEPS[(idx / 6) % 6],
+                b: STEPS[idx % 6],
+            }
+        }
+        232..=255 => {
+            let v = (8 + (index - 232) * 10) as u8;
+            Rgb { r: v, g: v, b: v }
+        }
+        256 => theme.fg,
+        257 => theme.bg,
+        258 => theme.cursor,
+        _ => theme.fg,
+    }
+}
 
 pub const COLOR_KIND_NAMED: u32 = 0;
 pub const COLOR_KIND_INDEXED: u32 = 1;
@@ -126,12 +172,7 @@ impl EventListener for BridgeEventProxy {
             }
             Event::ColorRequest(index, formatter) => {
                 let theme = *self.theme_rgb.lock();
-                let rgb = match index {
-                    256 => theme.fg,
-                    257 => theme.bg,
-                    258 => theme.cursor,
-                    _ => theme.fg,
-                };
+                let rgb = indexed_palette_rgb(index, theme);
                 let reply = formatter(rgb);
                 if !reply.is_empty() {
                     self.pending_replies.lock().push(reply.into_bytes());
@@ -314,19 +355,94 @@ impl From<SnapshotData> for TerminalSnapshot {
     }
 }
 
+#[cfg(windows)]
+struct WinJobHandle(windows_sys::Win32::Foundation::HANDLE);
+
+#[cfg(windows)]
+unsafe impl Send for WinJobHandle {}
+
+#[cfg(windows)]
+unsafe impl Sync for WinJobHandle {}
+
+#[cfg(windows)]
+impl WinJobHandle {
+    fn create_and_assign(pid: u32) -> Option<Self> {
+        use windows_sys::Win32::Foundation::CloseHandle;
+        use windows_sys::Win32::System::JobObjects::{
+            AssignProcessToJobObject, CreateJobObjectW, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
+            JOBOBJECT_EXTENDED_LIMIT_INFORMATION, JobObjectExtendedLimitInformation,
+            SetInformationJobObject,
+        };
+        use windows_sys::Win32::System::Threading::{
+            OpenProcess, PROCESS_SET_QUOTA, PROCESS_TERMINATE,
+        };
+
+        unsafe {
+            let job = CreateJobObjectW(std::ptr::null(), std::ptr::null());
+            if job.is_null() {
+                return None;
+            }
+            let mut info: JOBOBJECT_EXTENDED_LIMIT_INFORMATION = std::mem::zeroed();
+            info.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+            let info_ok = SetInformationJobObject(
+                job,
+                JobObjectExtendedLimitInformation,
+                (&raw const info).cast(),
+                std::mem::size_of::<JOBOBJECT_EXTENDED_LIMIT_INFORMATION>() as u32,
+            );
+            if info_ok == 0 {
+                CloseHandle(job);
+                return None;
+            }
+            let proc = OpenProcess(PROCESS_SET_QUOTA | PROCESS_TERMINATE, 0, pid);
+            if proc.is_null() {
+                CloseHandle(job);
+                return None;
+            }
+            let assigned = AssignProcessToJobObject(job, proc);
+            CloseHandle(proc);
+            if assigned == 0 {
+                CloseHandle(job);
+                return None;
+            }
+            Some(Self(job))
+        }
+    }
+
+    fn terminate_all(&self) {
+        use windows_sys::Win32::System::JobObjects::TerminateJobObject;
+        unsafe {
+            TerminateJobObject(self.0, 1);
+        }
+    }
+}
+
+#[cfg(windows)]
+impl Drop for WinJobHandle {
+    fn drop(&mut self) {
+        use windows_sys::Win32::Foundation::CloseHandle;
+        unsafe {
+            CloseHandle(self.0);
+        }
+    }
+}
+
 struct SharedState {
     term: Mutex<Term<BridgeEventProxy>>,
     processor: Mutex<Processor>,
     proxy: BridgeEventProxy,
-    writer: Mutex<Option<Box<dyn Write + Send>>>,
+    input_tx: Mutex<Option<SyncSender<Vec<u8>>>>,
     master: Mutex<Option<Box<dyn MasterPty + Send>>>,
     killer: Mutex<Option<Box<dyn ChildKiller + Send + Sync>>>,
     pid: Mutex<Option<u32>>,
     #[cfg(unix)]
     pgid: Mutex<Option<i32>>,
+    #[cfg(windows)]
+    win_job: Mutex<Option<WinJobHandle>>,
     exit_code: Mutex<Option<i32>>,
     running: AtomicBool,
     revision: AtomicU64,
+    reader_done: Arc<(StdMutex<bool>, Condvar)>,
 }
 
 impl SharedState {
@@ -337,7 +453,7 @@ impl SharedState {
             ..Config::default()
         };
         let dims = TermDimensions {
-            columns: cols.max(1),
+            columns: cols.max(MIN_COLUMNS),
             screen_lines: rows.max(1),
         };
         let term = Term::new(config, &dims, proxy.clone());
@@ -345,15 +461,34 @@ impl SharedState {
             term: Mutex::new(term),
             processor: Mutex::new(Processor::new()),
             proxy,
-            writer: Mutex::new(None),
+            input_tx: Mutex::new(None),
             master: Mutex::new(None),
             killer: Mutex::new(None),
             pid: Mutex::new(None),
             #[cfg(unix)]
             pgid: Mutex::new(None),
+            #[cfg(windows)]
+            win_job: Mutex::new(None),
             exit_code: Mutex::new(None),
             running: AtomicBool::new(false),
             revision: AtomicU64::new(1),
+            reader_done: Arc::new((StdMutex::new(true), Condvar::new())),
+        }
+    }
+
+    fn enqueue_write(&self, data: Vec<u8>) -> Result<(), &'static str> {
+        if data.is_empty() {
+            return Ok(());
+        }
+        let sender = self.input_tx.lock().as_ref().cloned();
+        if let Some(tx) = sender {
+            match tx.try_send(data) {
+                Ok(()) => Ok(()),
+                Err(TrySendError::Full(_)) => Err("PTY input buffer is full"),
+                Err(TrySendError::Disconnected(_)) => Err("PTY writer has closed"),
+            }
+        } else {
+            Ok(())
         }
     }
 
@@ -367,25 +502,21 @@ impl SharedState {
             proc.advance(&mut *term, data);
         }
         let replies = self.proxy.take_replies();
-        if !replies.is_empty() {
-            let mut writer_guard = self.writer.lock();
-            if let Some(writer) = writer_guard.as_mut() {
-                for reply in replies {
-                    let _ = writer.write_all(&reply);
-                }
-                let _ = writer.flush();
-            }
+        for reply in replies {
+            let _ = self.enqueue_write(reply);
         }
         self.revision.fetch_add(1, Ordering::Release);
     }
 
     fn resize(&self, cols: u16, rows: u16) {
-        let cols_usize = usize::from(cols.max(1));
-        let rows_usize = usize::from(rows.max(1));
+        let clamped_cols = cols.max(MIN_COLUMNS as u16);
+        let clamped_rows = rows.max(1);
+        let cols_usize = usize::from(clamped_cols);
+        let rows_usize = usize::from(clamped_rows);
         if let Some(master) = self.master.lock().as_ref() {
             let _ = master.resize(PtySize {
-                rows: rows.max(1),
-                cols: cols.max(1),
+                rows: clamped_rows,
+                cols: clamped_cols,
                 pixel_width: 0,
                 pixel_height: 0,
             });
@@ -617,11 +748,84 @@ impl SharedState {
         out_lines.join("\n")
     }
 
+    fn extract_selection_text(
+        &self,
+        start_line: usize,
+        start_col: usize,
+        end_line: usize,
+        end_col: usize,
+    ) -> String {
+        let term = self.term.lock();
+        let grid = term.grid();
+        let cols = grid.columns();
+        let rows = grid.screen_lines();
+        let history_size = grid.history_size();
+        let total = history_size + rows;
+        if cols == 0 || total == 0 || start_line > end_line {
+            return String::new();
+        }
+
+        let s_line = start_line.min(total - 1);
+        let e_line = end_line.min(total - 1);
+        let mut out_lines: Vec<String> = Vec::new();
+        let mut acc = String::new();
+
+        for abs_idx in s_line..=e_line {
+            let line = Line(abs_idx as i32 - history_size as i32);
+            let row = &grid[line];
+            let wrapped = row[Column(cols - 1)].flags.contains(Flags::WRAPLINE);
+            let c0 = if abs_idx == s_line {
+                start_col.min(cols)
+            } else {
+                0
+            };
+            let c1 = if abs_idx == e_line {
+                end_col.saturating_add(1).min(cols)
+            } else {
+                cols
+            };
+
+            let mut seg = String::new();
+            for col in c0..c1 {
+                let cell = &row[Column(col)];
+                if cell.flags.contains(Flags::WIDE_CHAR_SPACER)
+                    || cell.flags.contains(Flags::LEADING_WIDE_CHAR_SPACER)
+                {
+                    continue;
+                }
+                seg.push(cell.c);
+                if let Some(extra) = cell.zerowidth() {
+                    for &ch in extra {
+                        seg.push(ch);
+                    }
+                }
+            }
+            let trim_this = !wrapped || abs_idx == e_line;
+            if trim_this {
+                let trimmed = seg.trim_end().len();
+                seg.truncate(trimmed);
+            }
+            acc.push_str(&seg);
+            if trim_this {
+                out_lines.push(std::mem::take(&mut acc));
+            }
+        }
+        if !acc.is_empty() {
+            let trimmed = acc.trim_end().len();
+            acc.truncate(trimmed);
+            out_lines.push(acc);
+        }
+        out_lines.join("\n")
+    }
+
     fn search_text(&self, query: &str) -> Vec<(usize, usize, usize)> {
         if query.is_empty() {
             return Vec::new();
         }
         let needle = query.to_lowercase();
+        if needle.is_empty() {
+            return Vec::new();
+        }
         let term = self.term.lock();
         let grid = term.grid();
         let cols = grid.columns();
@@ -633,8 +837,8 @@ impl SharedState {
         for abs_idx in 0..total {
             let line = Line(abs_idx as i32 - history_size as i32);
             let row = &grid[line];
-            let mut row_chars = String::with_capacity(cols);
-            let mut byte_to_col: Vec<(usize, usize)> = Vec::with_capacity(cols);
+            let mut lower = String::with_capacity(cols);
+            let mut byte_to_cells: Vec<(usize, usize)> = Vec::with_capacity(cols);
             for col in 0..cols {
                 let cell = &row[Column(col)];
                 if cell.flags.contains(Flags::WIDE_CHAR_SPACER)
@@ -642,22 +846,41 @@ impl SharedState {
                 {
                     continue;
                 }
-                let start_byte = row_chars.len();
-                row_chars.push(cell.c);
-                byte_to_col.push((start_byte, col));
+                let cell_width = if cell.flags.contains(Flags::WIDE_CHAR) {
+                    2
+                } else {
+                    1
+                };
+                let cell_end = (col + cell_width).min(cols);
+                let mut cell_text = String::new();
+                cell_text.push(cell.c);
+                if let Some(extra) = cell.zerowidth() {
+                    for &ch in extra {
+                        cell_text.push(ch);
+                    }
+                }
+                let folded = cell_text.to_lowercase();
+                for _ in 0..folded.len() {
+                    byte_to_cells.push((col, cell_end));
+                }
+                lower.push_str(&folded);
             }
-            let lower = row_chars.to_lowercase();
+
             let mut search_from = 0usize;
-            let q_cols = query.chars().count();
             while let Some(rel_pos) = lower[search_from..].find(&needle) {
                 let abs_byte = search_from + rel_pos;
-                let col_idx = byte_to_col
-                    .binary_search_by_key(&abs_byte, |&(b, _)| b)
-                    .map(|i| byte_to_col[i].1)
-                    .unwrap_or_else(|i| byte_to_col.get(i).map(|x| x.1).unwrap_or(0));
-                matches.push((abs_idx, col_idx, q_cols.max(1)));
+                let end_byte = abs_byte + needle.len() - 1;
+                if let (Some(&(start_col, _)), Some(&(_, end_col))) =
+                    (byte_to_cells.get(abs_byte), byte_to_cells.get(end_byte))
+                {
+                    let span = end_col.saturating_sub(start_col).max(1);
+                    matches.push((abs_idx, start_col, span));
+                }
                 let step = needle.len().max(1);
                 search_from = abs_byte.saturating_add(step);
+                while search_from < lower.len() && !lower.is_char_boundary(search_from) {
+                    search_from += 1;
+                }
                 if search_from >= lower.len() {
                     break;
                 }
@@ -667,6 +890,9 @@ impl SharedState {
     }
 
     fn terminate_child(&self, grace_ms: u64) {
+        // Close the input queue so the writer thread exits cleanly.
+        self.input_tx.lock().take();
+
         #[cfg(unix)]
         {
             if let Some(pgid) = *self.pgid.lock()
@@ -686,13 +912,41 @@ impl SharedState {
                 }
             }
         }
-        #[cfg(not(unix))]
+        #[cfg(windows)]
+        {
+            let _ = grace_ms;
+            if let Some(job) = self.win_job.lock().as_ref() {
+                job.terminate_all();
+            }
+        }
+        #[cfg(all(not(unix), not(windows)))]
         let _ = grace_ms;
 
         if self.running.load(Ordering::Acquire)
             && let Some(killer) = self.killer.lock().as_mut()
         {
             let _ = killer.kill();
+        }
+        // Release PTY master so any blocked reader sees hangup/EOF.
+        self.master.lock().take();
+    }
+}
+
+struct SpawnRollbackGuard {
+    child: Option<Box<dyn Child + Send + Sync>>,
+}
+
+impl SpawnRollbackGuard {
+    fn disarm(&mut self) -> Option<Box<dyn Child + Send + Sync>> {
+        self.child.take()
+    }
+}
+
+impl Drop for SpawnRollbackGuard {
+    fn drop(&mut self) {
+        if let Some(mut child) = self.child.take() {
+            let _ = child.kill();
+            let _ = child.wait();
         }
     }
 }
@@ -701,6 +955,8 @@ impl SharedState {
 pub struct PtySession {
     state: Arc<SharedState>,
     reader_thread: Option<JoinHandle<()>>,
+    writer_thread: Option<JoinHandle<()>>,
+    waiter_thread: Option<JoinHandle<()>>,
 }
 
 #[pymethods]
@@ -719,15 +975,27 @@ impl PtySession {
             return Err(PyValueError::new_err("argv must not be empty"));
         }
 
+        let clamped_cols = cols.max(MIN_COLUMNS as u16);
+        let clamped_rows = rows.max(1);
+
         let pty_system = native_pty_system();
         let pair = pty_system
             .openpty(PtySize {
-                rows: rows.max(1),
-                cols: cols.max(1),
+                rows: clamped_rows,
+                cols: clamped_cols,
                 pixel_width: 0,
                 pixel_height: 0,
             })
             .map_err(|e| PyRuntimeError::new_err(format!("Failed to open PTY: {e}")))?;
+
+        let reader = pair
+            .master
+            .try_clone_reader()
+            .map_err(|e| PyRuntimeError::new_err(format!("Failed to clone PTY reader: {e}")))?;
+        let writer = pair
+            .master
+            .take_writer()
+            .map_err(|e| PyRuntimeError::new_err(format!("Failed to open PTY writer: {e}")))?;
 
         let mut cmd = CommandBuilder::from_argv(argv.into_iter().map(OsString::from).collect());
         if let Some(env_map) = env {
@@ -735,10 +1003,10 @@ impl PtySession {
             for (k, v) in env_map {
                 cmd.env(k, v);
             }
-            if !cmd.get_env("TERM").is_some() {
+            if cmd.get_env("TERM").is_none() {
                 cmd.env("TERM", "xterm-256color");
             }
-            if !cmd.get_env("COLORTERM").is_some() {
+            if cmd.get_env("COLORTERM").is_none() {
                 cmd.env("COLORTERM", "truecolor");
             }
         } else {
@@ -751,32 +1019,32 @@ impl PtySession {
             cmd.cwd(work_dir);
         }
 
-        let mut child: Box<dyn Child + Send + Sync> = pair
+        let spawned = pair
             .slave
             .spawn_command(cmd)
             .map_err(|e| PyRuntimeError::new_err(format!("Failed to spawn process in PTY: {e}")))?;
         drop(pair.slave);
 
-        let reader = pair
-            .master
-            .try_clone_reader()
-            .map_err(|e| PyRuntimeError::new_err(format!("Failed to clone PTY reader: {e}")))?;
-        let writer = pair
-            .master
-            .take_writer()
-            .map_err(|e| PyRuntimeError::new_err(format!("Failed to open PTY writer: {e}")))?;
-
-        let killer = child.clone_killer();
-        let pid = child.process_id();
+        let mut child_guard = SpawnRollbackGuard {
+            child: Some(spawned),
+        };
+        let child_ref = child_guard
+            .child
+            .as_ref()
+            .ok_or_else(|| PyRuntimeError::new_err("Missing child handle"))?;
+        let killer = child_ref.clone_killer();
+        let pid = child_ref.process_id();
         #[cfg(unix)]
         let pgid = pair.master.process_group_leader();
 
+        let (input_tx, input_rx) = mpsc::sync_channel::<Vec<u8>>(INPUT_QUEUE_CAPACITY);
+
         let state = Arc::new(SharedState::new_virtual(
-            usize::from(cols.max(1)),
-            usize::from(rows.max(1)),
+            usize::from(clamped_cols),
+            usize::from(clamped_rows),
             scrollback,
         ));
-        *state.writer.lock() = Some(writer);
+        *state.input_tx.lock() = Some(input_tx);
         *state.master.lock() = Some(pair.master);
         *state.killer.lock() = Some(killer);
         *state.pid.lock() = pid;
@@ -784,10 +1052,35 @@ impl PtySession {
         {
             *state.pgid.lock() = pgid.or_else(|| pid.map(|p| p as i32));
         }
+        #[cfg(windows)]
+        {
+            if let Some(child_pid) = pid {
+                *state.win_job.lock() = WinJobHandle::create_and_assign(child_pid);
+            }
+        }
+        {
+            let (done_lock, _) = &*state.reader_done;
+            *done_lock.lock().expect("reader_done poisoned") = false;
+        }
         state.running.store(true, Ordering::Release);
 
+        let writer_state = Arc::clone(&state);
+        let writer_thread = thread::Builder::new()
+            .name("alacritty-pty-writer".to_string())
+            .spawn(move || {
+                let mut writer = writer;
+                while let Ok(chunk) = input_rx.recv() {
+                    if writer.write_all(&chunk).is_err() {
+                        break;
+                    }
+                    let _ = writer.flush();
+                }
+                writer_state.input_tx.lock().take();
+            })
+            .map_err(|e| PyRuntimeError::new_err(format!("Failed to start PTY writer thread: {e}")))?;
+
         let reader_state = Arc::clone(&state);
-        let reader_thread = thread::Builder::new()
+        let reader_thread = match thread::Builder::new()
             .name("alacritty-pty-reader".to_string())
             .spawn(move || {
                 let mut reader = reader;
@@ -804,19 +1097,64 @@ impl PtySession {
                         }
                     }
                 }
+                let (done_lock, done_cv) = &*reader_state.reader_done;
+                *done_lock.lock().expect("reader_done poisoned") = true;
+                done_cv.notify_all();
+            }) {
+            Ok(handle) => handle,
+            Err(e) => {
+                state.input_tx.lock().take();
+                let _ = writer_thread.join();
+                return Err(PyRuntimeError::new_err(format!(
+                    "Failed to start PTY reader thread: {e}"
+                )));
+            }
+        };
+
+        let mut child = child_guard
+            .disarm()
+            .ok_or_else(|| PyRuntimeError::new_err("Missing child handle"))?;
+        let waiter_state = Arc::clone(&state);
+        let waiter_thread = match thread::Builder::new()
+            .name("alacritty-pty-waiter".to_string())
+            .spawn(move || {
                 let code = match child.wait() {
                     Ok(status) => status.exit_code() as i32,
                     Err(_) => -1,
                 };
-                *reader_state.exit_code.lock() = Some(code);
-                reader_state.running.store(false, Ordering::Release);
-                reader_state.revision.fetch_add(1, Ordering::Release);
-            })
-            .map_err(|e| PyRuntimeError::new_err(format!("Failed to start PTY reader thread: {e}")))?;
+                // Give the PTY reader a brief moment to flush remaining buffered output
+                // on normal exits without blocking indefinitely if a grandchild keeps the fd.
+                let (done_lock, done_cv) = &*waiter_state.reader_done;
+                let guard = done_lock.lock().expect("reader_done poisoned");
+                if !*guard {
+                    let _ = done_cv.wait_timeout_while(
+                        guard,
+                        Duration::from_millis(150),
+                        |done| !*done,
+                    );
+                } else {
+                    drop(guard);
+                }
+                *waiter_state.exit_code.lock() = Some(code);
+                waiter_state.running.store(false, Ordering::Release);
+                waiter_state.input_tx.lock().take();
+                waiter_state.revision.fetch_add(1, Ordering::Release);
+            }) {
+            Ok(handle) => handle,
+            Err(e) => {
+                state.terminate_child(200);
+                let _ = writer_thread.join();
+                return Err(PyRuntimeError::new_err(format!(
+                    "Failed to start PTY waiter thread: {e}"
+                )));
+            }
+        };
 
         Ok(Self {
             state,
             reader_thread: Some(reader_thread),
+            writer_thread: Some(writer_thread),
+            waiter_thread: Some(waiter_thread),
         })
     }
 
@@ -825,11 +1163,13 @@ impl PtySession {
     fn new_virtual(cols: u16, rows: u16, scrollback: usize) -> Self {
         Self {
             state: Arc::new(SharedState::new_virtual(
-                usize::from(cols.max(1)),
+                usize::from(cols.max(MIN_COLUMNS as u16)),
                 usize::from(rows.max(1)),
                 scrollback,
             )),
             reader_thread: None,
+            writer_thread: None,
+            waiter_thread: None,
         }
     }
 
@@ -840,16 +1180,8 @@ impl PtySession {
     fn write_bytes(&self, py: Python<'_>, data: &[u8]) -> PyResult<()> {
         let owned = data.to_vec();
         let state = Arc::clone(&self.state);
-        py.allow_threads(move || {
-            let mut guard = state.writer.lock();
-            if let Some(writer) = guard.as_mut() {
-                writer
-                    .write_all(&owned)
-                    .map_err(|e| PyRuntimeError::new_err(format!("PTY write failed: {e}")))?;
-                let _ = writer.flush();
-            }
-            Ok(())
-        })
+        py.detach(move || state.enqueue_write(owned))
+            .map_err(PyRuntimeError::new_err)
     }
 
     fn send_interrupt(&self, py: Python<'_>) -> PyResult<()> {
@@ -859,13 +1191,38 @@ impl PtySession {
     #[pyo3(signature = (grace_ms=1500))]
     fn terminate(&mut self, py: Python<'_>, grace_ms: u64) {
         let state = Arc::clone(&self.state);
-        py.allow_threads(move || {
+        py.detach(move || {
             state.terminate_child(grace_ms);
         });
-        if let Some(handle) = self.reader_thread.take() {
-            py.allow_threads(move || {
+        if let Some(handle) = self.waiter_thread.take() {
+            py.detach(move || {
                 let _ = handle.join();
             });
+        }
+        if let Some(handle) = self.writer_thread.take() {
+            py.detach(move || {
+                let _ = handle.join();
+            });
+        }
+        let reader_done = Arc::clone(&self.state.reader_done);
+        let reader_finished = py.detach(move || {
+            let (done_lock, done_cv) = &*reader_done;
+            let guard = done_lock.lock().expect("reader_done poisoned");
+            if *guard {
+                true
+            } else {
+                let (after, _) = done_cv
+                    .wait_timeout_while(guard, Duration::from_millis(250), |done| !*done)
+                    .expect("reader_done poisoned");
+                *after
+            }
+        });
+        if reader_finished && let Some(handle) = self.reader_thread.take() {
+            py.detach(move || {
+                let _ = handle.join();
+            });
+        } else {
+            self.reader_thread.take();
         }
     }
 
@@ -936,14 +1293,44 @@ impl PtySession {
     fn search_text(&self, query: &str) -> Vec<(usize, usize, usize)> {
         self.state.search_text(query)
     }
+
+    fn extract_selection_text(
+        &self,
+        start_line: usize,
+        start_col: usize,
+        end_line: usize,
+        end_col: usize,
+    ) -> String {
+        self.state
+            .extract_selection_text(start_line, start_col, end_line, end_col)
+    }
 }
 
 impl Drop for PtySession {
     fn drop(&mut self) {
         if self.state.running.load(Ordering::Acquire) {
             self.state.terminate_child(500);
+        } else {
+            self.state.input_tx.lock().take();
+            self.state.master.lock().take();
         }
-        if let Some(handle) = self.reader_thread.take() {
+        if let Some(handle) = self.waiter_thread.take() {
+            let _ = handle.join();
+        }
+        if let Some(handle) = self.writer_thread.take() {
+            let _ = handle.join();
+        }
+        let (done_lock, done_cv) = &*self.state.reader_done;
+        let guard = done_lock.lock().expect("reader_done poisoned");
+        let finished = if *guard {
+            true
+        } else {
+            let (after, _) = done_cv
+                .wait_timeout_while(guard, Duration::from_millis(200), |done| !*done)
+                .expect("reader_done poisoned");
+            *after
+        };
+        if finished && let Some(handle) = self.reader_thread.take() {
             let _ = handle.join();
         }
     }
@@ -1005,5 +1392,33 @@ mod tests {
         assert_eq!(state.export_plain_text(false), "AltTUI");
         state.feed(b"\x1b[?1049l");
         assert!(!state.snapshot_data().alt_screen);
+    }
+
+    #[test]
+    fn min_columns_palette_query_unicode_search_and_selection() {
+        // 1. MIN_COLUMNS clamped cleanly even when 1 column requested
+        let narrow = SharedState::new_virtual(1, 4, 10);
+        assert_eq!(narrow.snapshot_data().cols, MIN_COLUMNS);
+        narrow.feed("界".as_bytes());
+
+        // 2. OSC 4 palette query replies with requested palette color via input queue
+        let (tx, rx) = mpsc::sync_channel::<Vec<u8>>(8);
+        *narrow.input_tx.lock() = Some(tx);
+        narrow.feed(b"\x1b]4;1;?\x07");
+        let reply = rx.try_recv().expect("expected OSC 4 palette reply");
+        assert!(String::from_utf8_lossy(&reply).contains("f3f3/8b8b/a8a8"));
+
+        // 3. Unicode combining chars, case-folding expansion (İX), and wide char (界) search
+        let uni = SharedState::new_virtual(20, 4, 10);
+        uni.feed("e\u{0301} \u{0130}X 界".as_bytes());
+        assert_eq!(uni.search_text("e\u{0301}"), vec![(0, 0, 1)]);
+        assert_eq!(uni.search_text("x"), vec![(0, 3, 1)]);
+        assert_eq!(uni.search_text("界"), vec![(0, 5, 2)]);
+
+        // 4. Physical soft-wrapped selection extraction
+        let wrapped = SharedState::new_virtual(20, 4, 10);
+        wrapped.feed(b"abcdefghijklmnopqrstUV\r\nNEXT");
+        assert_eq!(wrapped.extract_selection_text(1, 0, 1, 1), "UV");
+        assert_eq!(wrapped.extract_selection_text(0, 18, 1, 1), "stUV");
     }
 }

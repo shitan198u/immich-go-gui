@@ -43,11 +43,10 @@ Unsigned Nuitka builds often trigger SmartScreen or Defender heuristics (`Wacata
 
 See [Troubleshooting](troubleshooting.md#windows-antivirus-false-positives).
 
-### Terminals and locks
+### Embedded Execution & History
 
-- Jobs launch in a `cmd.exe` window
-- Closing the window should release the GUI run lock quickly
-- If Run stays disabled, wait a few seconds, then restart the GUI; only delete `locks/` files when nothing is running
+- Commands run directly inside the app's **Runs** view via ConPTY (no external `cmd.exe` popup required)
+- Cancelling a run terminates its process tree cleanly via a Windows Job Object
 
 ### Paths
 
@@ -64,9 +63,9 @@ immich-go binary: `%USERPROFILE%\.immich-go-gui\bin\`
 2. Drag the app to Applications (or run in place)
 3. On first launch, if Gatekeeper blocks it: **System Settings > Privacy & Security > Open Anyway**, or right-click and select **Open**
 
-### Terminal
+### Embedded Execution
 
-Uses Terminal.app (or another terminal available on PATH). Keep Terminal permissions intact if macOS prompts for Automation access.
+Runs inside the app's **Runs** view using an embedded PTY — no Terminal.app Automation permission is needed.
 
 ### Paths
 

@@ -426,6 +426,10 @@ def rename_profile(old_name: str, new_name: str) -> None:
         _save_profiles_index(idx_data)
         index_updated = True
 
+        from .run_history import rebase_run_history_profile
+
+        rebase_run_history_profile(clean_old, clean_new)
+
         SecretStore.clear_secret(clean_old, "api_key")
         SecretStore.clear_secret(clean_old, "admin_api_key")
     except Exception:

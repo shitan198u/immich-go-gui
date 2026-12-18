@@ -39,6 +39,14 @@ class SecretSaveResult:
     message: str = ""
 
 
+def _keyring_disabled() -> bool:
+    return os.environ.get("IMMICH_GO_GUI_NO_KEYRING", "").strip().lower() in (
+        "1",
+        "true",
+        "yes",
+    )
+
+
 class SecretStore:
     """Manages profile-scoped API keys via OS-native keyring with safe migration."""
 
@@ -52,6 +60,8 @@ class SecretStore:
     def _set_secret_unlocked(
         profile_name: str, key: str, value: str, *, clear_legacy: bool = True
     ) -> bool:
+        if _keyring_disabled():
+            return False
         user = SecretStore._make_keyring_user(profile_name, key)
         try:
             _get_keyring().set_password(SecretStore.SERVICE_NAME, user, value)
@@ -75,6 +85,8 @@ class SecretStore:
 
     @staticmethod
     def get_secret(profile_name: str, key: str) -> str:
+        if _keyring_disabled():
+            return ""
         user = SecretStore._make_keyring_user(profile_name, key)
         with _secret_store_lock:
             try:
@@ -114,6 +126,8 @@ class SecretStore:
 
     @staticmethod
     def clear_secret(profile_name: str, key: str) -> None:
+        if _keyring_disabled():
+            return
         user = SecretStore._make_keyring_user(profile_name, key)
         with _secret_store_lock:
             try:

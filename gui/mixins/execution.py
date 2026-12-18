@@ -177,8 +177,10 @@ class ExecutionMixin:
 
         runs_page = getattr(self, "runs_page", None)
         last_plan = getattr(runs_page, "_last_plan", None) if runs_page else None
+        last_key = getattr(runs_page, "_last_plan_key", None) if runs_page else None
         if (
             isinstance(last_plan, CommandPlan)
+            and last_key == (record.run_id, record.profile_name)
             and last_plan.tab_key == record.tab_key
             and bool(last_plan.dry_run) == bool(record.dry_run)
         ):

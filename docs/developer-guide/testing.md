@@ -1,6 +1,6 @@
 # Testing
 
-The test suite lives in `tests/` (568 tests across 33 modules) using `pytest` and `pytest-qt`.
+The test suite lives in `tests/` (574 tests across 33 modules) using `pytest` and `pytest-qt`.
 
 ## Running Tests
 
@@ -68,15 +68,14 @@ This ensures tests pass on Linux, macOS, and Windows CI runners.
 
 ### Headless Terminal Mocks
 
-Launcher tests mock platform and terminal detection:
+`Runs` execution tests stub `RunController` or swap `core.run_engine._default_session_factory` with `alacritty_pty.PtySession.new_virtual(...)`:
 
 ```python
-with patch("sys.platform", "linux"):
-    with patch("shutil.which", return_value="/usr/bin/gnome-terminal"):
-        result = launch_external_terminal(...)
+session = alacritty_pty.PtySession.new_virtual(cols=80, rows=20, scrollback=100)
+session.feed_bytes(b"RUN_OK\r\n")
 ```
 
-This prevents CI failures when no terminal emulator is installed.
+This tests full ANSI rendering, scrollback, and Find without spawning external processes or desktop terminal emulators.
 
 ### GUI & Compiled Smoke Tests
 

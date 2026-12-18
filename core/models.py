@@ -48,6 +48,7 @@ class RunRecord:
     exit_code: int | None = None
     log_path: str = ""
     destination_path: str = ""
+    owner_pid: int | None = None
 
 
 @dataclass
