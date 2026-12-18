@@ -9,7 +9,6 @@ from PySide6.QtWidgets import (
     QLabel,
     QMainWindow,
     QMessageBox,
-    QSystemTrayIcon,
     QWidget,
 )
 
@@ -443,11 +442,10 @@ class ImmichGoGUI(
             clicked = box.clickedButton()
             if btn_tray is not None and clicked == btn_tray:
                 self.hide()
-                tray._tray.showMessage(
+                tray.notify(
                     "Immich-Go GUI",
                     "Run continues in background. Right-click the tray icon to reopen or quit.",
-                    QSystemTrayIcon.MessageIcon.Information,
-                    3000,
+                    duration_ms=3000,
                 )
                 event.ignore()
                 return

@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-import importlib
+from dataclasses import dataclass
 from typing import Any
 
 from PySide6.QtCore import QEvent, QRectF, Qt, QTimer, Signal
@@ -19,24 +19,60 @@ from PySide6.QtGui import (
 )
 from PySide6.QtWidgets import QApplication, QMenu, QSizePolicy, QWidget
 
+from core.run_engine import load_alacritty_pty
 from theme import theme_tokens
 
-_STYLE_BOLD = 1 << 0
-_STYLE_DIM = 1 << 1
-_STYLE_ITALIC = 1 << 2
-_STYLE_UNDERLINE = 1 << 3
-_STYLE_DOUBLE_UNDERLINE = 1 << 4
-_STYLE_UNDERCURL = 1 << 5
-_STYLE_STRIKEOUT = 1 << 6
-_STYLE_INVERSE = 1 << 7
-_STYLE_HIDDEN = 1 << 8
 
-_NAMED_FOREGROUND = 16
-_NAMED_BACKGROUND = 17
-_NAMED_CURSOR = 18
-_NAMED_DIM_BASE = 19
-_NAMED_BRIGHT_FOREGROUND = 27
-_NAMED_DIM_FOREGROUND = 28
+@dataclass(frozen=True)
+class _PtyProtocol:
+    color_kind_indexed: int
+    color_kind_rgb: int
+    named_foreground: int
+    named_background: int
+    named_cursor: int
+    named_dim_base: int
+    named_bright_foreground: int
+    named_dim_foreground: int
+    style_bold: int
+    style_dim: int
+    style_italic: int
+    style_underline: int
+    style_double_underline: int
+    style_undercurl: int
+    style_strikeout: int
+    style_inverse: int
+    style_hidden: int
+
+
+_PROTOCOL_CACHE: _PtyProtocol | None = None
+
+
+def _pty_protocol() -> _PtyProtocol:
+    """Lazily read snapshot color/style protocol constants from ``alacritty_pty``."""
+    global _PROTOCOL_CACHE
+    if _PROTOCOL_CACHE is None:
+        mod = load_alacritty_pty()
+        _PROTOCOL_CACHE = _PtyProtocol(
+            color_kind_indexed=mod.COLOR_KIND_INDEXED,
+            color_kind_rgb=mod.COLOR_KIND_RGB,
+            named_foreground=mod.NAMED_FOREGROUND,
+            named_background=mod.NAMED_BACKGROUND,
+            named_cursor=mod.NAMED_CURSOR,
+            named_dim_base=mod.NAMED_DIM_BASE,
+            named_bright_foreground=mod.NAMED_BRIGHT_FOREGROUND,
+            named_dim_foreground=mod.NAMED_DIM_FOREGROUND,
+            style_bold=mod.STYLE_BOLD,
+            style_dim=mod.STYLE_DIM,
+            style_italic=mod.STYLE_ITALIC,
+            style_underline=mod.STYLE_UNDERLINE,
+            style_double_underline=mod.STYLE_DOUBLE_UNDERLINE,
+            style_undercurl=mod.STYLE_UNDERCURL,
+            style_strikeout=mod.STYLE_STRIKEOUT,
+            style_inverse=mod.STYLE_INVERSE,
+            style_hidden=mod.STYLE_HIDDEN,
+        )
+    return _PROTOCOL_CACHE
+
 
 _ANSI_16_HEX: tuple[str, ...] = (
     "#181B20",  # 0 Black
@@ -255,7 +291,7 @@ class TerminalCanvas(QWidget):
 
     def show_static_text(self, text: str) -> None:
         """Render read-only saved log text inside the themed Alacritty grid."""
-        pty_mod = importlib.import_module("alacritty_pty")
+        pty_mod = load_alacritty_pty()
         session_cls = getattr(pty_mod, "PtySession")
         session = session_cls.new_virtual(
             cols=self._cols, rows=self._rows, scrollback=10000
@@ -364,14 +400,15 @@ class TerminalCanvas(QWidget):
         cached = self._color_cache.get(packed)
         if cached is not None:
             return cached
+        proto = _pty_protocol()
         kind = (packed >> 24) & 0xFF
         payload = packed & 0xFFFFFF
-        if kind == 2:
+        if kind == proto.color_kind_rgb:
             r = (payload >> 16) & 0xFF
             g = (payload >> 8) & 0xFF
             b = payload & 0xFF
             color = QColor(r, g, b)
-        elif kind == 1:
+        elif kind == proto.color_kind_indexed:
             color = (
                 self._xterm256[payload]
                 if payload < len(self._xterm256)
@@ -380,17 +417,17 @@ class TerminalCanvas(QWidget):
         else:
             if payload < 16:
                 color = self._ansi16[payload]
-            elif payload == _NAMED_FOREGROUND:
+            elif payload == proto.named_foreground:
                 color = self._fg_color
-            elif payload == _NAMED_BACKGROUND:
+            elif payload == proto.named_background:
                 color = self._bg_color
-            elif payload == _NAMED_CURSOR:
+            elif payload == proto.named_cursor:
                 color = self._cursor_color
-            elif _NAMED_DIM_BASE <= payload < _NAMED_DIM_BASE + 8:
-                color = _dim_color(self._ansi16[payload - _NAMED_DIM_BASE])
-            elif payload == _NAMED_BRIGHT_FOREGROUND:
+            elif proto.named_dim_base <= payload < proto.named_dim_base + 8:
+                color = _dim_color(self._ansi16[payload - proto.named_dim_base])
+            elif payload == proto.named_bright_foreground:
                 color = QColor("#FFFFFF")
-            elif payload == _NAMED_DIM_FOREGROUND:
+            elif payload == proto.named_dim_foreground:
                 color = _dim_color(self._fg_color)
             else:
                 color = self._bg_color if is_bg else self._fg_color
@@ -501,14 +538,15 @@ class TerminalCanvas(QWidget):
                         (start_col, length, idx == self._active_match_idx)
                     )
 
+        proto = _pty_protocol()
         for row_idx, runs in enumerate(snap.rows_runs):
             y_top = oy + row_idx * ch
             for start_col, col_span, text, fg_packed, bg_packed, style in runs:
                 fg = self._resolve_color(fg_packed, is_bg=False)
                 bg = self._resolve_color(bg_packed, is_bg=True)
-                if style & _STYLE_INVERSE:
+                if style & proto.style_inverse:
                     fg, bg = bg, fg
-                if style & _STYLE_DIM:
+                if style & proto.style_dim:
                     fg = _dim_color(fg)
 
                 x0 = ox + start_col * cw
@@ -516,11 +554,11 @@ class TerminalCanvas(QWidget):
                 if bg != self._bg_color:
                     painter.fillRect(QRectF(x0, y_top, run_w, ch), bg)
 
-                if (style & _STYLE_HIDDEN) or not text or text == " " * len(text):
+                if (style & proto.style_hidden) or not text or text == " " * len(text):
                     continue
 
-                is_bold = bool(style & _STYLE_BOLD)
-                is_italic = bool(style & _STYLE_ITALIC)
+                is_bold = bool(style & proto.style_bold)
+                is_italic = bool(style & proto.style_italic)
                 if is_bold and is_italic:
                     painter.setFont(self._font_bold_italic)
                 elif is_bold:
@@ -542,7 +580,9 @@ class TerminalCanvas(QWidget):
                     painter.drawText(round(x0), round(baseline_y), text)
 
                 if style & (
-                    _STYLE_UNDERLINE | _STYLE_DOUBLE_UNDERLINE | _STYLE_UNDERCURL
+                    proto.style_underline
+                    | proto.style_double_underline
+                    | proto.style_undercurl
                 ):
                     ul_y = y_top + self._ascent + 2.0
                     painter.drawLine(
@@ -551,7 +591,7 @@ class TerminalCanvas(QWidget):
                         round(x0 + run_w),
                         round(ul_y),
                     )
-                if style & _STYLE_STRIKEOUT:
+                if style & proto.style_strikeout:
                     st_y = y_top + ch * 0.52
                     painter.drawLine(
                         round(x0),

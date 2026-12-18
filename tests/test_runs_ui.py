@@ -746,3 +746,116 @@ def test_close_event_and_tray_quit_wait_for_pending_cancel_persistence(
         gui._quit_on_deferred_close = False
         gui._force_close = orig_force
         gui._is_closing = orig_closing
+
+
+def test_tray_manager_notify_handles_available_unavailable_and_shutdown(
+    gui, monkeypatch
+) -> None:
+    from PySide6.QtWidgets import QSystemTrayIcon
+
+    tray = gui.tray_manager
+    orig_available = tray.tray_available
+    orig_shutdown = tray._is_shutdown
+    shown: list[tuple[str, str, object, int]] = []
+    monkeypatch.setattr(
+        tray._tray,
+        "showMessage",
+        lambda title, msg, icon, ms: shown.append((title, msg, icon, ms)),
+    )
+    try:
+        tray._is_shutdown = False
+        tray.tray_available = True
+        assert tray.notify("T1", "Info") is True
+        assert tray.notify("T2", "Warn", warning=True, duration_ms=1500) is True
+        assert len(shown) == 2
+        assert shown[0][2] == QSystemTrayIcon.MessageIcon.Information
+        assert shown[1][2] == QSystemTrayIcon.MessageIcon.Warning
+        assert shown[1][3] == 1500
+
+        tray.tray_available = False
+        assert tray.notify("T3", "Skipped") is False
+
+        tray.tray_available = True
+        tray._is_shutdown = True
+        assert tray.notify("T4", "Shutdown") is False
+        assert len(shown) == 2
+    finally:
+        tray.tray_available = orig_available
+        tray._is_shutdown = orig_shutdown
+
+
+def test_reusable_plan_for_and_named_section_navigation(gui) -> None:
+    page = gui.runs_page
+    prev_tab = gui.stacked_widget.currentIndex()
+    plan = CommandPlan(
+        argv=["--dry-run", "stack"],
+        env={},
+        display_argv=["immich-go", "--dry-run", "stack"],
+        tab_key="stack",
+        dry_run=True,
+        binary_path="./immich-go",
+    )
+    matching = RunRecord(
+        run_id="r_match",
+        profile_name="default",
+        tab_key="stack",
+        dry_run=True,
+        status=RunStatus.SUCCEEDED,
+        display_command="immich-go stack",
+        started_at="2026-01-01T00:00:00+00:00",
+    )
+    page._last_plan = plan
+    page._last_plan_key = ("r_match", "default")
+    try:
+        assert page.reusable_plan_for(matching) is plan
+        wrong_id = RunRecord(
+            run_id="r_other",
+            profile_name="default",
+            tab_key="stack",
+            dry_run=True,
+            status=RunStatus.SUCCEEDED,
+            display_command="immich-go stack",
+            started_at="2026-01-01T00:00:00+00:00",
+        )
+        assert page.reusable_plan_for(wrong_id) is None
+
+        assert gui.switch_to_section("runs") is True
+        assert gui.stacked_widget.currentIndex() == 5
+        assert gui.switch_to_section("stack") is True
+        assert gui.stacked_widget.currentIndex() == 3
+        assert gui.switch_to_section("nonexistent") is False
+    finally:
+        page._last_plan = None
+        page._last_plan_key = None
+        gui.stacked_widget.setCurrentIndex(prev_tab)
+
+
+def test_terminal_canvas_protocol_and_ansi16_match_rust() -> None:
+    from PySide6.QtGui import QColor
+
+    from gui.widgets.terminal_canvas import _ANSI_16_HEX, _pty_protocol
+
+    proto = _pty_protocol()
+    assert proto.color_kind_indexed == alacritty_pty.COLOR_KIND_INDEXED
+    assert proto.color_kind_rgb == alacritty_pty.COLOR_KIND_RGB
+    assert proto.named_foreground == alacritty_pty.NAMED_FOREGROUND
+    assert proto.named_background == alacritty_pty.NAMED_BACKGROUND
+    assert proto.named_cursor == alacritty_pty.NAMED_CURSOR
+    assert proto.named_dim_base == alacritty_pty.NAMED_DIM_BASE
+    assert proto.named_bright_foreground == alacritty_pty.NAMED_BRIGHT_FOREGROUND
+    assert proto.named_dim_foreground == alacritty_pty.NAMED_DIM_FOREGROUND
+    assert proto.style_bold == alacritty_pty.STYLE_BOLD
+    assert proto.style_dim == alacritty_pty.STYLE_DIM
+    assert proto.style_italic == alacritty_pty.STYLE_ITALIC
+    assert proto.style_underline == alacritty_pty.STYLE_UNDERLINE
+    assert proto.style_double_underline == alacritty_pty.STYLE_DOUBLE_UNDERLINE
+    assert proto.style_undercurl == alacritty_pty.STYLE_UNDERCURL
+    assert proto.style_strikeout == alacritty_pty.STYLE_STRIKEOUT
+    assert proto.style_inverse == alacritty_pty.STYLE_INVERSE
+    assert proto.style_hidden == alacritty_pty.STYLE_HIDDEN
+
+    rust_rgb = list(alacritty_pty.ANSI_16_RGB)
+    py_rgb = [
+        (QColor(h).red(), QColor(h).green(), QColor(h).blue()) for h in _ANSI_16_HEX
+    ]
+    assert py_rgb == rust_rgb

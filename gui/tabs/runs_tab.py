@@ -33,8 +33,8 @@ from core import (
     load_run_history,
     read_run_log,
     reconcile_interrupted_runs,
+    resolve_profile_name,
 )
-from core.profile_manager import active_profile_name
 from gui.widgets import TerminalCanvas
 
 
@@ -347,13 +347,20 @@ class RunsPage(QWidget):
             self._poll_timer.start()
 
     def _effective_profile_name(self, profile_name: str | None = None) -> str:
-        explicit = (profile_name or "").strip()
-        if explicit:
-            return explicit
-        return (
-            getattr(getattr(self.host, "app_config", None), "profile_name", None)
-            or active_profile_name()
+        return resolve_profile_name(
+            profile_name, getattr(self.host, "app_config", None)
         )
+
+    def reusable_plan_for(self, record: RunRecord) -> CommandPlan | None:
+        """Return the cached CommandPlan if it matches *record* cleanly."""
+        if (
+            isinstance(self._last_plan, CommandPlan)
+            and self._last_plan_key == (record.run_id, record.profile_name)
+            and self._last_plan.tab_key == record.tab_key
+            and bool(self._last_plan.dry_run) == bool(record.dry_run)
+        ):
+            return self._last_plan
+        return None
 
     def _finalize_finished_run(
         self, ctrl: RunController, finished_record: RunRecord
@@ -431,7 +438,7 @@ class RunsPage(QWidget):
         self.lbl_banner_title.setText(title)
         self.lbl_banner_sub.setText("  •  ".join(notes))
 
-        can_replay = bool(self._last_plan and self._last_plan.tab_key == record.tab_key)
+        can_replay = self.reusable_plan_for(record) is not None
         self.btn_run_again.setVisible(can_replay or self.host is not None)
         self.btn_open_log.setEnabled(
             bool(record.log_path and Path(record.log_path).is_file())
@@ -696,10 +703,7 @@ class RunsPage(QWidget):
                 "Wait for or cancel the active run before clearing history.",
             )
             return
-        profile = (
-            getattr(getattr(self.host, "app_config", None), "profile_name", None)
-            or active_profile_name()
-        )
+        profile = self._effective_profile_name()
         clear_run_history(profile)
         self._displayed_record = None
         self.completion_banner.setVisible(False)

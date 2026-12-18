@@ -687,3 +687,34 @@ def test_cancel_skips_fallback_kill_when_child_pid_identity_mismatched(
     monkeypatch.setattr("core.run_engine.upsert_run_record", lambda _rec: None)
     ctrl.cancel()
     assert terminated_pids == []
+
+
+def test_extract_secret_env_values_and_sensitive_key_predicate() -> None:
+    from core.binary_manager import is_sensitive_child_env_key, strip_sensitive_env_keys
+    from core.run_engine import extract_secret_env_values, load_alacritty_pty
+
+    assert is_sensitive_child_env_key("GITHUB_TOKEN") is True
+    assert is_sensitive_child_env_key("IMMICH_GO_GUI_API_KEY") is True
+    assert is_sensitive_child_env_key("PATH") is False
+
+    env = {"GITHUB_TOKEN": "tok", "IMMICH_GO_SERVER": "http://localhost:2283"}
+    strip_sensitive_env_keys(env)
+    assert "GITHUB_TOKEN" not in env
+    assert env["IMMICH_GO_SERVER"] == "http://localhost:2283"
+
+    secrets = extract_secret_env_values(
+        {
+            "IMMICH_GO_UPLOAD_FROM_FOLDER_API_KEY": "dummy-placeholder-1",
+            "CUSTOM_TOKEN": "dummy-placeholder-1",
+            "OTHER_SECRET": "dummy-placeholder-2",
+            "EXAMPLE_PASSWORD": "dummy-placeholder-3",
+            "IMMICH_GO_SERVER": "http://127.0.0.1:2283",
+            "EMPTY_KEY": "",
+        }
+    )
+    assert secrets == [
+        "dummy-placeholder-1",
+        "dummy-placeholder-2",
+        "dummy-placeholder-3",
+    ]
+    assert hasattr(load_alacritty_pty(), "PtySession")

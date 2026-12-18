@@ -131,6 +131,8 @@ jobs:
 
       - name: Setup Rust toolchain
         uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
 
       - name: Cache Rust build artifacts
         uses: Swatinem/rust-cache@v2
@@ -203,6 +205,8 @@ jobs:
 
       - name: Setup Rust toolchain
         uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
 
       - name: Cache Rust build artifacts
         uses: Swatinem/rust-cache@v2
@@ -254,6 +258,8 @@ jobs:
 
       - name: Setup Rust toolchain
         uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
 
       - name: Cache Rust build artifacts
         uses: Swatinem/rust-cache@v2
@@ -273,6 +279,12 @@ jobs:
           sudo apt-get install -y libxkbcommon-x11-0 libxcb-cursor0 libegl1 libgl1 \
             libxcb-xinerama0 libxcb-icccm4 libxcb-image0 libxcb-keysyms1 \
             libxcb-render-util0 libxcb-shape0
+
+      - name: Rust Format, Clippy & Tests (alacritty_pty)
+        run: |
+          cargo fmt --manifest-path crates/alacritty_pty/Cargo.toml --check
+          cargo clippy --manifest-path crates/alacritty_pty/Cargo.toml --all-targets -- -D warnings
+          cargo test --manifest-path crates/alacritty_pty/Cargo.toml
 
       - name: ty Type Checker (core)
         run: uv run ty check core/

@@ -223,9 +223,9 @@ def resolve_profile_name(
     """Resolve a non-empty profile name for config path and persistence."""
     from .profile_manager import active_profile_name
 
-    candidate = profile_name
+    candidate = (profile_name or "").strip()
     if not candidate and config is not None:
-        candidate = config.profile_name
+        candidate = (config.profile_name or "").strip()
     if not candidate:
         candidate = active_profile_name()
     return candidate or "default"

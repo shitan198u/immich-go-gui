@@ -15,9 +15,9 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-from .binary_manager import _SENSITIVE_CHILD_ENV_KEYS, scrub_sensitive_env
+from .binary_manager import scrub_sensitive_env, strip_sensitive_env_keys
+from .config_manager import resolve_profile_name
 from .models import CommandPlan, RunRecord, RunStatus
-from .profile_manager import active_profile_name
 from .run_history import (
     delete_run_record,
     process_start_time,
@@ -62,12 +62,33 @@ def prepare_pty_environment(plan_env: dict[str, str] | None = None) -> dict[str,
     for key in _APPIMAGE_LD_MARKERS:
         child_env.pop(key, None)
 
-    for key in _SENSITIVE_CHILD_ENV_KEYS:
-        child_env.pop(key, None)
+    strip_sensitive_env_keys(child_env)
 
     child_env["TERM"] = "xterm-256color"
     child_env["COLORTERM"] = "truecolor"
     return child_env
+
+
+def extract_secret_env_values(env: dict[str, str] | None) -> list[str]:
+    """Return unique non-empty secret values from *env* for transcript redaction."""
+    if not env:
+        return []
+    seen: set[str] = set()
+    values: list[str] = []
+    for key, val in env.items():
+        if not val:
+            continue
+        upper = key.upper()
+        if (
+            "KEY" in upper
+            or "TOKEN" in upper
+            or "SECRET" in upper
+            or "PASSWORD" in upper
+        ):
+            if val not in seen:
+                seen.add(val)
+                values.append(val)
+    return values
 
 
 def redact_secrets(text: str, secret_values: Iterable[str]) -> str:
@@ -95,6 +116,13 @@ def _extract_destination_path(plan: CommandPlan) -> str:
     return ""
 
 
+def load_alacritty_pty() -> Any:
+    """Lazily import and return the compiled ``alacritty_pty`` extension module."""
+    import importlib
+
+    return importlib.import_module("alacritty_pty")
+
+
 def _default_session_factory(
     *,
     argv: list[str],
@@ -104,9 +132,7 @@ def _default_session_factory(
     rows: int,
     scrollback: int,
 ) -> Any:
-    import importlib
-
-    pty_mod = importlib.import_module("alacritty_pty")
+    pty_mod = load_alacritty_pty()
     session_cls = getattr(pty_mod, "PtySession")
     return session_cls.spawn(
         argv=argv,
@@ -256,19 +282,14 @@ class RunController:
         resolved_bin = _resolve_binary(plan.binary_path)
         argv = [resolved_bin, *plan.argv]
         child_env = prepare_pty_environment(plan.env)
-        secret_values = [
-            v
-            for k, v in plan.env.items()
-            if v
-            and ("KEY" in k.upper() or "TOKEN" in k.upper() or "SECRET" in k.upper())
-        ]
+        secret_values = extract_secret_env_values(plan.env)
 
         safe_cwd = working_dir
         if not safe_cwd:
             home = Path.home()
             safe_cwd = str(home) if home.is_dir() else os.getcwd()
 
-        target_profile = (profile_name or "").strip() or active_profile_name()
+        target_profile = resolve_profile_name(profile_name)
         run_id = uuid.uuid4().hex[:10]
         display_cmd = (
             " ".join(plan.display_argv)

@@ -1571,6 +1571,8 @@ fn alacritty_pty(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add("STYLE_INVERSE", STYLE_INVERSE)?;
     m.add("STYLE_HIDDEN", STYLE_HIDDEN)?;
     m.add("STYLE_WIDE", STYLE_WIDE)?;
+    let ansi16: Vec<(u8, u8, u8)> = ANSI_16_RGB.iter().map(|c| (c.r, c.g, c.b)).collect();
+    m.add("ANSI_16_RGB", ansi16)?;
     Ok(())
 }
 

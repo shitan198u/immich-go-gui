@@ -639,6 +639,27 @@ class LayoutMixin:
         if hasattr(self, "btn_run") and hasattr(self, "update_status"):
             self.update_status()
 
+    _SECTION_ROUTES: ClassVar[dict[str, tuple[int, str, str]]] = {
+        "configuration": (0, "configuration", "btn_config"),
+        "upload": (1, "upload \u00b7 from-folder", "btn_upload"),
+        "archive": (2, "archive \u00b7 from-folder", "btn_archive"),
+        "stack": (3, "stack", "btn_stack"),
+        "monitor": (4, "monitor", "btn_monitor"),
+        "runs": (5, "runs", "btn_runs"),
+    }
+
+    def switch_to_section(self, section: str) -> bool:
+        """Navigate to a named sidebar section via ``switch_tab``."""
+        route = self._SECTION_ROUTES.get(section)
+        if route is None or not hasattr(self, "switch_tab"):
+            return False
+        index, crumb, btn_attr = route
+        btn = getattr(self, btn_attr, None)
+        if btn is None:
+            return False
+        self.switch_tab(index, crumb, btn)
+        return True
+
     def switch_tab(self, index, crumb, btn):
         self.stacked_widget.setCurrentIndex(index)
         if index == 1 and hasattr(self, "upload_tabs"):

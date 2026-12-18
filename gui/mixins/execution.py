@@ -2,7 +2,7 @@ import os
 import sys
 from pathlib import Path
 
-from PySide6.QtWidgets import QApplication, QMessageBox, QSystemTrayIcon
+from PySide6.QtWidgets import QApplication, QMessageBox
 
 from core import (
     CommandPlan,
@@ -12,8 +12,8 @@ from core import (
     build_plan_from_state,
     get_binary_path,
     load_binary_metadata,
+    resolve_profile_name,
 )
-from core.profile_manager import active_profile_name
 
 
 class ExecutionMixin:
@@ -111,10 +111,7 @@ class ExecutionMixin:
             if runs_page is not None and hasattr(runs_page, "terminal_canvas")
             else (100, 30)
         )
-        profile_name = (
-            getattr(getattr(self, "app_config", None), "profile_name", None)
-            or active_profile_name()
-        )
+        profile_name = resolve_profile_name(config=getattr(self, "app_config", None))
 
         try:
             controller = RunController.start(
@@ -139,7 +136,9 @@ class ExecutionMixin:
 
         if runs_page is not None and hasattr(runs_page, "attach_controller"):
             runs_page.attach_controller(controller, plan)
-            if hasattr(self, "switch_tab") and hasattr(self, "btn_runs"):
+            if hasattr(self, "switch_to_section"):
+                self.switch_to_section("runs")
+            elif hasattr(self, "switch_tab") and hasattr(self, "btn_runs"):
                 self.switch_tab(5, "runs", self.btn_runs)
         self.update_status()
 
@@ -160,21 +159,12 @@ class ExecutionMixin:
             return
 
         tray = getattr(self, "tray_manager", None)
-        if (
-            tray is not None
-            and not self.isVisible()
-            and getattr(tray, "tray_available", False)
-        ):
-            icon = (
-                QSystemTrayIcon.MessageIcon.Information
-                if record.status == RunStatus.SUCCEEDED
-                else QSystemTrayIcon.MessageIcon.Warning
-            )
-            tray._tray.showMessage(
+        if tray is not None and not self.isVisible():
+            tray.notify(
                 "Immich-Go GUI",
                 f"{record.tab_key} run finished ({record.status.value}).",
-                icon,
-                4000,
+                warning=record.status != RunStatus.SUCCEEDED,
+                duration_ms=4000,
             )
 
     def _on_run_again_requested(self, record: RunRecord) -> None:
@@ -187,15 +177,13 @@ class ExecutionMixin:
             return
 
         runs_page = getattr(self, "runs_page", None)
-        last_plan = getattr(runs_page, "_last_plan", None) if runs_page else None
-        last_key = getattr(runs_page, "_last_plan_key", None) if runs_page else None
-        if (
-            isinstance(last_plan, CommandPlan)
-            and last_key == (record.run_id, record.profile_name)
-            and last_plan.tab_key == record.tab_key
-            and bool(last_plan.dry_run) == bool(record.dry_run)
-        ):
-            self.run_command(last_plan)
+        reusable = (
+            runs_page.reusable_plan_for(record)
+            if runs_page is not None and hasattr(runs_page, "reusable_plan_for")
+            else None
+        )
+        if reusable is not None:
+            self.run_command(reusable)
             return
 
         if record.tab_key and self._navigate_to_tab_key(record.tab_key):
@@ -203,7 +191,9 @@ class ExecutionMixin:
 
     def _navigate_to_tab_key(self, tab_key: str) -> bool:
         if tab_key.startswith("upload-") and hasattr(self, "upload_tabs"):
-            if hasattr(self, "switch_tab") and hasattr(self, "btn_upload"):
+            if hasattr(self, "switch_to_section"):
+                self.switch_to_section("upload")
+            elif hasattr(self, "switch_tab") and hasattr(self, "btn_upload"):
                 self.switch_tab(1, "upload", self.btn_upload)
             for idx in range(self.upload_tabs.count()):
                 if self._get_active_tab_key() == tab_key:
@@ -212,7 +202,9 @@ class ExecutionMixin:
                 if self._get_active_tab_key() == tab_key:
                     return True
         elif tab_key.startswith("archive-") and hasattr(self, "archive_tabs"):
-            if hasattr(self, "switch_tab") and hasattr(self, "btn_archive"):
+            if hasattr(self, "switch_to_section"):
+                self.switch_to_section("archive")
+            elif hasattr(self, "switch_tab") and hasattr(self, "btn_archive"):
                 self.switch_tab(2, "archive", self.btn_archive)
             for idx in range(self.archive_tabs.count()):
                 if self._get_active_tab_key() == tab_key:
@@ -220,11 +212,10 @@ class ExecutionMixin:
                 self.archive_tabs.setCurrentIndex(idx)
                 if self._get_active_tab_key() == tab_key:
                     return True
-        elif (
-            tab_key == "stack"
-            and hasattr(self, "switch_tab")
-            and hasattr(self, "btn_stack")
-        ):
-            self.switch_tab(3, "stack", self.btn_stack)
-            return True
+        elif tab_key == "stack":
+            if hasattr(self, "switch_to_section"):
+                return self.switch_to_section("stack")
+            if hasattr(self, "switch_tab") and hasattr(self, "btn_stack"):
+                self.switch_tab(3, "stack", self.btn_stack)
+                return True
         return False
