@@ -19,7 +19,6 @@ from core.command_builder import (
 )
 from core.flag_registry import REGISTRY
 from core.network import normalize_server_url
-from core.process_tracker import create_lock, is_lock_active
 from core.validation import (
     clean_date_range,
     expand_source_paths,
@@ -387,27 +386,6 @@ def test_show_cli_compatibility_dialog(gui):
         assert mock_info.called
         title = mock_info.call_args[0][1]
         assert "CLI Compatibility" in title
-
-
-def test_stale_lock_detection_with_pid_and_heartbeat(tmp_path, monkeypatch):
-    monkeypatch.setenv("IMMICH_GO_GUI_CONFIG", str(tmp_path / "config.toml"))
-    from core.process_tracker import (
-        release_lock,
-        update_lock,
-    )
-
-    l_path = create_lock("upload-folder", "upload", "./immich-go")
-    assert is_lock_active(l_path) is True
-
-    # Record dead PID (999999)
-    update_lock(l_path, shell_pid=999999, started_at="2020-01-01T00:00:00+00:00")
-    assert is_lock_active(l_path) is False
-
-    # Record current process PID
-    update_lock(l_path, shell_pid=os.getpid())
-    assert is_lock_active(l_path) is True
-
-    release_lock(l_path)
 
 
 def test_default_true_boolean_emission():

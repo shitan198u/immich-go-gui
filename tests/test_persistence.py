@@ -220,7 +220,6 @@ def test_close_event_server_dirty_calls_save_server_details(gui, monkeypatch):
         "save_configuration",
         lambda show_popup=True: calls.__setitem__("config", calls["config"] + 1),
     )
-    monkeypatch.setattr("gui.main_window.scan_locks", list)
     gui._mark_configuration_clean()
     gui._mark_server_details_clean()
     gui.inputs["config"]["server"].setText("http://changed:2283")

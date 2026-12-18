@@ -76,9 +76,6 @@ def test_runs_page_displays_history_and_completion_banner(gui, qapp) -> None:
 
 def test_close_event_prompts_on_active_manual_run(gui, monkeypatch) -> None:
     cancelled_calls: list[bool] = []
-    monkeypatch.setattr("gui.main_window.scan_locks", list)
-    monkeypatch.setattr(gui, "active_lock_paths", set())
-    monkeypatch.setattr(gui, "active_lock_path", None)
     monkeypatch.setattr(gui, "has_active_manual_run", lambda: True)
     monkeypatch.setattr(
         gui, "_cancel_active_manual_run", lambda: cancelled_calls.append(True)
@@ -182,7 +179,8 @@ def test_execution_launches_in_runs_page_and_resets_on_finish(
     assert gui.stacked_widget.currentIndex() == 5
     gui.runs_page._on_poll_controller()
     qapp.processEvents()
-    assert gui.running_process is False
+    assert gui.has_active_manual_run() is False
+    assert gui.lbl_running_warning.isHidden() is True
     assert gui.btn_runs.text() == "Runs"
 
 
@@ -210,9 +208,6 @@ def test_runs_page_has_opaque_styled_background(gui, qapp) -> None:
 
 def test_close_event_defers_cancel_until_save_prompt_accepted(gui, monkeypatch) -> None:
     cancelled_calls: list[bool] = []
-    monkeypatch.setattr("gui.main_window.scan_locks", list)
-    monkeypatch.setattr(gui, "active_lock_paths", set())
-    monkeypatch.setattr(gui, "active_lock_path", None)
     monkeypatch.setattr(gui, "has_active_manual_run", lambda: True)
     monkeypatch.setattr(
         gui, "_cancel_active_manual_run", lambda: cancelled_calls.append(True)
@@ -283,3 +278,156 @@ def test_run_again_reuses_plan_only_for_matching_run_id(gui, monkeypatch) -> Non
 
     gui._on_run_again_requested(rec_a)
     assert replayed == [plan_a]
+
+
+def test_cancel_active_run_retries_persistence_without_wedging(
+    gui, qapp, monkeypatch
+) -> None:
+    import time
+
+    from core.run_engine import RunController
+
+    session = alacritty_pty.PtySession.new_virtual(cols=80, rows=10, scrollback=100)
+    session.feed_bytes(b"Running...\r\n")
+
+    class _CancellableSession:
+        def __init__(self) -> None:
+            self.running = True
+
+        def __getattr__(self, name: str):
+            return getattr(session, name)
+
+        def process_id(self):
+            return None
+
+        def terminate(self, _grace_ms: int = 1500) -> None:
+            self.running = False
+
+        def is_running(self) -> bool:
+            return self.running
+
+        def poll_exit(self) -> int | None:
+            return None if self.running else -15
+
+    record = RunRecord(
+        run_id="cancel_retry_1",
+        profile_name=gui.app_config.profile_name,
+        tab_key="stack",
+        dry_run=True,
+        status=RunStatus.RUNNING,
+        display_command="immich-go --dry-run stack",
+        started_at="2026-01-01T00:00:00+00:00",
+    )
+    plan = CommandPlan(
+        argv=["--dry-run", "stack"],
+        env={},
+        display_argv=["immich-go", "--dry-run", "stack"],
+        tab_key="stack",
+        dry_run=True,
+        binary_path="./immich-go",
+    )
+    ctrl = RunController(
+        record=record,
+        session=_CancellableSession(),
+        secret_values=[],
+        monotonic_start=time.monotonic(),
+    )
+
+    fail_next = {"flag": True}
+    orig_save = save_run_log
+
+    def flaky_save(run_id: str, content: str, profile_name: str | None = None):
+        if fail_next["flag"]:
+            fail_next["flag"] = False
+            raise OSError("disk temporarily busy")
+        return orig_save(run_id, content, profile_name=profile_name)
+
+    monkeypatch.setattr("core.run_engine.save_run_log", flaky_save)
+
+    emitted: list[RunRecord] = []
+    gui.runs_page.runFinished.connect(emitted.append)
+    try:
+        gui.runs_page.attach_controller(ctrl, plan)
+        assert gui.runs_page._poll_timer.isActive()
+
+        gui.runs_page.cancel_active_run()
+        assert gui.runs_page._poll_timer.isActive()
+        assert not gui.runs_page.btn_cancel_run.isEnabled()
+        assert not gui.runs_page.btn_quit_tui.isEnabled()
+        assert gui.runs_page.has_active_run()
+        assert emitted == []
+
+        gui.runs_page._on_poll_controller()
+        qapp.processEvents()
+        assert not gui.runs_page._poll_timer.isActive()
+        assert not gui.runs_page.has_active_run()
+        assert len(emitted) == 1
+        assert emitted[0].status == RunStatus.CANCELLED
+        assert emitted[0].run_id == "cancel_retry_1"
+
+        # Repeated poll ticks must not duplicate runFinished emissions
+        gui.runs_page._on_poll_controller()
+        assert len(emitted) == 1
+    finally:
+        gui.runs_page.runFinished.disconnect(emitted.append)
+        gui.runs_page._poll_timer.stop()
+        gui.runs_page._controller = None
+
+
+def test_profile_switch_reconciles_runs_and_guards_active_run(
+    gui, qapp, monkeypatch
+) -> None:
+    import os
+
+    from core.profile_manager import active_profile_name, create_profile
+    from core.run_history import load_run_history
+
+    create_profile("work")
+    dead = RunRecord(
+        run_id="work_dead",
+        profile_name="work",
+        tab_key="stack",
+        dry_run=True,
+        status=RunStatus.RUNNING,
+        display_command="immich-go stack",
+        started_at="2026-01-01T00:00:00+00:00",
+        owner_pid=9999999,
+    )
+    live = RunRecord(
+        run_id="work_live",
+        profile_name="work",
+        tab_key="stack",
+        dry_run=True,
+        status=RunStatus.RUNNING,
+        display_command="immich-go stack",
+        started_at="2026-01-01T00:01:00+00:00",
+        owner_pid=os.getpid(),
+    )
+    upsert_run_record(dead)
+    upsert_run_record(live)
+
+    notices: list[str] = []
+    monkeypatch.setattr(
+        QMessageBox,
+        "information",
+        lambda _parent, _title, text: notices.append(text),
+    )
+
+    # 1. Switching while active run exists is blocked
+    monkeypatch.setattr(gui, "has_active_manual_run", lambda: True)
+    gui.switch_profile("work")
+    assert len(notices) == 1
+    assert active_profile_name() == "default"
+
+    # 2. Once run finishes, switching works and reconciles stale records in target profile
+    monkeypatch.setattr(gui, "has_active_manual_run", lambda: False)
+    monkeypatch.setattr(gui, "has_unsaved_changes", lambda: False)
+    monkeypatch.setattr(gui, "has_unsaved_server_details", lambda: False)
+    gui.switch_profile("work")
+    qapp.processEvents()
+
+    assert active_profile_name() == "work"
+    reloaded = {r.run_id: r for r in load_run_history("work")}
+    assert reloaded["work_dead"].status == RunStatus.INTERRUPTED
+    assert reloaded["work_live"].status == RunStatus.RUNNING
+    assert gui.runs_page.history_list.count() == 2

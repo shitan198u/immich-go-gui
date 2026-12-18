@@ -132,7 +132,6 @@ class ExecutionMixin:
             self.btn_dry_run.setEnabled(True)
             return
 
-        self.running_process = True
         self._set_runs_nav_live(True)
         self.btn_run.setEnabled(False)
         self.btn_dry_run.setEnabled(False)
@@ -144,7 +143,6 @@ class ExecutionMixin:
         self.update_status()
 
     def _on_manual_run_finished(self, record: RunRecord) -> None:
-        self.running_process = False
         self._set_runs_nav_live(False)
         self.update_status()
 

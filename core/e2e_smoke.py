@@ -60,7 +60,7 @@ def create_sample_png(dest_dir: Path, filename: str = "e2e_sample.png") -> Path:
     return target
 
 
-def execute_plan_via_launcher_env(
+def execute_plan_via_pty_env(
     plan: CommandPlan,
     timeout: float = 120.0,
 ) -> tuple[int, str, str]:
@@ -168,7 +168,7 @@ def _run_checked_scenario(
     if api_key and any(api_key in part for part in masked_parts):
         raise RuntimeError(f"E2E scenario '{name}' leaked API key in masked command")
 
-    code, stdout, stderr = execute_plan_via_launcher_env(plan)
+    code, stdout, stderr = execute_plan_via_pty_env(plan)
     if code != 0:
         raise RuntimeError(
             f"E2E scenario '{name}' failed with exit code {code}\n"

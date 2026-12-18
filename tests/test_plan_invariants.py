@@ -81,7 +81,7 @@ def test_plan_argv_excludes_binary_path(tab_key, tmp_path):
     """argv must contain only the subcommand + flags + positionals.
 
     The binary path is prepended only in display_argv, never in the argv that
-    is passed to the terminal launcher (which receives the binary separately).
+    is passed to the embedded PTY run controller (which receives the binary separately).
     """
     plan = build_plan_from_state(
         tab_key=tab_key,

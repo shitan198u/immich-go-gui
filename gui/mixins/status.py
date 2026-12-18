@@ -3,7 +3,6 @@ from core import (
     SERVERLESS_TABS,
     ValidationResult,
     collect_safety_warnings,
-    is_lock_active,
     normalize_server_url,
     validate_state,
     validate_state_light,
@@ -63,16 +62,8 @@ class StatusMixin:
         self._do_update_status()
 
     def _do_update_status(self):
-        active_paths = getattr(self, "active_lock_paths", set())
-        if not active_paths and getattr(self, "active_lock_path", None):
-            active_paths = {self.active_lock_path}
-        has_manual_run = bool(
+        is_running = bool(
             hasattr(self, "has_active_manual_run") and self.has_active_manual_run()
-        )
-        is_running = (
-            has_manual_run
-            or any(is_lock_active(p) for p in active_paths)
-            or (getattr(self, "running_process", False) is True)
         )
         validation = self.validate_inputs_light()
         active_tab = self._get_active_tab_key()

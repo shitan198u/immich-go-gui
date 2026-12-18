@@ -180,7 +180,8 @@ def run_terminal_smoke_test(timeout_seconds: float = 20.0) -> int:
         if sys.platform.startswith("win"):
             helper = temp_dir / "helper.bat"
             helper.write_text(f"@echo {token}\r\n@exit /b 0\r\n", encoding="utf-8")
-            full_cmd = ["cmd.exe", "/c", str(helper)]
+            binary_path = "cmd.exe"
+            argv = ["/c", str(helper)]
         else:
             helper = temp_dir / "helper.sh"
             helper.write_text(
@@ -188,26 +189,17 @@ def run_terminal_smoke_test(timeout_seconds: float = 20.0) -> int:
                 encoding="utf-8",
             )
             helper.chmod(0o755)
-            full_cmd = [str(helper)]
+            binary_path = "/bin/sh"
+            argv = [str(helper)]
 
-        plan = CommandPlan(
-            argv=full_cmd[1:] or ["--smoke"],
-            env={},
-            display_argv=full_cmd,
-            tab_key="upload-folder",
-            dry_run=True,
-            binary_path=full_cmd[0],
-        )
-        # Note: pass empty options for helper script while keeping CommandPlan valid
-        plan.argv = []
         controller = RunController.start(
             CommandPlan(
-                argv=full_cmd[1:] if len(full_cmd) > 1 else [str(helper)],
+                argv=argv,
                 env={},
-                display_argv=full_cmd,
+                display_argv=[binary_path, *argv],
                 tab_key="upload-folder",
                 dry_run=True,
-                binary_path=full_cmd[0] if len(full_cmd) > 1 else "/bin/sh",
+                binary_path=binary_path,
             ),
             cols=80,
             rows=20,

@@ -20,10 +20,6 @@ from core.config_manager import (
 )
 from core.logging_config import setup_logging
 from core.models import AppConfig
-from core.process_tracker import (
-    cleanup_stale_locks,
-    scan_locks,
-)
 from core.profile_manager import active_profile_name
 from core.run_history import reconcile_interrupted_runs
 from gui.browse_dialogs import BrowseDialogsMixin
@@ -159,11 +155,6 @@ class ImmichGoGUI(
 
         SecretStore.migrate_from_qsettings(self.settings)
 
-        self._cleanup_timer = QTimer(self)
-        self._cleanup_timer.timeout.connect(self._run_periodic_temp_cleanup)
-        self._cleanup_timer.start(6 * 3600 * 1000)  # 6 hours
-        QTimer.singleShot(50, self._run_deferred_startup_cleanup)
-
         self._status_debounce = QTimer(self)
         self._status_debounce.setSingleShot(True)
         self._status_debounce.setInterval(150)
@@ -255,13 +246,6 @@ class ImmichGoGUI(
                     "(GNOME Keyring, KWallet) for secure storage.",
                 )
 
-        active_locks = scan_locks()
-        self.active_lock_paths = {lock.lock_path for lock in active_locks}
-        self.active_lock_path = active_locks[0].lock_path if active_locks else None
-        self.running_process = bool(self.active_lock_paths)
-        if self.active_lock_path:
-            self._start_process_timer()
-
         self.stacked_widget.currentChanged.connect(self._on_main_tab_changed)
 
         for tab_key in self.inputs.materialized_keys():
@@ -301,14 +285,6 @@ class ImmichGoGUI(
         self.launch_on_startup_check.toggled.connect(self._set_launch_on_startup)
         if hasattr(self, "_connect_monitor_widget_signals"):
             self._connect_monitor_widget_signals()
-
-    def _run_periodic_temp_cleanup(self) -> None:
-        cleanup_stale_locks()
-
-    def _run_deferred_startup_cleanup(self) -> None:
-        if getattr(self, "_is_closing", False):
-            return
-        cleanup_stale_locks()
 
     def _on_monitor_enabled_toggled(self, enabled: bool) -> None:
         self.set_monitor_enabled(enabled)
@@ -408,28 +384,6 @@ class ImmichGoGUI(
         )
         return build_environment(tab_key, server, api_key, from_server, from_api_key)
 
-    def _start_process_timer(self):
-        if not hasattr(self, "check_process_timer"):
-            self.check_process_timer = QTimer(self)
-            self.check_process_timer.timeout.connect(self._check_lock_file)
-        if not self.check_process_timer.isActive():
-            self.check_process_timer.start(1000)
-
-    def _check_lock_file(self):
-        active_locks = scan_locks()
-        self.active_lock_paths = {lock.lock_path for lock in active_locks}
-        self.active_lock_path = active_locks[0].lock_path if active_locks else None
-
-        if not self.active_lock_paths:
-            if hasattr(self, "check_process_timer"):
-                self.check_process_timer.stop()
-            self.running_process = False
-            self.update_status()
-            return
-
-        self.running_process = True
-        self.update_status()
-
     def closeEvent(self, event):
         if getattr(self, "_force_close", False):
             self._is_closing = True
@@ -480,20 +434,6 @@ class ImmichGoGUI(
             cancel_manual_on_close = True
         elif hasattr(self, "tray_manager") and self.tray_manager.handle_close(event):
             return
-
-        active_locks = scan_locks()
-        active_paths = getattr(self, "active_lock_paths", set())
-        if active_locks or active_paths:
-            reply = QMessageBox.question(
-                self,
-                "Running Command Detected",
-                "A background lock appears active.\n\nClose the GUI anyway?",
-                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
-                QMessageBox.StandardButton.No,
-            )
-            if reply != QMessageBox.StandardButton.Yes:
-                event.ignore()
-                return
 
         reply = self._prompt_save_pending_configuration("closing")
         if reply == QMessageBox.StandardButton.Cancel:
