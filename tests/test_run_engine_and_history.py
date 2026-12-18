@@ -319,3 +319,57 @@ def test_reconcile_skips_live_owner_pid_and_rebase_updates_renamed_profile(
     assert rebased["live_other"].profile_name == "beta"
     assert "beta" in rebased["live_other"].log_path
     assert Path(rebased["live_other"].log_path).is_file()
+
+
+def test_read_paths_do_not_create_runs_directory(tmp_path: Path, monkeypatch) -> None:
+    from core.run_history import history_file_path, profile_runs_dir
+
+    monkeypatch.setenv("IMMICH_GO_GUI_CONFIG", str(tmp_path / "config.toml"))
+
+    runs_dir = profile_runs_dir("ghost")
+    assert not runs_dir.exists()
+    assert not history_file_path("ghost").exists()
+
+    assert load_run_history("ghost") == []
+    assert (
+        read_run_log(
+            RunRecord(
+                run_id="r0",
+                profile_name="ghost",
+                tab_key="stack",
+                dry_run=True,
+                status=RunStatus.SUCCEEDED,
+                display_command="immich-go stack",
+                started_at="2026-01-01T00:00:00+00:00",
+            )
+        )
+        == ""
+    )
+    assert reconcile_interrupted_runs("ghost") == 0
+    rebase_run_history_profile("ghost", "ghost_new")
+    assert delete_run_record("r0", "ghost") is False
+    assert clear_run_history("ghost") == 0
+
+    assert not runs_dir.exists()
+    assert not profile_runs_dir("ghost_new").exists()
+
+    log_path = save_run_log("r1", "line 1", profile_name="ghost")
+    assert runs_dir.is_dir()
+    assert log_path.is_file()
+    upsert_run_record(
+        RunRecord(
+            run_id="r1",
+            profile_name="ghost",
+            tab_key="stack",
+            dry_run=True,
+            status=RunStatus.SUCCEEDED,
+            display_command="immich-go stack",
+            started_at="2026-01-01T00:00:00+00:00",
+            log_path=str(log_path),
+        )
+    )
+    hist_path = history_file_path("ghost")
+    assert hist_path.is_file()
+    if not sys.platform.startswith("win"):
+        assert (log_path.stat().st_mode & 0o777) == 0o600
+        assert (hist_path.stat().st_mode & 0o777) == 0o600

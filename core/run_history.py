@@ -24,9 +24,14 @@ DEFAULT_HISTORY_LIMIT = 50
 
 
 def profile_runs_dir(profile_name: str | None = None) -> Path:
-    """Return the per-profile runs storage directory (creating it if absent)."""
+    """Return the per-profile runs storage directory (pure path helper)."""
     target = (profile_name or "").strip() or active_profile_name()
-    runs_dir = profile_dir(target) / "runs"
+    return profile_dir(target) / "runs"
+
+
+def ensure_profile_runs_dir(profile_name: str | None = None) -> Path:
+    """Ensure and return the per-profile runs storage directory."""
+    runs_dir = profile_runs_dir(profile_name)
     runs_dir.mkdir(parents=True, exist_ok=True)
     return runs_dir
 
@@ -102,6 +107,7 @@ def _dict_to_record(raw: dict) -> RunRecord | None:
 def _save_history_list(
     records: list[RunRecord], profile_name: str | None = None
 ) -> None:
+    ensure_profile_runs_dir(profile_name)
     path = history_file_path(profile_name)
     payload = {"schema_version": 1, "runs": [_record_to_dict(r) for r in records]}
     _atomic_write_text(path, tomli_w.dumps(payload), mode=0o600)
@@ -152,7 +158,7 @@ def save_run_log(
 ) -> Path:
     """Atomically save a secret-free run log under the profile's runs directory."""
     safe_id = "".join(ch for ch in run_id if ch.isalnum() or ch in ("-", "_")) or "run"
-    log_path = profile_runs_dir(profile_name) / f"{safe_id}.log"
+    log_path = ensure_profile_runs_dir(profile_name) / f"{safe_id}.log"
     text = content.rstrip("\r\n") + ("\n" if content else "")
     _atomic_write_text(log_path, text, mode=0o600)
     return log_path
@@ -191,7 +197,8 @@ def clear_run_history(profile_name: str | None = None) -> int:
     records = load_run_history(target_profile)
     for item in records:
         _remove_log_file(item.log_path)
-    _save_history_list([], target_profile)
+    if records or history_file_path(target_profile).is_file():
+        _save_history_list([], target_profile)
     return len(records)
 
 
