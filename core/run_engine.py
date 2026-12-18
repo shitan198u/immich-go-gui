@@ -191,7 +191,8 @@ class RunController:
         secret_values = [
             v
             for k, v in plan.env.items()
-            if v and ("KEY" in k.upper() or "TOKEN" in k.upper() or "SECRET" in k.upper())
+            if v
+            and ("KEY" in k.upper() or "TOKEN" in k.upper() or "SECRET" in k.upper())
         ]
 
         safe_cwd = working_dir
@@ -278,9 +279,7 @@ class RunController:
         if not raw_log.strip() and self._last_alt_frame.strip():
             raw_log = self._last_alt_frame
         elif (
-            self._last_alt_frame.strip()
-            and self.cancelled
-            and self._last_alt_frame.strip() not in raw_log
+            self._last_alt_frame.strip() and self._last_alt_frame.strip() not in raw_log
         ):
             raw_log = (
                 f"{raw_log.rstrip()}\n\n--- Last TUI screen ---\n{self._last_alt_frame}"
@@ -337,6 +336,9 @@ class RunController:
         self.session.resize(max(1, int(cols)), max(1, int(rows)))
 
     def set_theme_colors(
-        self, fg: tuple[int, int, int], bg: tuple[int, int, int], cursor: tuple[int, int, int]
+        self,
+        fg: tuple[int, int, int],
+        bg: tuple[int, int, int],
+        cursor: tuple[int, int, int],
     ) -> None:
         self.session.set_theme_colors(fg, bg, cursor)

@@ -99,7 +99,8 @@ write_isolated_gui_profile() {
   mkdir -p -m 700 "$app_cfg" "$prof_dir"
 
   cat >"$app_cfg/profiles.toml" <<'EOF'
-active = "dev-test"
+schema_version = 1
+active_profile = "dev-test"
 
 [[profiles]]
 name = "dev-test"

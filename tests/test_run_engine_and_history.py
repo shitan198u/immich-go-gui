@@ -45,7 +45,9 @@ def test_run_controller_executes_real_pty_and_persists_redacted_log(
     secret = "super-secret-api-key-987"
     if sys.platform.startswith("win"):
         script = tmp_path / "emit.bat"
-        script.write_text(f"@echo hello %IMMICH_GO_UPLOAD_API_KEY%\r\n", encoding="utf-8")
+        script.write_text(
+            "@echo hello %IMMICH_GO_UPLOAD_API_KEY%\r\n", encoding="utf-8"
+        )
         bin_path = "cmd.exe"
         argv = ["/c", str(script)]
     else:
@@ -161,3 +163,46 @@ def test_legacy_preferred_terminal_config_is_safely_ignored(
     cfg = load_config(path=cfg_path)
     assert cfg.theme_mode == "dark"
     assert not hasattr(cfg, "preferred_terminal")
+
+
+def test_poll_preserves_alt_screen_on_normal_exit(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.setenv("IMMICH_GO_GUI_CONFIG", str(tmp_path / "config.toml"))
+    session = alacritty_pty.PtySession.new_virtual(cols=80, rows=12, scrollback=100)
+    record = RunRecord(
+        run_id="alt_norm_1",
+        profile_name="default",
+        tab_key="upload-folder",
+        dry_run=False,
+        status=RunStatus.RUNNING,
+        display_command="immich-go upload from-folder /tmp",
+        started_at="2026-01-01T00:00:00+00:00",
+    )
+
+    state: dict[str, int | None] = {"exit": None}
+
+    class _SessionProxy:
+        def __getattr__(self, name: str):
+            return getattr(session, name)
+
+        def poll_exit(self) -> int | None:
+            return state["exit"]
+
+    ctrl = RunController(
+        record=record,
+        session=_SessionProxy(),
+        secret_values=[],
+        monotonic_start=time.monotonic(),
+    )
+
+    # First poll sees Bubbletea alt-screen frame before child exits
+    session.feed_bytes(b"\x1b[?1049h\x1b[2J\x1b[HUpload completed summary")
+    assert ctrl.poll() is None
+
+    # Child leaves alt-screen and prints final report before exiting cleanly
+    session.feed_bytes(b"\x1b[?1049lAsset Tracking Report")
+    state["exit"] = 0
+    done = ctrl.poll()
+    assert done is not None and done.status == RunStatus.SUCCEEDED
+    saved = read_run_log(done)
+    assert "Asset Tracking Report" in saved
+    assert "Upload completed summary" in saved

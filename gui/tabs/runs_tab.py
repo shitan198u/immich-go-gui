@@ -38,7 +38,7 @@ from gui.widgets import TerminalCanvas
 
 
 def _format_duration(seconds: float) -> str:
-    total = max(0, int(round(seconds)))
+    total = max(0, round(seconds))
     mins, secs = divmod(total, 60)
     hours, mins = divmod(mins, 60)
     if hours:
@@ -204,7 +204,9 @@ class RunsPage(QWidget):
         find_lay.addWidget(self.btn_find_next)
 
         self.btn_find_close = QPushButton("Close")
-        self.btn_find_close.clicked.connect(lambda: self.btn_find_toggle.setChecked(False))
+        self.btn_find_close.clicked.connect(
+            lambda: self.btn_find_toggle.setChecked(False)
+        )
         find_lay.addWidget(self.btn_find_close)
         root.addWidget(self.find_bar)
 
@@ -268,39 +270,45 @@ class RunsPage(QWidget):
         # Right-hand Run History Panel
         self.history_panel = QFrame()
         self.history_panel.setObjectName("Card")
-        self.history_panel.setMinimumWidth(240)
-        self.history_panel.setMaximumWidth(360)
+        self.history_panel.setMinimumWidth(220)
+        self.history_panel.setMaximumWidth(270)
         hist_lay = QVBoxLayout(self.history_panel)
         hist_lay.setContentsMargins(12, 12, 12, 12)
         hist_lay.setSpacing(8)
 
-        hist_hdr = QHBoxLayout()
-        hist_hdr.setContentsMargins(0, 0, 0, 0)
         lbl_hist = QLabel("RUN HISTORY")
         lbl_hist.setObjectName("CardTitle")
-        hist_hdr.addWidget(lbl_hist)
-        hist_hdr.addStretch()
+        hist_lay.addWidget(lbl_hist)
+
+        self.history_list = QListWidget()
+        self.history_list.setObjectName("WatchedFolderList")
+        self.history_list.setWordWrap(True)
+        self.history_list.setHorizontalScrollBarPolicy(
+            Qt.ScrollBarPolicy.ScrollBarAlwaysOff
+        )
+        self.history_list.currentItemChanged.connect(self._on_history_selection_changed)
+        hist_lay.addWidget(self.history_list, 1)
+
+        hist_actions = QHBoxLayout()
+        hist_actions.setContentsMargins(0, 0, 0, 0)
+        hist_actions.setSpacing(8)
 
         self.btn_delete_run = QPushButton("Delete")
         self.btn_delete_run.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_delete_run.setEnabled(False)
         self.btn_delete_run.clicked.connect(self._on_delete_selected_history)
-        hist_hdr.addWidget(self.btn_delete_run)
+        hist_actions.addWidget(self.btn_delete_run, 1)
 
         self.btn_clear_history = QPushButton("Clear")
         self.btn_clear_history.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_clear_history.clicked.connect(self._on_clear_history)
-        hist_hdr.addWidget(self.btn_clear_history)
-        hist_lay.addLayout(hist_hdr)
-
-        self.history_list = QListWidget()
-        self.history_list.setObjectName("WatchedFolderList")
-        self.history_list.currentItemChanged.connect(self._on_history_selection_changed)
-        hist_lay.addWidget(self.history_list, 1)
+        hist_actions.addWidget(self.btn_clear_history, 1)
+        hist_lay.addLayout(hist_actions)
 
         self.splitter.addWidget(self.history_panel)
-        self.splitter.setStretchFactor(0, 3)
+        self.splitter.setStretchFactor(0, 4)
         self.splitter.setStretchFactor(1, 1)
+        self.splitter.setSizes([960, 240])
 
         root.addWidget(self.splitter, 1)
 
@@ -344,10 +352,18 @@ class RunsPage(QWidget):
             self._update_header_for_record(finished_record)
             self._update_completion_banner(finished_record)
             self.refresh_history(select_run_id=finished_record.run_id)
+            try:
+                has_visible_text = bool(ctrl.session.viewport_plain_text().strip())
+            except Exception:
+                has_visible_text = False
+            if ctrl.cancelled or not has_visible_text:
+                self.show_record(finished_record)
             self.runFinished.emit(finished_record)
 
     def _update_header_for_record(self, record: RunRecord) -> None:
-        tab_title = record.tab_key.replace("-", " ").title() if record.tab_key else "Run"
+        tab_title = (
+            record.tab_key.replace("-", " ").title() if record.tab_key else "Run"
+        )
         self.lbl_run_title.setText(tab_title)
         self.lbl_mode_badge.setText("DRY RUN" if record.dry_run else "LIVE")
         self.lbl_mode_badge.setVisible(True)
@@ -372,8 +388,12 @@ class RunsPage(QWidget):
 
         can_replay = bool(self._last_plan and self._last_plan.tab_key == record.tab_key)
         self.btn_run_again.setVisible(can_replay or self.host is not None)
-        self.btn_open_log.setEnabled(bool(record.log_path and Path(record.log_path).is_file()))
-        dest_ok = bool(record.destination_path and Path(record.destination_path).is_dir())
+        self.btn_open_log.setEnabled(
+            bool(record.log_path and Path(record.log_path).is_file())
+        )
+        dest_ok = bool(
+            record.destination_path and Path(record.destination_path).is_dir()
+        )
         self.btn_open_dest.setVisible(dest_ok)
         self.completion_banner.setVisible(True)
 
@@ -386,7 +406,9 @@ class RunsPage(QWidget):
         ):
             self._displayed_record = self._controller.record
             self.completion_banner.setVisible(False)
-            self.terminal_canvas.attach_session(self._controller.session, interactive=True)
+            self.terminal_canvas.attach_session(
+                self._controller.session, interactive=True
+            )
             self._update_header_for_record(self._controller.record)
             self.btn_quit_tui.setEnabled(True)
             self.btn_cancel_run.setEnabled(True)
@@ -448,10 +470,16 @@ class RunsPage(QWidget):
             self.btn_delete_run.setEnabled(False)
             return
         rec = current.data(Qt.ItemDataRole.UserRole)
-        self.btn_delete_run.setEnabled(rec is not None and (
-            not self.has_active_run()
-            or (self._controller is not None and rec.run_id != self._controller.run_id)
-        ))
+        self.btn_delete_run.setEnabled(
+            rec is not None
+            and (
+                not self.has_active_run()
+                or (
+                    self._controller is not None
+                    and rec.run_id != self._controller.run_id
+                )
+            )
+        )
         if isinstance(rec, RunRecord):
             self.show_record(rec)
 
@@ -468,6 +496,7 @@ class RunsPage(QWidget):
             self._update_header_for_record(finished)
             self._update_completion_banner(finished)
             self.refresh_history(select_run_id=finished.run_id)
+            self.show_record(finished)
             self.runFinished.emit(finished)
 
     def _on_quit_tui_clicked(self) -> None:
@@ -570,7 +599,11 @@ class RunsPage(QWidget):
         rec = item.data(Qt.ItemDataRole.UserRole)
         if not isinstance(rec, RunRecord):
             return
-        if self._controller and not self._controller.finished and rec.run_id == self._controller.run_id:
+        if (
+            self._controller
+            and not self._controller.finished
+            and rec.run_id == self._controller.run_id
+        ):
             return
         delete_run_record(rec.run_id, rec.profile_name)
         self.refresh_history()

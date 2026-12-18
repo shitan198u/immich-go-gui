@@ -100,9 +100,7 @@ class TerminalCanvas(QWidget):
         self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
         self.setAttribute(Qt.WidgetAttribute.WA_OpaquePaintEvent, True)
         self.setMouseTracking(False)
-        self.setSizePolicy(
-            QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding
-        )
+        self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
 
         self._pad_x = 12
         self._pad_y = 10
@@ -323,7 +321,11 @@ class TerminalCanvas(QWidget):
             b = payload & 0xFF
             color = QColor(r, g, b)
         elif kind == 1:
-            color = self._xterm256[payload] if payload < len(self._xterm256) else self._fg_color
+            color = (
+                self._xterm256[payload]
+                if payload < len(self._xterm256)
+                else self._fg_color
+            )
         else:
             if payload < 16:
                 color = self._ansi16[payload]
@@ -506,17 +508,29 @@ class TerminalCanvas(QWidget):
                     # Render wide glyphs cell-by-cell so grid stays aligned.
                     col_cursor = x0
                     for glyph in text:
-                        painter.drawText(int(round(col_cursor)), int(round(baseline_y)), glyph)
+                        painter.drawText(round(col_cursor), round(baseline_y), glyph)
                         col_cursor += cw * 2
                 else:
-                    painter.drawText(int(round(x0)), int(round(baseline_y)), text)
+                    painter.drawText(round(x0), round(baseline_y), text)
 
-                if style & (_STYLE_UNDERLINE | _STYLE_DOUBLE_UNDERLINE | _STYLE_UNDERCURL):
+                if style & (
+                    _STYLE_UNDERLINE | _STYLE_DOUBLE_UNDERLINE | _STYLE_UNDERCURL
+                ):
                     ul_y = y_top + self._ascent + 2.0
-                    painter.drawLine(int(round(x0)), int(round(ul_y)), int(round(x0 + run_w)), int(round(ul_y)))
+                    painter.drawLine(
+                        round(x0),
+                        round(ul_y),
+                        round(x0 + run_w),
+                        round(ul_y),
+                    )
                 if style & _STYLE_STRIKEOUT:
                     st_y = y_top + ch * 0.52
-                    painter.drawLine(int(round(x0)), int(round(st_y)), int(round(x0 + run_w)), int(round(st_y)))
+                    painter.drawLine(
+                        round(x0),
+                        round(st_y),
+                        round(x0 + run_w),
+                        round(st_y),
+                    )
 
             # Search highlights for this visible row
             if row_idx in matches_by_view_row:

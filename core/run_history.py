@@ -88,7 +88,9 @@ def _dict_to_record(raw: dict) -> RunRecord | None:
     )
 
 
-def _save_history_list(records: list[RunRecord], profile_name: str | None = None) -> None:
+def _save_history_list(
+    records: list[RunRecord], profile_name: str | None = None
+) -> None:
     path = history_file_path(profile_name)
     payload = {"schema_version": 1, "runs": [_record_to_dict(r) for r in records]}
     _atomic_write_text(path, tomli_w.dumps(payload), mode=0o600)

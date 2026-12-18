@@ -27,7 +27,9 @@ def test_terminal_canvas_renders_and_translates_keys(qapp) -> None:
     assert not pixmap.isNull()
 
     # Verify key translation for special keys and Ctrl+C
-    ev_up = QKeyEvent(QKeyEvent.Type.KeyPress, Qt.Key.Key_Up, Qt.KeyboardModifier.NoModifier)
+    ev_up = QKeyEvent(
+        QKeyEvent.Type.KeyPress, Qt.Key.Key_Up, Qt.KeyboardModifier.NoModifier
+    )
     assert canvas._translate_key_event(ev_up, app_cursor=False) == b"\x1b[A"
     assert canvas._translate_key_event(ev_up, app_cursor=True) == b"\x1bOA"
 
@@ -42,7 +44,9 @@ def test_terminal_canvas_renders_and_translates_keys(qapp) -> None:
 
 
 def test_runs_page_displays_history_and_completion_banner(gui, qapp) -> None:
-    log_path = save_run_log("hist_1", "Uploaded 4 files cleanly", profile_name=gui.app_config.profile_name)
+    log_path = save_run_log(
+        "hist_1", "Uploaded 4 files cleanly", profile_name=gui.app_config.profile_name
+    )
     rec = RunRecord(
         run_id="hist_1",
         profile_name=gui.app_config.profile_name,
@@ -72,6 +76,9 @@ def test_runs_page_displays_history_and_completion_banner(gui, qapp) -> None:
 
 def test_close_event_prompts_on_active_manual_run(gui, monkeypatch) -> None:
     cancelled_calls: list[bool] = []
+    monkeypatch.setattr("gui.main_window.scan_locks", list)
+    monkeypatch.setattr(gui, "active_lock_paths", set())
+    monkeypatch.setattr(gui, "active_lock_path", None)
     monkeypatch.setattr(gui, "has_active_manual_run", lambda: True)
     monkeypatch.setattr(
         gui, "_cancel_active_manual_run", lambda: cancelled_calls.append(True)
