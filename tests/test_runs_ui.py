@@ -671,6 +671,8 @@ def test_close_event_and_tray_quit_wait_for_pending_cancel_persistence(
 
     orig_force = getattr(gui, "_force_close", False)
     orig_closing = getattr(gui, "_is_closing", False)
+    orig_visible = gui.isVisible()
+    orig_dont_show = gui.testAttribute(Qt.WidgetAttribute.WA_DontShowOnScreen)
     quit_calls: list[bool] = []
     monkeypatch.setattr(
         QApplication, "quit", staticmethod(lambda: quit_calls.append(True))
@@ -680,10 +682,13 @@ def test_close_event_and_tray_quit_wait_for_pending_cancel_persistence(
     )
 
     try:
+        gui.setAttribute(Qt.WidgetAttribute.WA_DontShowOnScreen, True)
+
         # 1. Normal close -> Wait & Close When Saved defers until retry succeeds
         fail_flag["fail"] = True
         gui._force_close = False
         gui._is_closing = False
+        gui.show()
         page.attach_controller(_make_ctrl("wait_close"), plan)
 
         def _fake_exec_wait(box):
@@ -725,9 +730,13 @@ def test_close_event_and_tray_quit_wait_for_pending_cancel_persistence(
         assert gui._is_closing is True
 
         # 3. Tray Quit does not call QApplication.quit while persistence is pending
+        # Re-open and hide to reset Qt's post-close state (e.g. Cocoa) before calling
+        # close() again, mirroring a window hidden in the system tray.
         fail_flag["fail"] = True
         gui._force_close = False
         gui._is_closing = False
+        gui.show()
+        gui.hide()
         quit_calls.clear()
         page.attach_controller(_make_ctrl("tray_quit"), plan)
         gui.tray_manager._quit_app()
@@ -746,6 +755,11 @@ def test_close_event_and_tray_quit_wait_for_pending_cancel_persistence(
         gui._quit_on_deferred_close = False
         gui._force_close = orig_force
         gui._is_closing = orig_closing
+        if orig_visible:
+            gui.show()
+        else:
+            gui.hide()
+        gui.setAttribute(Qt.WidgetAttribute.WA_DontShowOnScreen, orig_dont_show)
 
 
 def test_tray_manager_notify_handles_available_unavailable_and_shutdown(
