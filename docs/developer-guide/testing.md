@@ -1,6 +1,6 @@
 # Testing
 
-The test suite lives in `tests/` (605 tests across 33 modules) using `pytest` and `pytest-qt`.
+The test suite lives in `tests/` (633 tests across 34 modules) using `pytest` and `pytest-qt`.
 
 ## Running Tests
 
@@ -174,7 +174,7 @@ Configured in `.pre-commit-config.yaml`: trailing whitespace, YAML check, Ruff l
 | Workflow | Trigger | Platforms / Checks |
 |----------|---------|--------------------|
 | `ci.yml` | Push to `master` | `ubuntu-22.04`, `macos-latest`, `windows-latest` (`pytest -n auto --dist loadscope --cov=core --cov-fail-under=75`, `ty`, pre-commit, `--self-test`) |
-| `pr-fast-feedback.yml` | PR to `master` | Consolidated per-OS `verify` (`linux`/`windows`) & `verify-macos` (`macos`) jobs running `pytest` + conditional compiled Nuitka & packaged container smoke (forced via `verify-build` label), plus security audit and CodeQL |
+| `pr-fast-feedback.yml` | PR to `master` | `scripts/ci_gate.py` path-gates `verify` (`linux`/`windows`) & `verify-macos` (`macos`) jobs running `pytest` + per-platform conditional compiled Nuitka & packaged container smoke (forced via `verify-build` label), quality checks, security audit (dependency changes), and `📚 Docs Check` (`mkdocs build --strict` + lychee) for docs changes |
 | `release.yml` | Tag `v[0-9]*` / manual | `pytest` gate + full multi-OS Nuitka build, packaging, and runtime verification |
 
 See [CI/CD and Releases](ci-cd-and-releases.md).
