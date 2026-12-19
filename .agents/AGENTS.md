@@ -6,13 +6,13 @@ Repo-specific constraints and verification rules for `immich-go-gui`. Keep chang
 
 - **Python**: Always use `uv run …` and `uv sync --dev` (never system `pip` or bare `python`).
 - **GitHub CLI**: Use normal local auth; override CI env leaks with `unset GITHUB_TOKEN GH_TOKEN; export GH_PROMPT_DISABLED=1 NO_COLOR=1`.
-- **Headless pytest (Linux)**: Requires `libegl1 libgl1 libxkbcommon-x11-0`; run `QT_QPA_PLATFORM=offscreen xvfb-run uv run pytest -n auto --dist loadscope`.
+- **Headless Qt / pytest (Linux)**: Requires `libegl1 libgl1 libxkbcommon-x11-0`. Always set `QT_QPA_PLATFORM=offscreen` for any Qt-based command (`pytest`, `app.py --smoke-test-terminal`, `app.py --smoke-test-gui`, or ad-hoc `PySide6` scripts) — omitting it aborts with `SIGABRT` and drops a Python coredump in `QGuiApplicationPrivate::createPlatformIntegration()`. Run `QT_QPA_PLATFORM=offscreen xvfb-run uv run pytest -n auto --dist loadscope`.
 - **Hooks & Branching**: Git hooks live in `.githooks/` (`git config core.hooksPath .githooks`). Target `master` via PR using Conventional Commits (`fix:`, `feat:`, `chore:`, `test:`, `docs:`, `ci:`) for Release Please.
 - **Pre-Commit / Pre-PR Gate**: Run before committing or opening PRs:
   ```bash
   uv run pre-commit run --all-files
   uv run ty check core/
-  uv run python app.py --self-test            # --smoke-test-gui / --smoke-test-terminal test GUI/compiled runtime
+  uv run python app.py --self-test            # prefix --smoke-test-gui / --smoke-test-terminal with QT_QPA_PLATFORM=offscreen on headless Linux
   uv run python scripts/sync_version.py --check
   uv run python scripts/sync_test_count.py --check
   ```
