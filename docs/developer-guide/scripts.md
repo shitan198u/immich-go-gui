@@ -6,6 +6,28 @@ Maintenance scripts in `scripts/` are Qt-free Python utilities. Run them with `u
 uv run scripts/<script>.py
 ```
 
+## ci_gate.py
+
+Classifies changed files into PR Fast Feedback CI gates (`run_tests`, `run_quality`, `run_security`, `run_docs`, `smoke_linux`, `smoke_windows`, `smoke_macos`). Stdlib-only so `analyze-changes` can run it before dependencies are installed.
+
+**Usage:**
+
+```bash
+python3 scripts/ci_gate.py \
+  --base "$BASE_SHA" --head "$HEAD_SHA" \
+  --head-ref "$HEAD_REF" --event "$EVENT_NAME" \
+  --labels "label1,label2" --github-output "$GITHUB_OUTPUT"
+```
+
+**What it does:**
+
+1. Reads `git diff --name-only BASE...HEAD` (or forces all gates for `workflow_dispatch` / `release-please--*` PRs).
+2. Applies explicit path rules for tests, quality, docs, and per-OS compiled smoke.
+3. Semantically compares `pyproject.toml` runtime metadata and the `uv.lock` runtime dependency closure so dev-only bumps skip compiled smoke.
+4. Honors `verify-build` (force all smokes) and `macos` (strict macOS completion) labels.
+
+**When to run:** Automatically in `.github/workflows/pr-fast-feedback.yml`; unit tests live in `tests/test_ci_gate.py`.
+
 ## capture_cli_help.py
 
 Captures immich-go `--help` output into versioned test fixtures.
