@@ -932,3 +932,126 @@ def test_close_event_vetoes_clear_deferred_close(gui, monkeypatch) -> None:
     finally:
         gui._pending_close_after_cancel = False
         gui._quit_on_deferred_close = False
+
+
+def test_close_wait_dialog_accepts_when_run_finished_during_exec(
+    gui, monkeypatch
+) -> None:
+    from types import SimpleNamespace
+
+    from PySide6.QtGui import QCloseEvent
+    from PySide6.QtWidgets import QMessageBox
+
+    from core.models import CommandPlan, RunRecord, RunStatus
+    from core.run_engine import RunController
+
+    page = gui.runs_page
+    fail_flag = {"fail": True}
+
+    class _DoneSession:
+        def process_id(self) -> None:
+            return None
+
+        def revision(self) -> int:
+            return 1
+
+        def snapshot(self) -> object:
+            return SimpleNamespace(alt_screen=False, cols=80, rows=24, cells=[])
+
+        def viewport_plain_text(self) -> str:
+            return "done\n"
+
+        def poll_exit(self) -> int:
+            return 0
+
+        def export_plain_text(self, _include_history: bool = True) -> str:
+            return "done\n"
+
+        def terminate(self, _grace_ms: int = 1500) -> None:
+            return None
+
+        def resize(self, _cols: int, _rows: int) -> None:
+            return None
+
+        def set_theme_colors(self, _fg, _bg, _cursor) -> None:
+            return None
+
+    def _save(run_id: str, _content: str, profile_name: str | None = None):
+        if fail_flag["fail"]:
+            raise OSError("transient disk error")
+        return Path("/tmp") / f"{run_id}.log"
+
+    monkeypatch.setattr("core.run_engine.save_run_log", _save)
+    monkeypatch.setattr("core.run_engine.upsert_run_record", lambda _rec: None)
+    monkeypatch.setattr(page, "refresh_history", lambda **kwargs: None)
+    monkeypatch.setattr(gui, "_shutdown_monitor_safely", lambda: None)
+    monkeypatch.setattr(
+        gui,
+        "_prompt_save_pending_configuration",
+        lambda _ctx: QMessageBox.StandardButton.Discard,
+    )
+    monkeypatch.setattr(
+        QMessageBox, "clickedButton", lambda box: getattr(box, "_clicked", None)
+    )
+
+    plan = CommandPlan(
+        tab_key="stack",
+        binary_path="./immich-go",
+        argv=["--dry-run", "stack"],
+        display_argv=["immich-go", "--dry-run", "stack"],
+        env={},
+        dry_run=True,
+    )
+    ctrl = RunController(
+        record=RunRecord(
+            run_id="wait_race",
+            profile_name="default",
+            tab_key="stack",
+            dry_run=True,
+            status=RunStatus.RUNNING,
+            display_command="immich-go stack",
+            started_at="2026-01-01T00:00:00+00:00",
+        ),
+        session=_DoneSession(),
+        secret_values=[],
+        monotonic_start=0.0,
+    )
+
+    orig_force = getattr(gui, "_force_close", False)
+    orig_closing = getattr(gui, "_is_closing", False)
+    try:
+        gui._force_close = False
+        gui._is_closing = False
+        gui._pending_close_after_cancel = False
+        page.attach_controller(ctrl, plan)
+
+        def _fake_exec(box):
+            if "Pending" in box.windowTitle():
+                # Simulate retry poll succeeding while modal Wait dialog is open.
+                fail_flag["fail"] = False
+                page._on_poll_controller()
+                for btn in box.buttons():
+                    if "Wait" in btn.text():
+                        box._clicked = btn
+                        break
+            else:
+                for btn in box.buttons():
+                    if "Cancel Run" in btn.text():
+                        box._clicked = btn
+                        break
+            return 0
+
+        monkeypatch.setattr(QMessageBox, "exec", _fake_exec)
+        ev = QCloseEvent()
+        gui.closeEvent(ev)
+        assert ev.isAccepted()
+        assert gui._pending_close_after_cancel is False
+        assert gui._is_closing is True
+    finally:
+        page._controller = None
+        page._poll_timer.stop()
+        page.terminal_canvas.detach_session()
+        gui._pending_close_after_cancel = False
+        gui._quit_on_deferred_close = False
+        gui._force_close = orig_force
+        gui._is_closing = orig_closing

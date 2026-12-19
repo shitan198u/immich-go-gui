@@ -197,14 +197,19 @@ def upsert_run_record(
     record: RunRecord,
     *,
     max_entries: int = DEFAULT_HISTORY_LIMIT,
+    prune: bool = True,
 ) -> None:
-    """Insert or update a run record at the head of history and prune stale logs."""
+    """Insert or update a run record at the head of history and optionally prune stale logs."""
     limit = max(1, int(max_entries))
     with _profile_history_lock(record.profile_name):
         existing = load_run_history(record.profile_name, strict=True)
         updated = [record] + [item for item in existing if item.run_id != record.run_id]
-        kept = updated[:limit]
-        pruned = updated[limit:]
+        if prune:
+            kept = updated[:limit]
+            pruned = updated[limit:]
+        else:
+            kept = updated
+            pruned = []
         _save_history_list(kept, record.profile_name)
     for stale in pruned:
         _remove_log_file(stale.log_path)
@@ -255,17 +260,27 @@ def delete_run_record(run_id: str, profile_name: str | None = None) -> bool:
 
 
 def clear_run_history(profile_name: str | None = None) -> int:
-    """Clear all saved run records and log files for the given or active profile."""
+    """Clear non-live run records and log files for the given or active profile."""
     target_profile = (profile_name or "").strip() or active_profile_name()
     if not history_file_path(target_profile).is_file():
         return 0
     with _profile_history_lock(target_profile):
         records = load_run_history(target_profile)
-        if records or history_file_path(target_profile).is_file():
-            _save_history_list([], target_profile)
-    for item in records:
+        kept = [
+            rec
+            for rec in records
+            if rec.status == RunStatus.RUNNING and _owner_is_alive(rec)
+        ]
+        removed = [
+            rec
+            for rec in records
+            if not (rec.status == RunStatus.RUNNING and _owner_is_alive(rec))
+        ]
+        if removed or history_file_path(target_profile).is_file():
+            _save_history_list(kept, target_profile)
+    for item in removed:
         _remove_log_file(item.log_path)
-    return len(records)
+    return len(removed)
 
 
 def _pid_is_running(pid: int) -> bool:

@@ -389,7 +389,7 @@ def test_start_reserves_history_before_spawn_and_rolls_back_on_error(
         binary_path="./immich-go",
     )
 
-    def _boom_save(_record: RunRecord) -> None:
+    def _boom_save(_record: RunRecord, **_kwargs) -> None:
         raise OSError("history unwritable")
 
     spawned = {"count": 0}
@@ -731,6 +731,20 @@ def test_alt_screen_frame_masks_trailing_secret_prefix(monkeypatch) -> None:
         == "value=***REDACTED***\n"
     )
     assert (
+        redact_trailing_secret_prefixes("token=DUMMY_MARK\nstatus=ready", [dummy_val])
+        == "token=***REDACTED***\nstatus=ready"
+    )
+    assert (
+        redact_trailing_secret_prefixes(
+            "token=DUMMY_MARK | ok\nfooter=clean", [dummy_val]
+        )
+        == "token=***REDACTED*** | ok\nfooter=clean"
+    )
+    assert (
+        redact_trailing_secret_prefixes("│ token=DUMMY_MARK│", [dummy_val])
+        == "│ token=***REDACTED***│"
+    )
+    assert (
         redact_trailing_secret_prefixes("plain text ok", [dummy_val]) == "plain text ok"
     )
 
@@ -888,3 +902,183 @@ def test_run_history_upsert_concurrent_processes_do_not_drop_records(
     ids = {r.run_id for r in records}
     expected = {f"p{w}_{i}" for w in range(3) for i in range(10)}
     assert ids == expected
+
+
+def test_start_reservation_does_not_prune_existing_history_on_spawn_error(
+    tmp_path: Path, monkeypatch
+) -> None:
+    from core.run_history import DEFAULT_HISTORY_LIMIT
+
+    monkeypatch.setenv("IMMICH_GO_GUI_CONFIG", str(tmp_path / "config.toml"))
+    log_paths: list[Path] = []
+    for idx in range(DEFAULT_HISTORY_LIMIT):
+        run_id = f"existing_{idx:02d}"
+        lp = save_run_log(run_id, f"log {idx}", profile_name="default")
+        log_paths.append(lp)
+        upsert_run_record(
+            RunRecord(
+                run_id=run_id,
+                profile_name="default",
+                tab_key="stack",
+                dry_run=True,
+                status=RunStatus.SUCCEEDED,
+                display_command="immich-go stack",
+                started_at="2026-01-01T00:00:00+00:00",
+                log_path=str(lp),
+            )
+        )
+
+    plan = CommandPlan(
+        tab_key="stack",
+        binary_path="immich-go",
+        argv=["stack"],
+        display_argv=["immich-go", "stack"],
+        env={},
+        dry_run=True,
+    )
+
+    def _fail_spawn(**_kwargs):
+        raise RuntimeError("boom spawn")
+
+    with pytest.raises(RuntimeError, match="boom spawn"):
+        RunController.start(plan, session_factory=_fail_spawn)
+
+    after = load_run_history("default", strict=True)
+    assert len(after) == DEFAULT_HISTORY_LIMIT
+    assert {r.run_id for r in after} == {
+        f"existing_{idx:02d}" for idx in range(DEFAULT_HISTORY_LIMIT)
+    }
+    assert all(lp.is_file() for lp in log_paths)
+
+
+def test_poll_freezes_exit_status_before_drain_cancel(monkeypatch) -> None:
+    from types import SimpleNamespace
+
+    saved_logs: list[str] = []
+    monkeypatch.setattr(
+        "core.run_engine.save_run_log",
+        lambda run_id, content, profile_name=None: (
+            saved_logs.append(content) or Path(f"/tmp/{run_id}.log")
+        ),
+    )
+    monkeypatch.setattr("core.run_engine.upsert_run_record", lambda _rec: None)
+
+    state = {"exit": 0, "drained": False}
+
+    class _FreezeSession:
+        def process_id(self) -> None:
+            return None
+
+        def revision(self) -> int:
+            return 1
+
+        def snapshot(self) -> object:
+            return SimpleNamespace(alt_screen=False)
+
+        def poll_exit(self) -> int | None:
+            return state["exit"]
+
+        def output_drained(self) -> bool:
+            return bool(state["drained"])
+
+        def export_plain_text(self, _include_history: bool = True) -> str:
+            return "finished\n"
+
+        def terminate(self, _grace_ms: int = 1500) -> None:
+            return None
+
+    rec = RunRecord(
+        run_id="freeze_after_exit",
+        profile_name="default",
+        tab_key="stack",
+        dry_run=True,
+        status=RunStatus.RUNNING,
+        display_command="immich-go stack",
+        started_at="2026-01-01T00:00:00+00:00",
+    )
+    ctrl = RunController(
+        record=rec,
+        session=_FreezeSession(),
+        secret_values=[],
+        monotonic_start=0.0,
+    )
+    assert ctrl.poll() is None
+    assert ctrl.cancel() is None
+    state["drained"] = True
+    finished = ctrl.poll()
+    assert finished is not None
+    assert finished.status == RunStatus.SUCCEEDED
+
+    # Cancel before exit is observed still yields CANCELLED.
+    state2 = {"exit": None, "drained": False}
+
+    class _CancelFirstSession(_FreezeSession):
+        def poll_exit(self) -> int | None:
+            return state2["exit"]
+
+    rec2 = RunRecord(
+        run_id="cancel_before_exit",
+        profile_name="default",
+        tab_key="stack",
+        dry_run=True,
+        status=RunStatus.RUNNING,
+        display_command="immich-go stack",
+        started_at="2026-01-01T00:00:00+00:00",
+    )
+    ctrl2 = RunController(
+        record=rec2,
+        session=_CancelFirstSession(),
+        secret_values=[],
+        monotonic_start=0.0,
+    )
+    assert ctrl2.cancel() is None
+    state2["exit"] = 0
+    state2["drained"] = True
+    finished2 = ctrl2.poll()
+    assert finished2 is not None
+    assert finished2.status == RunStatus.CANCELLED
+
+
+def test_clear_run_history_preserves_live_running_record(
+    tmp_path: Path, monkeypatch
+) -> None:
+    import os
+
+    from core.run_history import process_start_time
+
+    monkeypatch.setenv("IMMICH_GO_GUI_CONFIG", str(tmp_path / "config.toml"))
+    done_log = save_run_log("done_1", "done", profile_name="default")
+    live_log = save_run_log("live_1", "running", profile_name="default")
+    upsert_run_record(
+        RunRecord(
+            run_id="done_1",
+            profile_name="default",
+            tab_key="stack",
+            dry_run=True,
+            status=RunStatus.SUCCEEDED,
+            display_command="immich-go stack",
+            started_at="2026-01-01T00:00:00+00:00",
+            log_path=str(done_log),
+        )
+    )
+    upsert_run_record(
+        RunRecord(
+            run_id="live_1",
+            profile_name="default",
+            tab_key="stack",
+            dry_run=True,
+            status=RunStatus.RUNNING,
+            display_command="immich-go stack",
+            started_at="2026-01-01T00:00:01+00:00",
+            log_path=str(live_log),
+            owner_pid=os.getpid(),
+            owner_start_time=process_start_time(os.getpid()),
+        )
+    )
+
+    removed = clear_run_history("default")
+    assert removed == 1
+    assert not done_log.exists()
+    assert live_log.is_file()
+    remaining = load_run_history("default")
+    assert [r.run_id for r in remaining] == ["live_1"]

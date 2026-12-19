@@ -490,9 +490,13 @@ class ImmichGoGUI(
                 pending_box.setDefaultButton(btn_wait)
                 pending_box.exec()
                 if pending_box.clickedButton() != btn_force:
-                    self._pending_close_after_cancel = True
-                    event.ignore()
-                    return
+                    if (
+                        hasattr(self, "has_active_manual_run")
+                        and self.has_active_manual_run()
+                    ):
+                        self._pending_close_after_cancel = True
+                        event.ignore()
+                        return
 
         self._pending_close_after_cancel = False
         self._quit_on_deferred_close = False

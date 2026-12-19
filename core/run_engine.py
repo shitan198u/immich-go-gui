@@ -99,35 +99,70 @@ def redact_secrets(text: str, secret_values: Iterable[str]) -> str:
     return result
 
 
+_PREFIX_DELIMITERS = frozenset(" \t|│║┃…])}>\"',;")
+
+
+def _mask_line_secret_prefixes(line: str, secrets: list[str], min_len: int) -> str:
+    body = line.rstrip("\r\n")
+    eol = line[len(body) :]
+    stripped = body.rstrip()
+    if not stripped:
+        return line
+    trailing_end = len(stripped)
+    result = body
+    for secret in secrets:
+        if len(secret) - 1 < min_len:
+            continue
+        needle = secret[:min_len]
+        pos = 0
+        out_parts: list[str] = []
+        changed = False
+        while True:
+            idx = result.find(needle, pos)
+            if idx == -1:
+                break
+            max_p = min(len(secret) - 1, len(result) - idx)
+            p = min_len
+            while p < max_p and result[idx + p] == secret[p]:
+                p += 1
+            after_idx = idx + p
+            at_boundary = (
+                after_idx == len(result) or result[after_idx] in _PREFIX_DELIMITERS
+            )
+            at_line_tail = after_idx == trailing_end
+            prev_ok = idx == 0 or not result[idx - 1].isalnum() or at_line_tail
+            if at_boundary and prev_ok and not result[idx:].startswith(secret):
+                out_parts.append(result[pos:idx])
+                out_parts.append("***REDACTED***")
+                pos = after_idx
+                changed = True
+            else:
+                out_parts.append(result[pos : idx + 1])
+                pos = idx + 1
+        if changed:
+            out_parts.append(result[pos:])
+            result = "".join(out_parts)
+            trailing_end = len(result.rstrip())
+    return f"{result}{eol}"
+
+
 def redact_trailing_secret_prefixes(
     text: str,
     secret_values: Iterable[str],
     *,
     min_prefix_len: int = 3,
 ) -> str:
-    """Mask any partial secret prefix at the tail of a cached frame."""
+    """Mask partial secret prefixes on each rendered line of a cached frame."""
     if not text:
         return text
-    stripped = text.rstrip()
-    if not stripped:
-        return text
-    suffix_ws = text[len(stripped) :]
     secrets = sorted({s for s in secret_values if s}, key=len, reverse=True)
     if not secrets:
         return text
     min_len = max(1, int(min_prefix_len))
-    longest_match = 0
-    for secret in secrets:
-        max_prefix = min(len(secret) - 1, len(stripped))
-        if max_prefix < min_len:
-            continue
-        for prefix_len in range(max_prefix, max(min_len - 1, longest_match), -1):
-            if stripped.endswith(secret[:prefix_len]):
-                longest_match = prefix_len
-                break
-    if longest_match <= 0:
-        return text
-    return f"{stripped[:-longest_match]}***REDACTED***{suffix_ws}"
+    return "".join(
+        _mask_line_secret_prefixes(line, secrets, min_len)
+        for line in text.splitlines(keepends=True)
+    )
 
 
 _POST_EXIT_DRAIN_IDLE_SECONDS = 0.5
@@ -253,14 +288,18 @@ def _kill_process_tree_fallback(
             getattr(proc, "pid", None): expected_ct
             for proc, expected_ct in surviving_pairs
         }
+        killed: list[Any] = []
         for proc in alive:
             expected_ct = ct_by_pid.get(getattr(proc, "pid", None))
             if expected_ct is None or not _matches_process_identity(proc, expected_ct):
                 continue
             try:
                 proc.kill()
+                killed.append(proc)
             except Exception:
                 pass
+        if killed:
+            psutil.wait_procs(killed, timeout=0.5)
     except Exception:
         pass
 
@@ -351,8 +390,9 @@ class RunController:
         )
 
         # Persist the RUNNING record before allowing the child to execute so a
-        # history failure cannot strand a live process with no record.
-        upsert_run_record(record)
+        # history failure cannot strand a live process with no record. Defer
+        # retention pruning until completion so a failed spawn cannot drop history.
+        upsert_run_record(record, prune=False)
         factory = session_factory or _default_session_factory
         try:
             session = factory(
@@ -410,6 +450,13 @@ class RunController:
                 if exit_code is None:
                     return None
                 self._exit_observed_code = int(exit_code)
+                self._pending_final_status = (
+                    RunStatus.CANCELLED
+                    if self.cancelled
+                    else (
+                        RunStatus.SUCCEEDED if int(exit_code) == 0 else RunStatus.FAILED
+                    )
+                )
                 self._last_drain_rev = rev
                 self._last_drain_activity_at = time.monotonic()
 
@@ -465,11 +512,14 @@ class RunController:
 
             clean_log = redact_secrets(raw_log, self._secret_values)
             finished_at = datetime.now(UTC).isoformat()
-            self._pending_final_status = (
-                RunStatus.CANCELLED
-                if self.cancelled
-                else (RunStatus.SUCCEEDED if int(exit_code) == 0 else RunStatus.FAILED)
-            )
+            if self._pending_final_status is None:
+                self._pending_final_status = (
+                    RunStatus.CANCELLED
+                    if self.cancelled
+                    else (
+                        RunStatus.SUCCEEDED if int(exit_code) == 0 else RunStatus.FAILED
+                    )
+                )
             self._pending_completion = (
                 int(exit_code),
                 duration,
