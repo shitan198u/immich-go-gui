@@ -5,6 +5,14 @@ All notable changes to the Immich-Go GUI project will be documented in this file
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.7.0](https://github.com/shitan198u/immich-go-gui/compare/v1.6.0...v1.7.0) (2026-12-19)
+
+
+### 🚀 Features & UI Completeness
+
+* **packaging:** build and verify official Flatpak bundle ([#194](https://github.com/shitan198u/immich-go-gui/issues/194)) ([179a0bc](https://github.com/shitan198u/immich-go-gui/commit/179a0bcdea5096d7c1e2fe912d21d92bd6bdf2ae))
+* **runs:** embed Alacritty PTY Runs view and add isolated dev Immich harness ([#197](https://github.com/shitan198u/immich-go-gui/issues/197)) ([2c99785](https://github.com/shitan198u/immich-go-gui/commit/2c99785e62ddcd7dc79c2529c67b68fb89d407e0))
+
 ## [1.6.0](https://github.com/shitan198u/immich-go-gui/compare/v1.5.0...v1.6.0) (2026-12-17)
 
 **v1.6.0** is a major usability, performance, and release-reliability upgrade: a redesigned PySide6 desktop interface across every screen, **~8.3× faster cold startup** (`5.97s` → `0.72s` in Phase 1, further lowered to `0.43s` in Phase 2) and **~11× faster theme switching**, safer profile/secret state handling, fixed `immich-go` fallback downloads, and end-to-end verification against a real Immich server. Tested with `immich-go 0.32.0`.
