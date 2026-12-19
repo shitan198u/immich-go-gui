@@ -253,9 +253,17 @@ def _runtime_lock_signature(doc: dict[str, object]) -> object:
                 if isinstance(dep, dict) and isinstance(dep.get("name"), str):
                     stack.append(dep["name"])
 
+    metadata = root.get("metadata")
+    if isinstance(metadata, dict):
+        metadata = {
+            key: value for key, value in metadata.items() if key != "requires-dev"
+        }
     root_sig = {
-        key: root.get(key)
-        for key in ("name", "version", "dependencies", "source", "metadata")
+        "name": root.get("name"),
+        "version": root.get("version"),
+        "dependencies": root.get("dependencies"),
+        "source": root.get("source"),
+        "metadata": metadata,
     }
     package_sigs = {}
     for name in sorted(closure):
@@ -404,7 +412,7 @@ def classify_git_diff(
     if event_name == "workflow_dispatch":
         return classify_changes((), event_name=event_name)
 
-    diff = _git(repo, "diff", "--name-only", f"{base}...{head}")
+    diff = _git(repo, "diff", "--no-renames", "--name-only", f"{base}...{head}")
     if diff.returncode != 0:
         print(
             f"Warning: git diff failed ({diff.stderr.strip()}); running all checks",

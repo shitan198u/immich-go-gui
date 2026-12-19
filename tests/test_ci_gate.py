@@ -1,5 +1,6 @@
 """Tests for scripts/ci_gate.py CI path gating."""
 
+import subprocess
 from pathlib import Path
 
 import pytest
@@ -7,6 +8,7 @@ import pytest
 from scripts.ci_gate import (
     GateDecision,
     classify_changes,
+    classify_git_diff,
     lockfile_runtime_changed,
     main,
     pyproject_runtime_changed,
@@ -27,6 +29,17 @@ dependencies = [
 dev = [
     { name = "ruff" },
     { name = "pytest-xdist" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "requests", specifier = ">=2.33.0" },
+]
+
+[package.metadata.requires-dev]
+dev = [
+    { name = "ruff", specifier = ">=0.9.0" },
+    { name = "pytest-xdist", specifier = ">=3.8.0" },
 ]
 
 [[package]]
@@ -80,6 +93,24 @@ def test_pyproject_invalid_toml_is_conservative():
 def test_lockfile_dev_only_bump_does_not_trigger_runtime_smoke():
     new_lock = BASE_LOCK.replace('version = "0.17.6"', 'version = "0.17.7"')
     assert not lockfile_runtime_changed(BASE_LOCK, new_lock)
+
+
+def test_lockfile_dev_specifier_change_does_not_trigger_runtime_smoke():
+    new_lock = BASE_LOCK.replace(
+        '{ name = "ruff", specifier = ">=0.9.0" }',
+        '{ name = "ruff", specifier = ">=1.0.0" }',
+    )
+    assert new_lock != BASE_LOCK
+    assert not lockfile_runtime_changed(BASE_LOCK, new_lock)
+
+
+def test_lockfile_runtime_specifier_change_is_detected():
+    new_lock = BASE_LOCK.replace(
+        '{ name = "requests", specifier = ">=2.33.0" }',
+        '{ name = "requests", specifier = ">=3.0.0" }',
+    )
+    assert new_lock != BASE_LOCK
+    assert lockfile_runtime_changed(BASE_LOCK, new_lock)
 
 
 def test_lockfile_transitive_runtime_bump_is_detected():
@@ -295,6 +326,45 @@ def test_cli_writes_github_outputs_for_workflow_dispatch(tmp_path: Path):
     assert outputs["run_tests"] == "true"
     assert outputs["smoke_linux"] == "true"
     assert outputs["require_macos_completion"] == "true"
+
+
+def _run_git(repo: Path, *args: str) -> str:
+    result = subprocess.run(
+        ["git", "-C", str(repo), *args],
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    return result.stdout.strip()
+
+
+def test_git_diff_rename_includes_source_and_destination_platforms(tmp_path: Path):
+    _run_git(tmp_path, "init", "-q")
+    _run_git(tmp_path, "config", "user.email", "ci-gate@example.com")
+    _run_git(tmp_path, "config", "user.name", "CI Gate Test")
+
+    linux_config = tmp_path / "packaging" / "linux" / "nfpm.yaml"
+    linux_config.parent.mkdir(parents=True)
+    linux_config.write_text("name: immich-go-gui\n", encoding="utf-8")
+    _run_git(tmp_path, "add", ".")
+    _run_git(tmp_path, "commit", "-q", "-m", "add linux config")
+    base = _run_git(tmp_path, "rev-parse", "HEAD")
+
+    windows_config = tmp_path / "packaging" / "windows" / "nfpm.yaml"
+    windows_config.parent.mkdir(parents=True)
+    _run_git(
+        tmp_path,
+        "mv",
+        "packaging/linux/nfpm.yaml",
+        "packaging/windows/nfpm.yaml",
+    )
+    _run_git(tmp_path, "commit", "-q", "-m", "move config to windows")
+    head = _run_git(tmp_path, "rev-parse", "HEAD")
+
+    d = classify_git_diff(tmp_path, base, head)
+    assert d.run_tests
+    assert d.smoke_linux
+    assert d.smoke_windows
 
 
 @pytest.mark.parametrize(

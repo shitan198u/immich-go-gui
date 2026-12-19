@@ -371,7 +371,6 @@ jobs:
 
       - name: Verify All Job Statuses
         id: verify
-        if: steps.gate-check.outputs.has_checks == 'true'
         uses: actions/github-script@v9
         env:
           ANALYZE_STATUS: ${{ needs.analyze-changes.result }}
