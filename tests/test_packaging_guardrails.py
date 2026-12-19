@@ -399,6 +399,8 @@ def test_flatpak_build_and_verify_wiring():
     assert "Immich-Go-GUI-$VERSION-Linux-x86_64.flatpak" in build_sh
     assert "--default-branch=stable" in build_sh
     assert "flatpak build-bundle" in build_sh
+    assert 'RELEASE_TAG="${3:-}"' in build_sh
+    assert "releases/tag/{release_tag}" in build_sh
 
     verify_sh = (REPO_ROOT / "scripts" / "verify_packaged_linux.sh").read_text(
         encoding="utf-8"
@@ -412,6 +414,18 @@ def test_flatpak_build_and_verify_wiring():
     ).read_text(encoding="utf-8")
     assert "org.freedesktop.Platform//26.08" in action_yml
     assert "PORTABLE_STAGE/usr/lib" in action_yml
+    assert "RELEASE_TAG: ${{ inputs.release-tag }}" in action_yml
+    assert (
+        'bash scripts/build_flatpak.sh "$BUILD_VERSION" AppDir "$RELEASE_TAG"'
+        in action_yml
+    )
+
+    release_yml = (REPO_ROOT / ".github" / "workflows" / "release.yml").read_text(
+        encoding="utf-8"
+    )
+    assert (
+        "release-tag: ${{ needs.prepare-release.outputs.release_tag }}" in release_yml
+    )
 
     import xml.etree.ElementTree as ET
 

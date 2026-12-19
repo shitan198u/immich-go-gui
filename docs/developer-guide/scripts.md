@@ -83,8 +83,10 @@ Packages the compiled `AppDir` payload with the embedded Alacritty PTY into a se
 **Usage:**
 
 ```bash
-scripts/build_flatpak.sh <version> [app_dir]
+scripts/build_flatpak.sh <version> [app_dir] [release_tag]
 ```
+
+The optional `release_tag` is the published GitHub release tag (e.g. `v1.6.0` or `test-1.0.0-test-r123`) used for the metainfo details URL; when omitted, `v<version>` is used.
 
 ## verify_packaged_linux.sh
 

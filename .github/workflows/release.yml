@@ -177,6 +177,7 @@ jobs:
         with:
           os-name: ${{ matrix.name }}
           version: ${{ needs.prepare-release.outputs.version }}
+          release-tag: ${{ needs.prepare-release.outputs.release_tag }}
           create-dmg-version: ${{ env.CREATE_DMG_VERSION }}
           appimagetool-version: ${{ env.APPIMAGETOOL_VERSION }}
           nfpm-version: ${{ env.NFPM_VERSION }}

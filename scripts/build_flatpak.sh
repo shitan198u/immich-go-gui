@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-VERSION="${1:?Usage: build_flatpak.sh <version> [app_dir]}"
+VERSION="${1:?Usage: build_flatpak.sh <version> [app_dir] [release_tag]}"
 APP_DIR="${2:-AppDir}"
+RELEASE_TAG="${3:-}"
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
@@ -43,13 +44,14 @@ mkdir -p "$STAGE_DIR" "$OSTREE_REPO" "$STATE_DIR"
 cp "$FLATPAK_PKG_DIR/io.github.shitan198u.immich-go-gui.yml" "$STAGE_DIR/"
 cp "$FLATPAK_PKG_DIR/immich-go-gui-wrapper" "$STAGE_DIR/"
 cp "$REPO_ROOT/packaging/linux/immich-go-gui.desktop" "$STAGE_DIR/"
-python3 - "$REPO_ROOT/packaging/linux/immich-go-gui.metainfo.xml" "$STAGE_DIR/immich-go-gui.metainfo.xml" "$VERSION" <<'PY'
+python3 - "$REPO_ROOT/packaging/linux/immich-go-gui.metainfo.xml" "$STAGE_DIR/immich-go-gui.metainfo.xml" "$VERSION" "$RELEASE_TAG" <<'PY'
 import datetime
 import re
 import sys
 import xml.etree.ElementTree as ET
 
 src_path, dst_path, raw_version = sys.argv[1], sys.argv[2], sys.argv[3]
+release_tag = sys.argv[4] if len(sys.argv) > 4 else ""
 tree = ET.parse(src_path)
 root = tree.getroot()
 
@@ -87,7 +89,11 @@ rel = ET.SubElement(
 )
 if "-pr." not in raw_version:
     url = ET.SubElement(rel, "url", {"type": "details"})
-    url.text = f"https://github.com/shitan198u/immich-go-gui/releases/tag/v{raw_version}"
+    url.text = (
+        f"https://github.com/shitan198u/immich-go-gui/releases/tag/{release_tag}"
+        if release_tag
+        else f"https://github.com/shitan198u/immich-go-gui/releases/tag/v{raw_version}"
+    )
 
 ET.indent(tree, space="  ")
 tree.write(dst_path, encoding="utf-8", xml_declaration=True)

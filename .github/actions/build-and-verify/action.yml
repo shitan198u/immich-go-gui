@@ -8,6 +8,10 @@ inputs:
   version:
     description: 'Build version string (e.g. 1.4.5-rc3 or 1.0.0-pr.123)'
     required: true
+  release-tag:
+    description: 'Published GitHub release tag (e.g. v1.6.0 or test-1.0.0-test-r123); used for Flatpak details URL. Falls back to v<version> when empty.'
+    required: false
+    default: ''
   create-dmg-version:
     description: 'create-dmg npm package version'
     required: false
@@ -420,8 +424,9 @@ runs:
       shell: bash
       env:
         BUILD_VERSION: ${{ inputs.version }}
+        RELEASE_TAG: ${{ inputs.release-tag }}
       run: |
-        bash scripts/build_flatpak.sh "$BUILD_VERSION" AppDir
+        bash scripts/build_flatpak.sh "$BUILD_VERSION" AppDir "$RELEASE_TAG"
 
     - name: Install nFPM
       if: inputs.os-name == 'linux'
