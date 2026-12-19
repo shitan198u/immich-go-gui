@@ -1,0 +1,74 @@
+name: Refresh uv.lock on release PR
+
+on:
+  pull_request:
+    branches:
+      - release-please--*
+    types: [opened, synchronize, reopened]
+
+permissions:
+  contents: write
+
+jobs:
+  refresh:
+    if: github.event.pull_request.head.ref == 'release-please--branches--master'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout release PR branch
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.pull_request.head.ref }}
+          fetch-depth: 0
+          persist-credentials: false
+          token: ${{ secrets.RELEASE_PLEASE_TOKEN }}
+
+      - name: Setup uv
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+
+      - name: Refresh uv.lock
+        id: refresh
+        env:
+          HEAD_REF: ${{ github.event.pull_request.head.ref }}
+        run: |
+          set -euo pipefail
+          uv lock
+          if git diff --quiet -- uv.lock; then
+            echo "uv.lock already in sync"
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          echo "changed=true" >> "$GITHUB_OUTPUT"
+
+      - name: Commit and push refreshed lockfile
+        if: steps.refresh.outputs.changed == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.RELEASE_PLEASE_TOKEN }}
+          HEAD_REF: ${{ github.event.pull_request.head.ref }}
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git add uv.lock
+          git commit -m "chore: refresh uv.lock for release"
+          # Retry on a non-fast-forward (release-please may push again while
+          # this job runs): fetch, rebase, re-apply the refresh, push again.
+          for attempt in 1 2 3; do
+            if git push origin "HEAD:$HEAD_REF"; then
+              echo "Pushed refreshed uv.lock"
+              exit 0
+            fi
+            if [ "$attempt" = "3" ]; then
+              echo "::error::Failed to push refreshed uv.lock after 3 attempts"
+              exit 1
+            fi
+            echo "Push rejected (attempt $attempt); rebasing onto latest $HEAD_REF and retrying"
+            git fetch origin "$HEAD_REF"
+            git rebase "origin/$HEAD_REF"
+            uv lock
+            git add uv.lock
+            if git diff --cached --quiet; then
+              echo "uv.lock already in sync after rebase"
+              exit 0
+            fi
+            git commit -m "chore: refresh uv.lock for release" --amend --no-edit
+          done
