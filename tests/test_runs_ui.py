@@ -1026,7 +1026,9 @@ def test_close_wait_dialog_accepts_when_run_finished_during_exec(
         page.attach_controller(ctrl, plan)
 
         def _fake_exec(box):
-            if "Pending" in box.windowTitle():
+            # Check button labels rather than windowTitle() since macOS QMessageBox
+            # clears window titles under the native Cocoa style.
+            if any("Wait" in btn.text() for btn in box.buttons()):
                 # Simulate retry poll succeeding while modal Wait dialog is open.
                 fail_flag["fail"] = False
                 page._on_poll_controller()
