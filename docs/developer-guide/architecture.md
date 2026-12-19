@@ -116,11 +116,7 @@ immich-go-gui/
 │   ├── activity_monitor.py# Activity-based auto-pause detection
 │   ├── network_awareness.py # Metered/SSID/offline detection & policy
 │   └── __init__.py        # Public re-exports
-<<<<<<< HEAD
-├── tests/                 # Focused Pytest modules (33 modules, ~599 tests)
-=======
-├── tests/                 # Focused Pytest modules (33 modules, ~586 tests)
->>>>>>> 35d3904 (feat(packaging): build and verify official Flatpak bundle)
+├── tests/                 # Focused Pytest modules (33 modules, ~605 tests)
 ├── scripts/               # CLI help capture, sync checks, packaged Linux verifier, review bundles
 ├── docs/                  # User + developer + reference docs
 ├── packaging/             # Linux nfpm + Windows Inno Setup

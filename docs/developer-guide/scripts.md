@@ -78,7 +78,7 @@ Useful for sharing changes with reviewers or AI assistants without exposing the 
 
 ## build_flatpak.sh
 
-Packages the compiled `AppDir` payload and bundled `alacritty` terminal into a self-contained single-file `.flatpak` bundle (`Immich-Go-GUI-<version>-Linux-x86_64.flatpak`) targeting `org.freedesktop.Platform//26.08`.
+Packages the compiled `AppDir` payload with the embedded Alacritty PTY into a self-contained single-file `.flatpak` bundle (`Immich-Go-GUI-<version>-Linux-x86_64.flatpak`) targeting `org.freedesktop.Platform//26.08`.
 
 **Usage:**
 

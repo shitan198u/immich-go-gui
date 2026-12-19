@@ -270,7 +270,6 @@ def test_destination_validation(tmp_path):
 
 def test_flatpak_runtime_detection_and_hints(tmp_path, monkeypatch):
     from core import binary_manager, config_manager
-    from core.terminal_launcher import supported_terminal_choices
 
     fake_info = tmp_path / ".flatpak-info"
     fake_info.write_text(
@@ -291,7 +290,6 @@ def test_flatpak_runtime_detection_and_hints(tmp_path, monkeypatch):
         binary_manager.default_metadata_path()
         == xdg_data / "immich-go-gui" / "bin" / "metadata.json"
     )
-    assert supported_terminal_choices() == ["auto", "alacritty"]
 
     _, src_warnings = expand_source_paths(str(tmp_path / "missing-dir"))
     assert len(src_warnings) == 1
@@ -316,7 +314,6 @@ def test_flatpak_runtime_detection_and_hints(tmp_path, monkeypatch):
     assert binary_manager.default_binary_base_dir() == (
         Path.home() / ".immich-go-gui" / "bin"
     )
-    assert "konsole" in supported_terminal_choices()
 
 
 def test_command_builder_destructive_warnings():

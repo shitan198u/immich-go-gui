@@ -113,7 +113,7 @@ flatpak install --user ./Immich-Go-GUI-*-Linux-x86_64.flatpak
 flatpak run io.github.shitan198u.immich-go-gui
 ```
 
-The Flatpak bundle uses `org.freedesktop.Platform` `26.08`, bundles `alacritty` for external command execution, and grants network access, Wayland with `fallback-x11` display access, DRI GPU rendering, Secret Service keyring access, and read/write access to your Home folder (`--filesystem=home`) so user uploads/archives in Home work smoothly. Inside Flatpak, all application state stays inside `~/.var/app/io.github.shitan198u.immich-go-gui/`: settings, profiles, and fallback secrets are stored under `~/.var/app/io.github.shitan198u.immich-go-gui/config/immich-go-gui/`, while managed `immich-go` binaries are stored under `~/.var/app/io.github.shitan198u.immich-go-gui/data/immich-go-gui/bin/`.
+The Flatpak bundle uses `org.freedesktop.Platform` `26.08`, embeds the Alacritty PTY in the Runs view (no external terminal), and grants network access, Wayland with `fallback-x11` display access, DRI GPU rendering, Secret Service keyring access, and read/write access to your Home folder (`--filesystem=home`) so user uploads/archives in Home work smoothly. Inside Flatpak, all application state stays inside `~/.var/app/io.github.shitan198u.immich-go-gui/`: settings, profiles, and fallback secrets are stored under `~/.var/app/io.github.shitan198u.immich-go-gui/config/immich-go-gui/`, while managed `immich-go` binaries are stored under `~/.var/app/io.github.shitan198u.immich-go-gui/data/immich-go-gui/bin/`.
 
 External/NAS drives (`/mnt`, `/media`, `/run/media`) work via the **Browse** portal dialog. For typed, globbed, or monitored external paths, grant access via Flatseal or `flatpak override`:
 

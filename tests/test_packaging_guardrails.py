@@ -309,7 +309,6 @@ def test_windows_installer_iss_metadata():
     assert re.search(r"^VersionInfoCompany\s*=\s*.+$", content, re.MULTILINE)
 
 
-<<<<<<< HEAD
 def test_alacritty_pty_crate_and_nuitka_bundling_present():
     """Verify crates/alacritty_pty exists, is wired in pyproject.toml and app.py Nuitka pragmas."""
     crate_dir = REPO_ROOT / "crates" / "alacritty_pty"
@@ -334,7 +333,6 @@ def test_dev_immich_harness_uses_isolated_defaults():
     assert 'DEV_PORT="${DEV_PORT:-22840}"' in content
     assert "XDG_CONFIG_HOME" in content
     assert "provision_immich.sh" in content
-=======
 def test_flatpak_manifest_and_wrappers():
     """Verify Flatpak manifest, wrappers, and sandbox permissions invariants."""
     import yaml
@@ -342,11 +340,9 @@ def test_flatpak_manifest_and_wrappers():
     flatpak_dir = LINUX_PKG_ROOT / "flatpak"
     manifest_path = flatpak_dir / "io.github.shitan198u.immich-go-gui.yml"
     gui_wrapper = flatpak_dir / "immich-go-gui-wrapper"
-    term_wrapper = flatpak_dir / "alacritty-wrapper"
 
     assert manifest_path.is_file(), f"Missing {manifest_path}"
     assert gui_wrapper.is_file(), f"Missing {gui_wrapper}"
-    assert term_wrapper.is_file(), f"Missing {term_wrapper}"
 
     manifest = yaml.safe_load(manifest_path.read_text(encoding="utf-8"))
     assert isinstance(manifest, dict)
@@ -379,6 +375,9 @@ def test_flatpak_manifest_and_wrappers():
     ):
         assert disallowed_fs not in finish_args
 
+    assert [m.get("name") for m in manifest.get("modules", [])] == ["immich-go-gui"]
+    assert not (flatpak_dir / "alacritty-wrapper").exists()
+
     for module in manifest.get("modules", []):
         for source in module.get("sources", []):
             sha256 = source.get("sha256")
@@ -390,9 +389,6 @@ def test_flatpak_manifest_and_wrappers():
     wrapper_text = gui_wrapper.read_text(encoding="utf-8")
     assert "IMMICH_GO_GUI_ORIG_LD_LIBRARY_PATH" in wrapper_text
     assert "IMMICH_GO_GUI_UNSET_LD_LIBRARY_PATH" in wrapper_text
-
-    term_text = term_wrapper.read_text(encoding="utf-8")
-    assert "/app/opt/alacritty/usr/bin/alacritty" in term_text
 
 
 def test_flatpak_build_and_verify_wiring():
@@ -423,4 +419,3 @@ def test_flatpak_build_and_verify_wiring():
             f"Missing screenshots in {meta_name}"
         )
         assert root.findall("./releases/release"), f"Missing releases in {meta_name}"
->>>>>>> 35d3904 (feat(packaging): build and verify official Flatpak bundle)

@@ -1,10 +1,6 @@
 # Testing
 
-<<<<<<< HEAD
-The test suite lives in `tests/` (599 tests across 33 modules) using `pytest` and `pytest-qt`.
-=======
-The test suite lives in `tests/` (586 tests across 33 modules) using `pytest` and `pytest-qt`.
->>>>>>> 35d3904 (feat(packaging): build and verify official Flatpak bundle)
+The test suite lives in `tests/` (605 tests across 33 modules) using `pytest` and `pytest-qt`.
 
 ## Running Tests
 

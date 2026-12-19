@@ -180,8 +180,8 @@ def test_upload_immich_simple_mode_has_no_from_favorite_widget(gui):
     assert "from-favorite" not in gui.inputs.get("upload-immich", {})
 
 
-def test_config_tab_flatpak_sandbox_options(monkeypatch, qapp, tmp_path):
-    """Inside Flatpak, Preferred Terminal shows sandboxed Alacritty options."""
+def test_config_tab_flatpak_sandbox_hints(monkeypatch, qapp, tmp_path):
+    """Inside Flatpak, the Binary & Updates page shows sandbox path hints."""
     from unittest.mock import patch
 
     from PySide6.QtWidgets import QLabel
@@ -198,11 +198,6 @@ def test_config_tab_flatpak_sandbox_options(monkeypatch, qapp, tmp_path):
     ):
         win = ImmichGoGUI()
     try:
-        items = [
-            win.preferred_terminal_combo.itemText(i)
-            for i in range(win.preferred_terminal_combo.count())
-        ]
-        assert items == ["auto", "alacritty"]
         hints = [lbl.text() for lbl in win.findChildren(QLabel)]
         assert any("Flatpak sandbox active" in text for text in hints)
         assert any(str(default_config_dir()) in text for text in hints)

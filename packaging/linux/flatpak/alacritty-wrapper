@@ -1,4 +1,0 @@
-#!/bin/sh
-set -eu
-
-exec /app/opt/alacritty/usr/bin/alacritty "$@"

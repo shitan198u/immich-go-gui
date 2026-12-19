@@ -42,7 +42,6 @@ mkdir -p "$STAGE_DIR" "$OSTREE_REPO" "$STATE_DIR"
 
 cp "$FLATPAK_PKG_DIR/io.github.shitan198u.immich-go-gui.yml" "$STAGE_DIR/"
 cp "$FLATPAK_PKG_DIR/immich-go-gui-wrapper" "$STAGE_DIR/"
-cp "$FLATPAK_PKG_DIR/alacritty-wrapper" "$STAGE_DIR/"
 cp "$REPO_ROOT/packaging/linux/immich-go-gui.desktop" "$STAGE_DIR/"
 python3 - "$REPO_ROOT/packaging/linux/immich-go-gui.metainfo.xml" "$STAGE_DIR/immich-go-gui.metainfo.xml" "$VERSION" <<'PY'
 import datetime
@@ -58,8 +57,8 @@ desc = root.find("description")
 if desc is not None:
     p1 = ET.SubElement(desc, "p")
     p1.text = (
-        "Flatpak runtime notes: external command runs open in the bundled Alacritty "
-        "terminal inside the sandbox (not a host terminal), settings live under "
+        "Flatpak runtime notes: command runs open in the embedded Alacritty PTY "
+        "view inside the sandbox (no external terminal required), settings live under "
         "~/.var/app/io.github.shitan198u.immich-go-gui/config/immich-go-gui/, and "
         "managed immich-go binaries persist under "
         "~/.var/app/io.github.shitan198u.immich-go-gui/data/immich-go-gui/bin/."
@@ -96,7 +95,7 @@ PY
 cp "$REPO_ROOT/immich-go-gui.png" "$STAGE_DIR/"
 cp "$REPO_ROOT/LICENSE.txt" "$STAGE_DIR/"
 cp -a "$APP_DIR" "$STAGE_DIR/AppDir"
-chmod +x "$STAGE_DIR/immich-go-gui-wrapper" "$STAGE_DIR/alacritty-wrapper"
+chmod +x "$STAGE_DIR/immich-go-gui-wrapper"
 
 BUILDER_CMD=()
 if command -v flatpak-builder >/dev/null 2>&1; then

@@ -29,31 +29,6 @@ finish-args:
   # Force portal file dialogs for external/NAS paths outside Home.
   - --env=QT_QPA_PLATFORMTHEME=xdgdesktopportal
 modules:
-  - name: alacritty
-    buildsystem: simple
-    build-commands:
-      - mkdir -p /app/opt/alacritty
-      - bsdtar -xOf alacritty.deb 'data.tar*' | bsdtar --no-same-owner -xf - -C /app/opt/alacritty
-      - test -x /app/opt/alacritty/usr/bin/alacritty
-      - install -Dm755 alacritty-wrapper /app/bin/alacritty
-      - |
-        if [ -d /app/opt/alacritty/usr/share/terminfo ]; then
-          mkdir -p /app/share/terminfo
-          cp -a /app/opt/alacritty/usr/share/terminfo/* /app/share/terminfo/
-        fi
-      - |
-        if [ -f /app/opt/alacritty/usr/share/doc/alacritty/copyright ]; then
-          install -Dm644 /app/opt/alacritty/usr/share/doc/alacritty/copyright /app/share/licenses/alacritty/copyright
-        fi
-    sources:
-      - type: file
-        url: https://deb.debian.org/debian/pool/main/r/rust-alacritty/alacritty_0.15.1-3_amd64.deb
-        sha256: 0566e9c94869c0adae79bb8968087f157ef6bd4166bb48be85cfbd4f2f1d5623
-        dest-filename: alacritty.deb
-        only-arches:
-          - x86_64
-      - type: file
-        path: alacritty-wrapper
   - name: immich-go-gui
     buildsystem: simple
     build-commands:

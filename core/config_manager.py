@@ -163,10 +163,10 @@ class SecretStore:
             raise OSError("Keyring is disabled")
         user = SecretStore._make_keyring_user(profile_name, key)
         with _secret_store_lock:
-            val = _get_keyring().get_password(SecretStore.SERVICE_NAME, user)
+            val = _get_keyring().get_password(SecretStore._service_name(), user)
             if val:
                 return val
-            if profile_name == "default" and key == "api_key":
+            if not is_flatpak() and profile_name == "default" and key == "api_key":
                 legacy_val = _get_keyring().get_password(
                     SecretStore.SERVICE_NAME, "immich_api_key"
                 )
