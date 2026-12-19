@@ -1,6 +1,6 @@
 # Testing
 
-The test suite lives in `tests/` (580 tests across 33 modules) using `pytest` and `pytest-qt`.
+The test suite lives in `tests/` (599 tests across 33 modules) using `pytest` and `pytest-qt`.
 
 ## Running Tests
 
@@ -68,15 +68,30 @@ This ensures tests pass on Linux, macOS, and Windows CI runners.
 
 ### Headless Terminal Mocks
 
-Launcher tests mock platform and terminal detection:
+`Runs` execution tests stub `RunController` or pass a `session_factory` wrapping `alacritty_pty.PtySession.new_virtual(...)` with a controllable `poll_exit()` result:
 
 ```python
-with patch("sys.platform", "linux"):
-    with patch("shutil.which", return_value="/usr/bin/gnome-terminal"):
-        result = launch_external_terminal(...)
+class _FakeSession:
+    def __init__(self, inner, exit_code=0):
+        self._inner = inner
+        self._exit_code = exit_code
+
+    def __getattr__(self, name):
+        return getattr(self._inner, name)
+
+    def poll_exit(self):
+        return self._exit_code
+
+
+def fake_factory(*, argv, env, cwd, cols, rows, scrollback):
+    inner = alacritty_pty.PtySession.new_virtual(
+        cols=cols, rows=rows, scrollback=scrollback
+    )
+    inner.feed_bytes(b"RUN_OK\r\n")
+    return _FakeSession(inner, exit_code=0)
 ```
 
-This prevents CI failures when no terminal emulator is installed.
+This tests full ANSI rendering, scrollback, and Find without spawning external processes or desktop terminal emulators.
 
 ### GUI & Compiled Smoke Tests
 
@@ -87,7 +102,20 @@ This prevents CI failures when no terminal emulator is installed.
 | `--self-test` | Loads `core/flags.toml`, builds a `CommandPlan`, and validates config/binary helpers without opening a window |
 | `--smoke-test-gui` | Opens `ImmichGoGUI` against an isolated temp config (`IMMICH_GO_GUI_HEADLESS=1`), walks sidebar pages, sub-tabs, and Light/Dark themes, and fails on any `QtCriticalMsg`, `QtFatalMsg`, or uncaught exception |
 | `--smoke-screenshot PATH` | Optional screenshot output path (also configurable via `IMMICH_GO_GUI_SMOKE_SCREENSHOT`) |
-| `--smoke-test-terminal` | Exercises external terminal launch (`launch_external_terminal`) until sentinel completion |
+| `--smoke-test-terminal` | Exercises the embedded `alacritty_pty` + `TerminalCanvas` PTY session until sentinel completion |
+
+### Isolated Local Immich Dev Environment
+
+Run an isolated local Docker Immich test server (loopback port `22840`, seeded sample images, and isolated `XDG_CONFIG_HOME` profile so real settings and keyrings stay untouched):
+
+```bash
+bash scripts/e2e/dev_immich.sh up      # provision server + seed sample-media + dev-test profile
+bash scripts/e2e/dev_immich.sh status  # inspect containers and API health
+bash scripts/e2e/dev_immich.sh gui     # launch GUI connected to http://127.0.0.1:22840
+bash scripts/e2e/dev_immich.sh e2e     # run --smoke-test-e2e against dev Immich
+bash scripts/e2e/dev_immich.sh reset   # wipe data and re-provision fresh server
+bash scripts/e2e/dev_immich.sh down    # tear down containers and cache dir
+```
 
 ```bash
 QT_QPA_PLATFORM=offscreen xvfb-run -a uv run python app.py --smoke-test-gui --smoke-screenshot /tmp/smoke.png

@@ -95,7 +95,7 @@ jobs:
 
           # Trigger compiled Nuitka + packaged container smoke tests explicitly on release-please PRs,
           # verify-build label, or changes to entrypoint, core/, gui/, packaging, assets, or build workflows.
-          COMPILED_FILES=$(echo "$CHANGED_FILES" | grep -E '^(app\.py|theme\.py|pyproject\.toml|uv\.lock|core/|gui/|packaging/|assets/|scripts/(verify_packaged_linux\.sh|collect_appimage_libs\.py|e2e/)|\.github/actions/build-and-verify/|\.github/workflows/(release|pr-fast-feedback)\.yml)' || true)
+          COMPILED_FILES=$(echo "$CHANGED_FILES" | grep -E '^(app\.py|theme\.py|pyproject\.toml|uv\.lock|core/|gui/|crates/|packaging/|assets/|scripts/(verify_packaged_linux\.sh|collect_appimage_libs\.py|e2e/)|\.github/actions/build-and-verify/|\.github/workflows/(release|pr-fast-feedback)\.yml)' || true)
 
           if [[ "$HAS_VERIFY_LABEL" == "true" ]] || [[ "$IS_RELEASE_PR" == "true" ]] || [[ -n "$COMPILED_FILES" ]]; then
             echo "🏗️ Compiled & packaged build smoke verification required"
@@ -128,6 +128,17 @@ jobs:
         uses: actions/checkout@v7
         with:
           persist-credentials: false
+
+      - name: Setup Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+
+      - name: Cache Rust build artifacts
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: crates/alacritty_pty
+          key: quality
 
       - name: Setup uv
         uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
@@ -192,6 +203,17 @@ jobs:
         with:
           persist-credentials: false
 
+      - name: Setup Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+
+      - name: Cache Rust build artifacts
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: crates/alacritty_pty
+          key: macos
+
       - name: Setup uv
         uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
 
@@ -234,6 +256,17 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
 
+      - name: Setup Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+
+      - name: Cache Rust build artifacts
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: crates/alacritty_pty
+          key: quality
+
       - name: Setup uv
         uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
 
@@ -246,6 +279,12 @@ jobs:
           sudo apt-get install -y libxkbcommon-x11-0 libxcb-cursor0 libegl1 libgl1 \
             libxcb-xinerama0 libxcb-icccm4 libxcb-image0 libxcb-keysyms1 \
             libxcb-render-util0 libxcb-shape0
+
+      - name: Rust Format, Clippy & Tests (alacritty_pty)
+        run: |
+          cargo fmt --manifest-path crates/alacritty_pty/Cargo.toml --check
+          cargo clippy --manifest-path crates/alacritty_pty/Cargo.toml --all-targets -- -D warnings
+          cargo test --manifest-path crates/alacritty_pty/Cargo.toml
 
       - name: ty Type Checker (core)
         run: uv run ty check core/

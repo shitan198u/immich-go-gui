@@ -9,9 +9,9 @@ Immich-Go GUI is designed so credentials never need to live in shell history, pr
 | API keys in config files | Stored in OS keyring by default |
 | Keys visible in command preview | Masked as `***` |
 | Keys in `ps` / Task Manager argv | Passed via environment variables, not `--api-key` flags |
-| Keys written to `.bat` / `.sh` launch scripts | Launch scripts must not embed secrets; env is set in-process |
+| Keys written to disk scripts or run logs | Env is set strictly in-memory; saved run logs are secret-redacted |
 | Accidental TLS intercept on self-hosted setups | Optional skip-SSL with **visible warning banners** |
-| Concurrent overlapping jobs | Process locks prevent double-runs |
+| Concurrent overlapping jobs | Single active `RunController` guards against overlapping manual runs |
 
 This is **not** a formal audit. Treat it as an engineering design summary.
 
@@ -31,7 +31,7 @@ You paste API key
  build_environment() injects IMMICH_GO_* vars
         │
         ▼
- External terminal process inherits env
+ Embedded Runs PTY process inherits scrubbed in-memory env
         │
         ▼
  immich-go authenticates to Immich
@@ -50,9 +50,9 @@ Server URLs and API keys for server-required tabs are injected as `IMMICH_GO_*` 
 
 **Never** put real keys into issues, screenshots of unmasked previews, or shared logs.
 
-### POSIX environment inheritance & transient script
+### In-memory PTY environment & log redaction
 
-On Linux and macOS, because some terminal emulators or macOS `Terminal.app` drop parent environment variables, secrets are written to a transient helper script (`env.sh`, `0600` permissions) inside a restricted run directory (`0700` permissions). This script is sourced and deleted immediately by `run.sh` upon terminal execution, ensuring no persistent secret files remain on disk.
+On Linux, macOS, and Windows, `core/run_engine.py` passes credentials strictly in memory via `prepare_pty_environment()` directly to the embedded `alacritty_pty` child process — no temporary `env.sh` or `run.sh` scripts are ever written to disk. Before persisting run transcripts under `profiles/{name}/runs/`, `redact_secrets()` replaces any injected secret values with `***REDACTED***`.
 
 ## What Still Appears on the Command Line
 
@@ -114,7 +114,7 @@ Security-sensitive code lives in:
 | Secret storage | `core/config_manager.py` (`SecretStore`) |
 | Env injection | `core/command_builder.py` (`build_environment`) |
 | Preview redaction | `mask_command_for_display()` |
-| Terminal launch | `core/terminal_launcher.py` |
+| Embedded PTY launch & log redaction | `core/run_engine.py`, `core/run_history.py` |
 | Connection checks | `core/network.py` |
 
 Architecture overview: [Architecture — Security Model](../developer-guide/architecture.md#security-model).

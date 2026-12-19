@@ -88,12 +88,10 @@ def gui(qapp, _session_config_root):
         g.binary_path = "./immich-go"
         # Stop ALL background timers so tests never pay for deferred work that
         # fires when Qt processes events. `_conn_test_debounce` is the obvious
-        # one; `_status_debounce` (150ms) and `_cleanup_timer` (6h) also do
-        # widget work and can fire mid-test.
+        # one; `_status_debounce` (150ms) also does widget work and can fire mid-test.
         for _timer_name in (
             "_conn_test_debounce",
             "_status_debounce",
-            "_cleanup_timer",
             "binary_debounce",
         ):
             _timer = getattr(g, _timer_name, None)

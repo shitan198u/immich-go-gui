@@ -1,7 +1,6 @@
 import json
 import os
 import sys
-import tempfile
 from pathlib import Path
 from unittest.mock import patch
 
@@ -20,7 +19,6 @@ from core.command_builder import (
 )
 from core.flag_registry import REGISTRY
 from core.network import normalize_server_url
-from core.process_tracker import create_lock, is_lock_active
 from core.validation import (
     clean_date_range,
     expand_source_paths,
@@ -390,27 +388,6 @@ def test_show_cli_compatibility_dialog(gui):
         assert "CLI Compatibility" in title
 
 
-def test_stale_lock_detection_with_pid_and_heartbeat(tmp_path, monkeypatch):
-    monkeypatch.setenv("IMMICH_GO_GUI_CONFIG", str(tmp_path / "config.toml"))
-    from core.process_tracker import (
-        release_lock,
-        update_lock,
-    )
-
-    l_path = create_lock("upload-folder", "upload", "./immich-go")
-    assert is_lock_active(l_path) is True
-
-    # Record dead PID (999999)
-    update_lock(l_path, shell_pid=999999, started_at="2020-01-01T00:00:00+00:00")
-    assert is_lock_active(l_path) is False
-
-    # Record current process PID
-    update_lock(l_path, shell_pid=os.getpid())
-    assert is_lock_active(l_path) is True
-
-    release_lock(l_path)
-
-
 def test_default_true_boolean_emission():
     config_state = {
         "server": "http://localhost:2283",
@@ -593,22 +570,26 @@ def test_validate_server_url():
     assert "whitespace" in err.lower()
 
 
-def test_cleanup_stale_temp_dirs(tmp_path, monkeypatch):
-    import time
+def test_prepare_pty_environment_and_redaction(monkeypatch):
+    from core.run_engine import prepare_pty_environment, redact_secrets
 
-    from core.terminal_launcher import cleanup_stale_temp_dirs
-
-    dummy_dir = tmp_path / "immich-go-run-test"
-    dummy_dir.mkdir()
-    monkeypatch.setattr(tempfile, "gettempdir", lambda: str(tmp_path))
-
-    # Set mtime to 30 hours ago
-    past_mtime = time.time() - (30 * 3600)
-    os.utime(dummy_dir, (past_mtime, past_mtime))
-
-    cleaned = cleanup_stale_temp_dirs(max_age_hours=24)
-    assert cleaned == 1
-    assert not dummy_dir.exists()
+    monkeypatch.setenv("GITHUB_TOKEN", "ghp_secret")
+    monkeypatch.setenv("LD_LIBRARY_PATH", "/app/usr/lib")
+    env = prepare_pty_environment(
+        {
+            "IMMICH_GO_UPLOAD_API_KEY": "my-api-secret",
+            "IMMICH_GO_GUI_UNSET_LD_LIBRARY_PATH": "1",
+        }
+    )
+    assert "GITHUB_TOKEN" not in env
+    assert "LD_LIBRARY_PATH" not in env
+    assert "IMMICH_GO_GUI_UNSET_LD_LIBRARY_PATH" not in env
+    assert env["IMMICH_GO_UPLOAD_API_KEY"] == "my-api-secret"
+    assert env["TERM"] == "xterm-256color"
+    assert (
+        redact_secrets("key=my-api-secret ok", ["my-api-secret"])
+        == "key=***REDACTED*** ok"
+    )
 
 
 def test_advanced_keys_match_registry():

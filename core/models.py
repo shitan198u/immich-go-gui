@@ -22,6 +22,36 @@ class UpdateSeverity(str, Enum):
     BLOCKED = "blocked"
 
 
+class RunStatus(str, Enum):
+    """Lifecycle states for an embedded terminal run."""
+
+    RUNNING = "running"
+    SUCCEEDED = "succeeded"
+    FAILED = "failed"
+    CANCELLED = "cancelled"
+    INTERRUPTED = "interrupted"
+
+
+@dataclass
+class RunRecord:
+    """Persisted metadata for an in-app command execution."""
+
+    run_id: str
+    profile_name: str
+    tab_key: str
+    dry_run: bool
+    status: RunStatus
+    display_command: str
+    started_at: str
+    finished_at: str = ""
+    duration_seconds: float = 0.0
+    exit_code: int | None = None
+    log_path: str = ""
+    destination_path: str = ""
+    owner_pid: int | None = None
+    owner_start_time: float | None = None
+
+
 @dataclass
 class ValidationResult:
     """Structured validation output for form states."""
@@ -83,7 +113,6 @@ class AppConfig:
     theme_mode: str = "system"
     advanced_mode: bool = False
     allow_untested_updates: bool = False
-    preferred_terminal: str = "auto"
 
     server_url: str = ""
     skip_ssl: bool = False

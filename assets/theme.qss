@@ -379,7 +379,7 @@ QPushButton#BtnPreview:disabled {{
             border-top: 1px solid {border};
             background-color: {bg};
         }}
-        QWidget#SubTabPage, QWidget#ScrollContent, QWidget#MonitorTab {{
+        QWidget#SubTabPage, QWidget#ScrollContent, QWidget#MonitorTab, QWidget#RunsPage, QStackedWidget, QSplitter, QSplitter::handle {{
             background-color: {bg};
         }}
         QTabBar {{
@@ -774,4 +774,10 @@ QListWidget#WatchedFolderList::item {{
 QListWidget#WatchedFolderList::item:selected {{
     background-color: {accent_subtle};
     color: {accent};
+}}
+
+QFrame#TerminalContainer {{
+    background-color: {terminal_bg};
+    border: 1px solid {border};
+    border-radius: 8px;
 }}

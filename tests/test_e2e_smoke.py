@@ -14,7 +14,7 @@ from core.command_builder import build_plan_from_state
 from core.e2e_smoke import (
     create_sample_png,
     ensure_real_immich_go,
-    execute_plan_via_launcher_env,
+    execute_plan_via_pty_env,
     run_real_e2e_smoke,
     verify_immich_has_assets,
 )
@@ -91,9 +91,7 @@ def test_create_sample_png(tmp_path: Path) -> None:
     assert len(data) > 20
 
 
-def test_execute_plan_via_launcher_env_injects_secret(
-    tmp_path: Path, monkeypatch
-) -> None:
+def test_execute_plan_via_pty_env_injects_secret(tmp_path: Path, monkeypatch) -> None:
     secret = "secret-e2e-token-123"
     monkeypatch.setenv("GITHUB_TOKEN", "ghs_must_not_leak")
     monkeypatch.setenv("GH_TOKEN", "ghp_must_not_leak")
@@ -117,7 +115,7 @@ print("ok")
         binary_path=str(exe),
         dry_run=True,
     )
-    code, stdout, stderr = execute_plan_via_launcher_env(plan, timeout=15)
+    code, stdout, stderr = execute_plan_via_pty_env(plan, timeout=15)
     assert code == 0, stderr
     assert "ok" in stdout
 

@@ -27,8 +27,8 @@ flowchart TB
         Validator[validation]:::coreStyle
         Config[config_manager<br/>TOML + keyring]:::coreStyle
         BinMgr[binary_manager<br/>GitHub Releases]:::coreStyle
-        Tracker[process_tracker<br/>Lock files]:::coreStyle
-        Terminal[terminal_launcher]:::runStyle
+        RunEngine[run_engine<br/>alacritty_pty + PTY]:::runStyle
+        RunHist[run_history<br/>logs + history]:::coreStyle
     end
 
     subgraph Ext["External"]
@@ -45,10 +45,9 @@ flowchart TB
     Builder --> Validator
     GuiPkg --> Config
     GuiPkg --> BinMgr
-    GuiPkg --> Tracker
-    Builder -->|argv + env| Terminal
-    Tracker -->|lock gates launch| Terminal
-    Terminal -->|launch subprocess| ImmichGo
+    Builder -->|argv + env| RunEngine
+    RunEngine -->|in-app PTY child| ImmichGo
+    RunEngine -->|redacted transcripts| RunHist
     BinMgr -->|download / verify SHA256| GitHub
     Config -->|pre-flight ping| ImmichAPI
     ImmichGo -->|upload / archive / stack| ImmichAPI
@@ -67,6 +66,7 @@ immich-go-gui/
 │   │   ├── droppable.py   # DroppableLineEdit, DroppablePlainTextEdit
 │   │   ├── status_card.py # Live status summary card
 │   │   ├── navigation.py  # NavItem sidebar navigation
+│   │   ├── terminal_canvas.py # Embedded Alacritty QPainter PTY canvas
 │   │   ├── activity_feed.py # Live monitor upload/activity feed
 │   │   └── ...            # cards, base_page, advanced_flag_row, etc.
 │   ├── mixins/            # Focused QMainWindow mixins
@@ -88,6 +88,7 @@ immich-go-gui/
 │   ├── tabs/              # Tab builder modules
 │   │   ├── config_tab.py  # Server & credentials configuration tab
 │   │   ├── monitor_tab.py # Backup monitor tab (watched folders, schedule, network)
+│   │   ├── runs_tab.py    # Embedded Runs terminal, completion banner & history
 │   │   ├── stack_tab.py   # Photo stacking subcommand tab
 │   │   ├── upload/        # Upload subcommand tabs (folder, GP, icloud, picasa, immich)
 │   │   └── archive/       # Archive subcommand tabs (folder, GP, icloud, picasa, immich)
@@ -103,8 +104,8 @@ immich-go-gui/
 │   ├── profile_manager.py # Multi-profile index
 │   ├── binary_manager.py  # immich-go download / versions
 │   ├── network.py         # Pre-flight Immich checks
-│   ├── process_tracker.py # Run locks
-│   ├── terminal_launcher.py
+│   ├── run_engine.py      # Embedded alacritty_pty run controller & env prep
+│   ├── run_history.py     # Per-profile run history & secret-free logs
 │   ├── validation.py
 │   ├── cli_help.py / cli_contract.py
 │   ├── monitor_config.py  # Monitor settings model + persistence
@@ -115,7 +116,7 @@ immich-go-gui/
 │   ├── activity_monitor.py# Activity-based auto-pause detection
 │   ├── network_awareness.py # Metered/SSID/offline detection & policy
 │   └── __init__.py        # Public re-exports
-├── tests/                 # Focused Pytest modules (33 modules, ~580 tests)
+├── tests/                 # Focused Pytest modules (33 modules, ~599 tests)
 ├── scripts/               # CLI help capture, sync checks, packaged Linux verifier, review bundles
 ├── docs/                  # User + developer + reference docs
 ├── packaging/             # Linux nfpm + Windows Inno Setup
@@ -128,7 +129,7 @@ immich-go-gui/
 |-------|-------|----------------|
 | **Entrypoint** | `app.py` | App startup, exception hook, CLI smoke flags (`--self-test`, `--smoke-test-gui`, `--smoke-test-terminal`) |
 | **UI** | `gui/`, `theme.py` | Window management, tab builders, mixins, widgets, visual feedback |
-| **Core** | `core/*.py` | CLI schema, command building, config, binary mgmt, process locks, monitor logic |
+| **Core** | `core/*.py` | CLI schema, command building, config, binary mgmt, PTY run engine/history, monitor logic |
 | **External** | immich-go CLI, Immich API, GitHub Releases | Runtime dependencies |
 
 The `core/` package MUST NOT import PySide6 or Qt. All network, file I/O, subprocess, and keyring operations live here so unit tests can run headlessly.
@@ -141,8 +142,8 @@ flowchart LR
     Build --> Plan[CommandPlan<br/>argv · env · warnings]
     Plan --> Mask[mask_command_for_display]
     Mask --> Preview[Preview pane]
-    Plan --> Launch[terminal_launcher]
-    Launch --> Terminal[External terminal<br/>argv + env]
+    Plan --> Launch[run_engine]
+    Launch --> Terminal[Embedded Alacritty PTY<br/>in-memory env + argv]
 ```
 
 ### Typical Run Sequence
@@ -164,23 +165,22 @@ Builder-->>GUI: Generated Command
 
 User->>GUI: Start
 
-GUI->>Process: Launch Process
+GUI->>Process: Launch in Runs PTY
 
 Process->>Immich: Execute immich-go
 
 Immich-->>Process: Progress
 
-Process-->>GUI: Live Logs
+Process-->>GUI: Live Canvas + History
 
 GUI-->>User: Status Updates
 ```
 
-1. User fills form fields on a workflow tab in `app.py`.
+1. User fills form fields on a workflow tab in `gui/`.
 2. `build_plan_from_state()` in `core/command_builder.py` validates input and produces a `CommandPlan` (argv + env + masked display).
 3. Pre-flight check calls `core/network.py` for server-required tabs.
-4. `core/process_tracker.py` creates a lock file to prevent concurrent runs.
-5. `core/terminal_launcher.py` opens an external terminal running immich-go with the constructed argv and env.
-6. Lock is released when the process exits (Windows uses a heartbeat helper for cleanup).
+4. `core/run_engine.py` (`RunController.start`) spawns `immich-go` directly inside an in-app `alacritty_pty` PTY with scrubbed in-memory environment variables and switches to the `Runs` page.
+5. Output renders live via `gui/widgets/terminal_canvas.py`; completion writes a secret-redacted `.log` via `core/run_history.py` and displays a summary banner.
 
 ## CLI Parity Model
 
@@ -219,12 +219,12 @@ See [Environment Variables](../reference/environment-variables.md) for the env v
 - **Session-only:** Workflow tab widgets and per-tab advanced rows (`collect_form_state()` at run time; not written to disk)
 - Legacy QSettings and v2 `form_state` migration handled on startup
 
-## Process Lock Lifecycle
+## Embedded Run & History Lifecycle
 
-Lock files live in `{config_dir}/locks/run_{id}.lock` as JSON documents tracking GUI PID, tab key, and command summary.
+Manual commands run directly inside `RunsPage` (`TerminalCanvas` + `core/run_engine.RunController`) using an embedded `alacritty_pty.PtySession`:
 
-- **POSIX:** Launcher uses a temporary run directory with safe `$HOME` fallback to avoid CWD deletion errors.
-- **Windows:** `.bat` launcher runs a background `.heartbeat` process to clean `.lock` files if the terminal is killed abruptly.
+- **POSIX & Windows:** `alacritty_pty` isolates environment variables strictly in memory, strips `GITHUB_TOKEN`/`GH_TOKEN` and AppImage `LD_LIBRARY_PATH` overrides, and manages child process groups (POSIX) or Job Objects (Windows) for deterministic cancellation.
+- **History & Recovery:** Active and finished runs persist per profile under `runs/history.toml` and `0600` `.log` files (`core/run_history.py`); stale `running` entries whose owning GUI PID has exited are reconciled to `interrupted` at startup.
 
 ## Monitor (Backup) Subsystem
 

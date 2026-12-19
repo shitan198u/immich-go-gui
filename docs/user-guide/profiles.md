@@ -12,10 +12,12 @@ Profiles are stored under the config directory:
 └── profiles/
     ├── default/
     │   ├── config.toml           # Configuration-page settings
-    │   └── secrets.toml          # Plaintext secrets (fallback only)
+    │   ├── secrets.toml          # Plaintext secrets (fallback only)
+    │   └── runs/                 # Per-profile run history & redacted logs
     └── work/
         ├── config.toml
-        └── secrets.toml
+        ├── secrets.toml
+        └── runs/
 ```
 
 The **default** profile is created automatically on first run. It cannot be renamed or deleted.
@@ -50,7 +52,7 @@ Invalid characters such as `/` or `\` are rejected.
 Each profile's `config.toml` includes (schema v3):
 
 - Server URL, skip SSL, and **client timeout**
-- Theme, advanced mode, preferred terminal, allow untested updates
+- Theme, advanced mode, allow untested updates
 - Secret provider preference
 
 Workflow tab fields and per-tab advanced rows are **not** stored per profile — they are session-only.

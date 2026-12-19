@@ -204,11 +204,6 @@ class PersistenceMixin:
                 self.app_config.allow_untested_updates
             )
 
-        if "preferred_terminal" in self.inputs["config"]:
-            self.inputs["config"]["preferred_terminal"].setCurrentText(
-                self.app_config.preferred_terminal
-            )
-
         self.theme_mode = normalize_theme_mode(self.app_config.theme_mode)
 
         if hasattr(self, "_reset_password_visibility"):
@@ -337,9 +332,6 @@ class PersistenceMixin:
             ].isChecked()
             if config_inputs.get("allow_untested_updates")
             else False,
-            "preferred_terminal": config_inputs["preferred_terminal"].currentText()
-            if config_inputs.get("preferred_terminal")
-            else "auto",
             "theme_mode": self.theme_mode_combo.currentText()
             if hasattr(self, "theme_mode_combo")
             else normalize_theme_mode(self.theme_mode),
@@ -411,6 +403,7 @@ class PersistenceMixin:
                 key="api_key",
                 value=api_key,
                 provider=self.app_config.secrets_provider,
+                warn_fn=self._warn_keyring_disabled_plaintext,
             )
         except OSError as exc:
             QMessageBox.critical(
@@ -485,11 +478,6 @@ class PersistenceMixin:
                 "allow_untested_updates"
             ].isChecked()
 
-        if "preferred_terminal" in self.inputs["config"]:
-            self.app_config.preferred_terminal = self.inputs["config"][
-                "preferred_terminal"
-            ].currentText()
-
         if hasattr(self, "theme_mode_combo"):
             self.app_config.theme_mode = self.theme_mode_combo.currentText()
 
@@ -541,6 +529,7 @@ class PersistenceMixin:
                 key="admin_api_key",
                 value=admin_key,
                 provider=self.app_config.secrets_provider,
+                warn_fn=self._warn_keyring_disabled_plaintext,
             )
         except OSError as exc:
             QMessageBox.critical(
@@ -886,6 +875,10 @@ class PersistenceMixin:
 
     def _probe_keyring(self) -> bool:
         """One-time check: can we actually talk to the keyring?"""
+        from core.config_manager import _keyring_disabled
+
+        if _keyring_disabled():
+            return False
         try:
             import keyring
 
@@ -893,6 +886,20 @@ class PersistenceMixin:
             return True
         except Exception:
             return False
+
+    def _warn_keyring_disabled_plaintext(self, message: str) -> None:
+        """Warn before storing secrets in plaintext while keyring is disabled."""
+        import os
+
+        if os.environ.get("IMMICH_GO_GUI_HEADLESS"):
+            if hasattr(self, "log"):
+                self.log.warning(message)
+            return
+        QMessageBox.warning(
+            cast(QWidget, self),
+            "Keyring Disabled",
+            message,
+        )
 
     def _secrets_file_has_key(self) -> bool:
         from core.config_manager import load_secrets

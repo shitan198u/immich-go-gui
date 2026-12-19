@@ -5,6 +5,7 @@ description = "Cross-platform desktop GUI for immich-go — configure, preview, 
 readme = "README.md"
 requires-python = ">=3.13.0, <3.14"
 dependencies = [
+    "alacritty-pty",
     "idna>=3.15",
     "keyring>=25.0.0",
     "packaging>=24.0.0",
@@ -19,6 +20,7 @@ dependencies = [
 [dependency-groups]
 dev = [
     "cairosvg>=2.7.1",
+    "maturin>=1.7",
     "mkdocs>=1.6.1",
     "mkdocs-autorefs>=1.2.0",
     "mkdocs-git-revision-date-localized-plugin>=1.3.0",
@@ -36,6 +38,9 @@ dev = [
     "ruff>=0.9.0",
     "ty>=0.0.65",
 ]
+
+[tool.uv.sources]
+alacritty-pty = { path = "crates/alacritty_pty" }
 
 [tool.pytest.ini_options]
 minversion = "7.0"

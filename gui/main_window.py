@@ -19,11 +19,8 @@ from core.config_manager import (
 )
 from core.logging_config import setup_logging
 from core.models import AppConfig
-from core.process_tracker import (
-    cleanup_stale_locks,
-    scan_locks,
-)
 from core.profile_manager import active_profile_name
+from core.run_history import reconcile_interrupted_runs
 from gui.browse_dialogs import BrowseDialogsMixin
 from gui.mixins.app_update import AppUpdateMixin
 from gui.mixins.binary_ui import BinaryUIMixin
@@ -41,6 +38,7 @@ from gui.mixins.profiles_ui import ProfilesUIMixin
 from gui.mixins.status import StatusMixin
 from gui.mixins.theme_mixin import ThemeMixin
 from gui.tabs.config_tab import build_config_tab
+from gui.tabs.runs_tab import RunsPage
 from gui.tray import TrayManager
 from theme import (
     THEME_SYSTEM,
@@ -48,6 +46,14 @@ from theme import (
     connect_system_theme_changes,
     normalize_theme_mode,
 )
+
+
+def create_qsettings() -> QSettings:
+    """Create app settings, honoring an INI-path override for isolated harnesses."""
+    override = os.environ.get("IMMICH_GO_GUI_SETTINGS_PATH", "").strip()
+    if override:
+        return QSettings(override, QSettings.Format.IniFormat)
+    return QSettings("Shitan198u", "ImmichGoGUI")
 
 
 def _monitor_widget_property(name: str) -> property:
@@ -111,6 +117,7 @@ class ImmichGoGUI(
         "archive",
         "stack",
         "monitor",
+        "runs",
     ]
 
     _MONITOR_WIDGET_ATTRS = (
@@ -146,19 +153,16 @@ class ImmichGoGUI(
         self.resize(1250, 750)
         self.setMinimumSize(900, 600)
 
+        self._pending_close_after_cancel = False
+        self._quit_on_deferred_close = False
         self.log = setup_logging()
         self.log.info("GUI started, profile=%s", active_profile_name())
 
         self.binary_manager = BinaryManager()
         self.app_config = AppConfig()
-        self.settings = QSettings("Shitan198u", "ImmichGoGUI")
+        self.settings = create_qsettings()
 
         SecretStore.migrate_from_qsettings(self.settings)
-
-        self._cleanup_timer = QTimer(self)
-        self._cleanup_timer.timeout.connect(self._run_periodic_temp_cleanup)
-        self._cleanup_timer.start(6 * 3600 * 1000)  # 6 hours
-        QTimer.singleShot(50, self._run_deferred_startup_cleanup)
 
         self._status_debounce = QTimer(self)
         self._status_debounce.setSingleShot(True)
@@ -192,12 +196,25 @@ class ImmichGoGUI(
         self.archive_page = self._build_archive_page()
         self.stack_tab = self._build_stack_page_slot()
         self.monitor_tab = self._build_monitor_page_slot()
+        startup_profile = active_profile_name()
+        try:
+            reconcile_interrupted_runs(startup_profile)
+        except OSError as exc:
+            self.log.warning(
+                "Failed to reconcile interrupted runs for profile %s: %s",
+                startup_profile,
+                exc,
+            )
+        self.runs_page = RunsPage(self)
+        self.runs_page.runFinished.connect(self._on_manual_run_finished)
+        self.runs_page.runAgainRequested.connect(self._on_run_again_requested)
 
         self.stacked_widget.addWidget(self.config_tab)
         self.stacked_widget.addWidget(self.upload_page)
         self.stacked_widget.addWidget(self.archive_page)
         self.stacked_widget.addWidget(self.stack_tab)
         self.stacked_widget.addWidget(self.monitor_tab)
+        self.stacked_widget.addWidget(self.runs_page)
 
         self.stacked_widget.setCurrentIndex(0)
         self.update_header_crumb("configuration")
@@ -218,6 +235,9 @@ class ImmichGoGUI(
             self.load_configuration()
         else:
             self.load_configuration(async_secrets=True)
+
+        if hasattr(self, "runs_page"):
+            self.runs_page.refresh_history()
 
         if getattr(self, "_applied_theme", None) is None:
             self.apply_theme(self.theme_mode)
@@ -242,13 +262,6 @@ class ImmichGoGUI(
                     "Consider installing a Secret Service provider "
                     "(GNOME Keyring, KWallet) for secure storage.",
                 )
-
-        active_locks = scan_locks()
-        self.active_lock_paths = {lock.lock_path for lock in active_locks}
-        self.active_lock_path = active_locks[0].lock_path if active_locks else None
-        self.running_process = bool(self.active_lock_paths)
-        if self.active_lock_path:
-            self._start_process_timer()
 
         self.stacked_widget.currentChanged.connect(self._on_main_tab_changed)
 
@@ -289,19 +302,6 @@ class ImmichGoGUI(
         self.launch_on_startup_check.toggled.connect(self._set_launch_on_startup)
         if hasattr(self, "_connect_monitor_widget_signals"):
             self._connect_monitor_widget_signals()
-
-    def _run_periodic_temp_cleanup(self) -> None:
-        from core.terminal_launcher import cleanup_stale_temp_dirs
-
-        cleanup_stale_temp_dirs(max_age_hours=24)
-
-    def _run_deferred_startup_cleanup(self) -> None:
-        if getattr(self, "_is_closing", False):
-            return
-        from core.terminal_launcher import cleanup_stale_temp_dirs
-
-        cleanup_stale_temp_dirs()
-        cleanup_stale_locks()
 
     def _on_monitor_enabled_toggled(self, enabled: bool) -> None:
         self.set_monitor_enabled(enabled)
@@ -401,34 +401,14 @@ class ImmichGoGUI(
         )
         return build_environment(tab_key, server, api_key, from_server, from_api_key)
 
-    def _start_process_timer(self):
-        if not hasattr(self, "check_process_timer"):
-            self.check_process_timer = QTimer(self)
-            self.check_process_timer.timeout.connect(self._check_lock_file)
-        if not self.check_process_timer.isActive():
-            self.check_process_timer.start(1000)
-
-    def _check_lock_file(self):
-        active_locks = scan_locks()
-        self.active_lock_paths = {lock.lock_path for lock in active_locks}
-        self.active_lock_path = active_locks[0].lock_path if active_locks else None
-
-        if not self.active_lock_paths:
-            if hasattr(self, "check_process_timer"):
-                self.check_process_timer.stop()
-            self.running_process = False
-            self.update_status()
-            return
-
-        self.running_process = True
-        self.update_status()
-
     def closeEvent(self, event):
-        if not getattr(self, "_force_close", False) and hasattr(self, "tray_manager"):
-            if self.tray_manager.handle_close(event):
-                return
-
         if getattr(self, "_force_close", False):
+            self._pending_close_after_cancel = False
+            if self._cancel_active_manual_run() is False:
+                self._pending_close_after_cancel = True
+                event.ignore()
+                return
+            self._quit_on_deferred_close = False
             self._is_closing = True
             self._shutdown_monitor_safely()
             if hasattr(self, "log"):
@@ -436,27 +416,90 @@ class ImmichGoGUI(
             event.accept()
             return
 
-        active_locks = scan_locks()
-        active_paths = getattr(self, "active_lock_paths", set())
-        if active_locks or active_paths:
-            reply = QMessageBox.question(
-                self,
-                "Running Command Detected",
-                "A command appears to still be running in an external terminal.\n\nClose the GUI anyway?",
-                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
-                QMessageBox.StandardButton.No,
+        cancel_manual_on_close = False
+        if hasattr(self, "has_active_manual_run") and self.has_active_manual_run():
+            box = QMessageBox(self)
+            box.setIcon(QMessageBox.Icon.Question)
+            box.setWindowTitle("Run In Progress")
+            box.setText(
+                "An immich-go command is currently running inside the Runs view."
             )
-            if reply != QMessageBox.StandardButton.Yes:
+            box.setInformativeText(
+                "Closing cancels the active command unless you keep the app running in the tray."
+            )
+            tray = getattr(self, "tray_manager", None)
+            btn_tray = None
+            if tray is not None and getattr(tray, "tray_available", False):
+                btn_tray = box.addButton(
+                    "Keep in Tray", QMessageBox.ButtonRole.AcceptRole
+                )
+            btn_cancel_quit = box.addButton(
+                "Cancel Run && Quit", QMessageBox.ButtonRole.DestructiveRole
+            )
+            btn_stay = box.addButton("Don't Quit", QMessageBox.ButtonRole.RejectRole)
+            box.setDefaultButton(btn_stay)
+            box.exec()
+            clicked = box.clickedButton()
+            if btn_tray is not None and clicked == btn_tray:
+                self._pending_close_after_cancel = False
+                self._quit_on_deferred_close = False
+                self.hide()
+                tray.notify(
+                    "Immich-Go GUI",
+                    "Run continues in background. Right-click the tray icon to reopen or quit.",
+                    duration_ms=3000,
+                )
                 event.ignore()
                 return
+            if clicked != btn_cancel_quit:
+                self._pending_close_after_cancel = False
+                self._quit_on_deferred_close = False
+                event.ignore()
+                return
+            cancel_manual_on_close = True
+        elif hasattr(self, "tray_manager") and self.tray_manager.handle_close(event):
+            return
 
         reply = self._prompt_save_pending_configuration("closing")
         if reply == QMessageBox.StandardButton.Cancel:
+            self._pending_close_after_cancel = False
+            self._quit_on_deferred_close = False
             event.ignore()
             return
         if reply == QMessageBox.StandardButton.Save:
             self._save_pending_configuration(show_popup=False)
 
+        if cancel_manual_on_close:
+            self._pending_close_after_cancel = False
+            if self._cancel_active_manual_run() is False:
+                pending_box = QMessageBox(self)
+                pending_box.setIcon(QMessageBox.Icon.Warning)
+                pending_box.setWindowTitle("Run Finalization Pending")
+                pending_box.setText(
+                    "The active run was cancelled, but saving its log or history is still pending."
+                )
+                pending_box.setInformativeText(
+                    "Wait to automatically finish closing once persistence succeeds, or force quit now."
+                )
+                btn_wait = pending_box.addButton(
+                    "Wait && Close When Saved", QMessageBox.ButtonRole.AcceptRole
+                )
+                btn_force = pending_box.addButton(
+                    "Force Quit Without Saving", QMessageBox.ButtonRole.DestructiveRole
+                )
+                pending_box.setDefaultButton(btn_wait)
+                pending_box.exec()
+                if pending_box.clickedButton() != btn_force:
+                    if (
+                        hasattr(self, "has_active_manual_run")
+                        and self.has_active_manual_run()
+                    ):
+                        self._pending_close_after_cancel = True
+                        event.ignore()
+                        return
+
+        self._pending_close_after_cancel = False
+        self._quit_on_deferred_close = False
         self._is_closing = True
         self._shutdown_monitor_safely()
         if hasattr(self, "log"):

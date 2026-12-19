@@ -107,7 +107,7 @@ Copy assets from **another Immich server** to your configured destination server
 4. Set the source path (drag-and-drop supported).
 5. Adjust filters and options as needed — prefer **Dry run** on first attempt.
 6. Review the masked command preview.
-7. Click **Run** — a terminal window opens running immich-go.
+7. Click **Run** — the GUI switches to the embedded **Runs** view and streams `immich-go` inside the built-in terminal.
 
 The GUI performs a pre-flight server connection check before launch.
 
@@ -115,7 +115,7 @@ The GUI performs a pre-flight server connection check before launch.
 
 - Start with a date range or a single folder before the full Takeout
 - Use a dedicated [profile](profiles.md) when testing against a staging Immich instance
-- Watch the terminal for immich-go progress; close it only when finished so the GUI lock clears
+- Watch the **Runs** view for immich-go progress; use **Cancel Run** if you need to stop the job cleanly
 - See [Choose Your Workflow](choose-your-workflow.md) for migration recipes
 
 ## Further Reading

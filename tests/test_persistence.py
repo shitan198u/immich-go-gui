@@ -220,7 +220,6 @@ def test_close_event_server_dirty_calls_save_server_details(gui, monkeypatch):
         "save_configuration",
         lambda show_popup=True: calls.__setitem__("config", calls["config"] + 1),
     )
-    monkeypatch.setattr("gui.main_window.scan_locks", list)
     gui._mark_configuration_clean()
     gui._mark_server_details_clean()
     gui.inputs["config"]["server"].setText("http://changed:2283")
@@ -248,6 +247,73 @@ def test_config_roundtrip(tmp_path, monkeypatch):
     assert loaded.server_url == "http://localhost:2283"
     assert loaded.skip_ssl is True
     assert loaded.allow_untested_updates is True
+
+
+def test_keyring_disabled_warns_shadows_stale_keyring_and_blocks_copy(
+    tmp_path, monkeypatch, gui
+):
+    from core.config_manager import (
+        SecretStore,
+        _keyring_disabled,
+        clear_api_key,
+        load_secrets,
+    )
+    from gui.mixins.persistence import PersistenceMixin
+
+    cfg_file = tmp_path / "config.toml"
+    monkeypatch.setenv("IMMICH_GO_GUI_CONFIG", str(cfg_file))
+
+    monkeypatch.setenv("IMMICH_GO_GUI_NO_KEYRING", "on")
+    assert _keyring_disabled() is False
+
+    monkeypatch.setenv("IMMICH_GO_GUI_NO_KEYRING", " True ")
+    assert _keyring_disabled() is True
+    assert PersistenceMixin._probe_keyring(gui) is False
+    assert SecretStore.copy_secrets("default", "copy") is False
+
+    warnings: list[str] = []
+    res = save_secret_with_fallback(
+        profile_name="default",
+        key="api_key",
+        value="new-secret",
+        provider="keyring",
+        warn_fn=warnings.append,
+    )
+    assert res.provider_used == "config"
+    assert len(warnings) == 1
+    assert "plaintext" in warnings[0].lower()
+    assert "_file_override_keys" in load_secrets()
+
+    # Re-enabling keyring must still prefer the replacement shadowed by override marker
+    monkeypatch.delenv("IMMICH_GO_GUI_NO_KEYRING", raising=False)
+    monkeypatch.setattr(
+        SecretStore, "get_secret", staticmethod(lambda _p, _k: "stale-kr-value")
+    )
+    assert (
+        get_secret_with_fallback(
+            profile_name="default",
+            key="api_key",
+            provider="keyring",
+        )
+        == "new-secret"
+    )
+
+    clear_api_key()
+    assert "api_key" not in load_secrets().get("_file_override_keys", [])
+
+
+def test_create_qsettings_honors_ini_override(tmp_path, monkeypatch):
+    from pathlib import Path
+
+    from PySide6.QtCore import QSettings
+
+    from gui.main_window import create_qsettings
+
+    ini_path = tmp_path / "isolated" / "settings.ini"
+    monkeypatch.setenv("IMMICH_GO_GUI_SETTINGS_PATH", str(ini_path))
+    settings = create_qsettings()
+    assert settings.format() == QSettings.Format.IniFormat
+    assert Path(settings.fileName()) == ini_path
 
 
 def test_secret_store_profile_scoped(monkeypatch):
@@ -771,3 +837,110 @@ def test_explicit_empty_api_key_save_prevents_legacy_resurrection(monkeypatch):
     assert SecretStore.set_secret("default", "api_key", "") is True
     assert SecretStore.get_secret("default", "api_key") == ""
     assert "immich_api_key" not in store
+
+
+def test_copy_secrets_rolls_back_partial_writes_and_restores_previous(monkeypatch):
+    store: dict[str, str] = {
+        "src:api_key": "SRC_API",
+        "src:admin_api_key": "SRC_ADMIN",
+        "dst:api_key": "PREV_DST_API",
+    }
+
+    class _MockKeyring:
+        def get_password(self, _svc, user):
+            return store.get(user, "")
+
+        def set_password(self, _svc, user, val):
+            if user == "dst:admin_api_key":
+                raise RuntimeError("keyring write failed")
+            store[user] = val
+
+        def delete_password(self, _svc, user):
+            store.pop(user, None)
+
+    monkeypatch.setattr("core.config_manager._get_keyring", lambda: _MockKeyring())
+    monkeypatch.delenv("IMMICH_GO_GUI_NO_KEYRING", raising=False)
+
+    assert SecretStore.copy_secrets("src", "dst") is False
+    # Pre-existing dst:api_key restored; dst:admin_api_key absent
+    assert store["dst:api_key"] == "PREV_DST_API"
+    assert "dst:admin_api_key" not in store
+
+    # When destination had no prior entries, newly written api_key is removed
+    store.pop("dst:api_key")
+    assert SecretStore.copy_secrets("src", "dst") is False
+    assert "dst:api_key" not in store
+    assert "dst:admin_api_key" not in store
+
+
+def test_create_profile_rollback_preserves_preexisting_destination_files(
+    tmp_path, monkeypatch
+):
+    from core.config_manager import SecretStore
+    from core.profile_manager import (
+        clear_profiles_cache,
+        create_profile,
+        profile_config_path,
+        profile_dir,
+        profile_secrets_path,
+    )
+
+    monkeypatch.setenv("IMMICH_GO_GUI_CONFIG", str(tmp_path / "config.toml"))
+    clear_profiles_cache()
+    create_profile("src")
+    profile_config_path("src").write_text('server = "http://src"\n', encoding="utf-8")
+    # Intentionally omit src secrets.toml to verify dst's pre-existing secrets.toml survives
+
+    dst_dir = profile_dir("dst")
+    dst_dir.mkdir(parents=True, exist_ok=True)
+    dst_sec = profile_secrets_path("dst")
+    dst_sec.write_text('api_key = "keep-preexisting-secret"\n', encoding="utf-8")
+    extra_note = dst_dir / "notes.txt"
+    extra_note.write_text("keep-note", encoding="utf-8")
+
+    monkeypatch.setattr(SecretStore, "copy_secrets", staticmethod(lambda _s, _d: False))
+    with pytest.raises(RuntimeError, match="Failed to copy secrets"):
+        create_profile("dst", copy_from="src")
+
+    # Newly created dst config.toml is rolled back; pre-existing files remain intact
+    assert not profile_config_path("dst").exists()
+    assert (
+        dst_sec.read_text(encoding="utf-8") == 'api_key = "keep-preexisting-secret"\n'
+    )
+    assert extra_note.read_text(encoding="utf-8") == "keep-note"
+
+    # When dst config.toml ALSO pre-existed, rollback restores its original contents
+    dst_cfg = profile_config_path("dst")
+    dst_cfg.write_text('server = "http://original-dst"\n', encoding="utf-8")
+    with pytest.raises(RuntimeError, match="Failed to copy secrets"):
+        create_profile("dst", copy_from="src")
+    assert dst_cfg.read_text(encoding="utf-8") == 'server = "http://original-dst"\n'
+
+
+def test_copy_secrets_aborts_before_writing_when_backup_read_fails(monkeypatch):
+    from core.config_manager import SecretStore
+
+    store: dict[str, str] = {
+        "src:api_key": "dummy-src-1",
+        "src:admin_api_key": "dummy-src-2",
+        "dst:api_key": "dummy-dst-1",
+    }
+    writes: list[tuple[str, str]] = []
+
+    class _FlakyReadKeyring:
+        def get_password(self, _service: str, user: str) -> str | None:
+            if user == "dst:api_key":
+                raise RuntimeError("keyring read failed")
+            return store.get(user)
+
+        def set_password(self, _service: str, user: str, val: str) -> None:
+            writes.append((user, val))
+            store[user] = val
+
+        def delete_password(self, _service: str, user: str) -> None:
+            store.pop(user, None)
+
+    monkeypatch.setattr("core.config_manager._get_keyring", lambda: _FlakyReadKeyring())
+    assert SecretStore.copy_secrets("src", "dst") is False
+    assert writes == []
+    assert store["dst:api_key"] == "dummy-dst-1"

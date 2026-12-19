@@ -47,13 +47,23 @@ _SENSITIVE_CHILD_ENV_KEYS = (
 )
 
 
+def is_sensitive_child_env_key(key: str) -> bool:
+    """Return True when *key* must be stripped from child-process environments."""
+    return key in _SENSITIVE_CHILD_ENV_KEYS
+
+
+def strip_sensitive_env_keys(env: dict[str, str]) -> None:
+    """Remove sensitive host tokens and GUI secrets from *env* in place."""
+    for key in _SENSITIVE_CHILD_ENV_KEYS:
+        env.pop(key, None)
+
+
 def scrub_sensitive_env(extra: dict[str, str] | None = None) -> dict[str, str]:
     """Return a child-process env copy with CI/host tokens and API keys removed."""
     env = os.environ.copy()
     if extra:
         env.update(extra)
-    for key in _SENSITIVE_CHILD_ENV_KEYS:
-        env.pop(key, None)
+    strip_sensitive_env_keys(env)
     return env
 
 

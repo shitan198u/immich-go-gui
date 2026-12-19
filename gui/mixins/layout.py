@@ -167,6 +167,7 @@ class LayoutMixin:
         "archive",
         "stack",
         "monitor",
+        "runs",
     ]
 
     def _get_active_tab_key(self) -> str:
@@ -183,6 +184,8 @@ class LayoutMixin:
             return "stack"
         if idx == 4:
             return "monitor"
+        if idx == 5:
+            return "runs"
         return "config"
 
     def _connect_tab_signals(self, tab_key: str) -> None:
@@ -361,6 +364,9 @@ class LayoutMixin:
             self._ensure_monitor_tab_built()
             self.update_status()
             return
+        if index == 5:
+            self.update_status()
+            return
         tab_key = self._get_active_tab_key()
         self._ensure_tab_built(tab_key)
         self.update_status()
@@ -463,6 +469,11 @@ class LayoutMixin:
         )
         sidebar_layout.addWidget(self.btn_monitor)
 
+        self.btn_runs = NavItem("Runs", None)
+        self.btn_runs.icon_name = "terminal"
+        self.btn_runs.clicked.connect(lambda: self.switch_tab(5, "runs", self.btn_runs))
+        sidebar_layout.addWidget(self.btn_runs)
+
         sidebar_layout.addStretch()
 
         sidebar_divider = QFrame()
@@ -564,13 +575,21 @@ class LayoutMixin:
         footer_layout.setSpacing(10)
 
         self.lbl_running_warning = QLabel(
-            "Immich-Go is currently running in a terminal. "
-            "Close the terminal to run another command."
+            "Immich-Go is currently running in the Runs view."
         )
         self.lbl_running_warning.setObjectName("RunningWarning")
         self.lbl_running_warning.setStyleSheet("color: #EAB308; font-weight: 500;")
         self.lbl_running_warning.setVisible(False)
         footer_layout.addWidget(self.lbl_running_warning)
+
+        self.btn_view_run = QPushButton("View Active Run →")
+        self.btn_view_run.setObjectName("BtnFixConfig")
+        self.btn_view_run.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_view_run.setVisible(False)
+        self.btn_view_run.clicked.connect(
+            lambda: self.switch_tab(5, "runs", self.btn_runs)
+        )
+        footer_layout.addWidget(self.btn_view_run)
 
         self.lbl_footer_status = QLabel("")
         self.lbl_footer_status.setObjectName("FooterReadiness")
@@ -620,6 +639,27 @@ class LayoutMixin:
         if hasattr(self, "btn_run") and hasattr(self, "update_status"):
             self.update_status()
 
+    _SECTION_ROUTES: ClassVar[dict[str, tuple[int, str, str]]] = {
+        "configuration": (0, "configuration", "btn_config"),
+        "upload": (1, "upload \u00b7 from-folder", "btn_upload"),
+        "archive": (2, "archive \u00b7 from-folder", "btn_archive"),
+        "stack": (3, "stack", "btn_stack"),
+        "monitor": (4, "monitor", "btn_monitor"),
+        "runs": (5, "runs", "btn_runs"),
+    }
+
+    def switch_to_section(self, section: str) -> bool:
+        """Navigate to a named sidebar section via ``switch_tab``."""
+        route = self._SECTION_ROUTES.get(section)
+        if route is None or not hasattr(self, "switch_tab"):
+            return False
+        index, crumb, btn_attr = route
+        btn = getattr(self, btn_attr, None)
+        if btn is None:
+            return False
+        self.switch_tab(index, crumb, btn)
+        return True
+
     def switch_tab(self, index, crumb, btn):
         self.stacked_widget.setCurrentIndex(index)
         if index == 1 and hasattr(self, "upload_tabs"):
@@ -630,6 +670,8 @@ class LayoutMixin:
             crumb = _ARCHIVE_TABS[min(a, len(_ARCHIVE_TABS) - 1)][2]
         elif index == 4:
             crumb = "monitor"
+        elif index == 5:
+            crumb = "runs"
         self.update_header_crumb(crumb)
         for w in (
             self.btn_config,
@@ -637,10 +679,13 @@ class LayoutMixin:
             self.btn_archive,
             self.btn_stack,
             self.btn_monitor,
+            self.btn_runs,
         ):
             w.setChecked(False)
         btn.setChecked(True)
-        self.footer.setVisible(index not in (0, 4))
+        self.footer.setVisible(index not in (0, 4, 5))
+        if index == 5:
+            return
         tab_key = self._get_active_tab_key()
         self._ensure_tab_built(tab_key)
         if hasattr(self, "_sync_target_server_labels"):
@@ -666,6 +711,8 @@ class LayoutMixin:
             title = "Stack Assets"
         elif text == "monitor":
             title = "Backup Monitor"
+        elif text == "runs":
+            title = "Runs"
         else:
             title = "Immich Go GUI"
         self.lbl_app_name.setText(title)

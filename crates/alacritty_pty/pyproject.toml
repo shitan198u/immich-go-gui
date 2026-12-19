@@ -1,0 +1,13 @@
+[build-system]
+requires = ["maturin>=1.7,<2.0"]
+build-backend = "maturin"
+
+[project]
+name = "alacritty-pty"
+version = "0.1.0"
+description = "Headless alacritty_terminal + portable-pty Python extension for Immich-Go GUI"
+requires-python = ">=3.13"
+
+[tool.maturin]
+features = ["pyo3/extension-module"]
+module-name = "alacritty_pty"

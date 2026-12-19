@@ -182,15 +182,37 @@ class TrayManager:
         """Enable or disable minimize-to-tray behavior."""
         self._minimize_to_tray = bool(enabled and self.tray_available)
 
+    def notify(
+        self,
+        title: str,
+        message: str,
+        *,
+        warning: bool = False,
+        duration_ms: int = 4000,
+    ) -> bool:
+        """Show a system tray balloon notification when the tray is active."""
+        if (
+            getattr(self, "_is_shutdown", False)
+            or not getattr(self, "tray_available", False)
+            or not isValid(self._tray)
+        ):
+            return False
+        icon = (
+            QSystemTrayIcon.MessageIcon.Warning
+            if warning
+            else QSystemTrayIcon.MessageIcon.Information
+        )
+        self._tray.showMessage(title, message, icon, duration_ms)
+        return True
+
     def handle_close(self, event) -> bool:
         """Handle window close event. Returns True if handled (i.e., hidden to tray)."""
         if self._minimize_to_tray:
             self._window.hide()
-            self._tray.showMessage(
+            self.notify(
                 "Immich-Go GUI",
                 "Minimized to tray. Right-click the tray icon to quit.",
-                QSystemTrayIcon.MessageIcon.Information,
-                3000,
+                duration_ms=3000,
             )
             event.ignore()
             return True
@@ -206,8 +228,12 @@ class TrayManager:
         """Quit the application."""
         # Force close flag to skip confirmation
         self._window._force_close = True
-        self._window.close()
-        QApplication.instance().quit()
+        self._window._quit_on_deferred_close = True
+        if self._window.close():
+            self._window._quit_on_deferred_close = False
+            app = QApplication.instance()
+            if app is not None:
+                app.quit()
 
     def _on_tray_activated(self, reason: QSystemTrayIcon.ActivationReason) -> None:
         """Handle tray icon click/double-click."""

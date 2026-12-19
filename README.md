@@ -5,7 +5,7 @@
 [![immich-go](https://img.shields.io/badge/immich--go-0.32.0%20tested-blueviolet.svg)](https://github.com/simulot/immich-go)
 [![Docs Website](https://img.shields.io/badge/docs-website-e9533f.svg)](https://shitan198u.github.io/immich-go-gui/)
 
-A cross-platform desktop front-end for [immich-go](https://github.com/simulot/immich-go) — configure workflows with forms, preview the exact command, and launch it in a real terminal against your [Immich](https://immich.app/) server.
+A cross-platform desktop front-end for [immich-go](https://github.com/simulot/immich-go) — configure workflows with forms, preview the exact command, and run it in an embedded Alacritty-backed **Runs** terminal against your [Immich](https://immich.app/) server.
 
 📖 **Live Documentation Website**: [https://shitan198u.github.io/immich-go-gui/](https://shitan198u.github.io/immich-go-gui/)
 
@@ -31,8 +31,8 @@ New here? Start with **[docs/](docs/README.md)** — especially [Choose Your Wor
 | Area | Highlights |
 |------|------------|
 | **Workflows** | Upload & archive from folder, Google Photos, iCloud, Picasa, Immich; plus Stack |
-| **Config** | Multi-profile settings, themes (system/light/dark), preferred terminal |
-| **Safety** | Keyring secrets, env delivery, SSL warnings, process locks, dry-run |
+| **Config** | Multi-profile settings, themes (system/light/dark), embedded Runs view with history & cancel |
+| **Safety** | Keyring secrets, in-memory env delivery, log redaction, SSL warnings, dry-run |
 | **CLI parity** | Simple mode for common fields; advanced mode for full flag surface |
 | **Ops** | Binary manager, connection test, command preview, drag-and-drop paths |
 | **Platforms** | Windows installer/portable, macOS DMG, Linux AppImage/DEB/RPM/tarball |
@@ -78,7 +78,7 @@ See **[Platform Notes](docs/user-guide/platform-notes.md)** for Gatekeeper, AppI
 
 For contributors or users who prefer source:
 
-**Prerequisites:** Python **3.13** and [uv](https://docs.astral.sh/uv/getting-started/installation/).
+**Prerequisites:** Python **3.13**, [uv](https://docs.astral.sh/uv/getting-started/installation/), a C compiler/linker (e.g. `gcc` / Xcode Command Line Tools / MSVC Build Tools), and network access to build the bundled `alacritty_pty` native extension (`maturin` installs a Rust toolchain automatically if `cargo` is missing).
 
 ```bash
 git clone https://github.com/shitan198u/immich-go-gui.git

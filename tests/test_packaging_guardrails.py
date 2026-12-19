@@ -307,3 +307,29 @@ def test_windows_installer_iss_metadata():
     assert re.search(r"^VersionInfoProductName\s*=\s*.+$", content, re.MULTILINE)
     assert re.search(r"^VersionInfoProductTextVersion\s*=\s*.+$", content, re.MULTILINE)
     assert re.search(r"^VersionInfoCompany\s*=\s*.+$", content, re.MULTILINE)
+
+
+def test_alacritty_pty_crate_and_nuitka_bundling_present():
+    """Verify crates/alacritty_pty exists, is wired in pyproject.toml and app.py Nuitka pragmas."""
+    crate_dir = REPO_ROOT / "crates" / "alacritty_pty"
+    assert (crate_dir / "Cargo.toml").is_file()
+    assert (crate_dir / "pyproject.toml").is_file()
+    assert (crate_dir / "src" / "lib.rs").is_file()
+
+    pyproject_text = (REPO_ROOT / "pyproject.toml").read_text(encoding="utf-8")
+    assert '"alacritty-pty"' in pyproject_text
+    assert 'alacritty-pty = { path = "crates/alacritty_pty" }' in pyproject_text
+
+    app_text = (REPO_ROOT / "app.py").read_text(encoding="utf-8")
+    assert "--include-package=alacritty_pty" in app_text
+
+
+def test_dev_immich_harness_uses_isolated_defaults():
+    """Verify scripts/e2e/dev_immich.sh isolates ports, compose project, and XDG_CONFIG_HOME."""
+    dev_sh = REPO_ROOT / "scripts" / "e2e" / "dev_immich.sh"
+    assert dev_sh.is_file()
+    content = dev_sh.read_text(encoding="utf-8")
+    assert 'DEV_PROJECT="${DEV_PROJECT:-immich-gui-dev}"' in content
+    assert 'DEV_PORT="${DEV_PORT:-22840}"' in content
+    assert "XDG_CONFIG_HOME" in content
+    assert "provision_immich.sh" in content

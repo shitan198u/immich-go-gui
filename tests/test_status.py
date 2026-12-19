@@ -1,5 +1,3 @@
-from unittest.mock import patch
-
 from PySide6.QtWidgets import QMessageBox
 
 from core.command_builder import validate_state_light
@@ -22,24 +20,23 @@ def test_status_card_elides_and_sets_tooltip(qtbot):
         assert "…" in elided
 
 
-def test_running_process_boolean_state(gui):
-    gui.active_lock_path = None
-    gui.running_process = False
+def test_active_manual_run_status_state(gui, monkeypatch):
+    monkeypatch.setattr(gui, "has_active_manual_run", lambda: False)
     gui.update_status()
     assert gui.lbl_running_warning.isHidden() is True
+    assert gui.btn_view_run.isHidden() is True
 
-    gui.running_process = True
+    monkeypatch.setattr(gui, "has_active_manual_run", lambda: True)
     gui.update_status()
     assert gui.lbl_running_warning.isHidden() is False
+    assert gui.btn_view_run.isHidden() is False
+    assert not gui.btn_run.isEnabled()
+    assert not gui.btn_dry_run.isEnabled()
 
-    with patch(
-        "PySide6.QtWidgets.QMessageBox.question",
-        return_value=QMessageBox.StandardButton.Yes,
-    ):
-        gui.on_reset_run_state_clicked()
-        assert gui.running_process is False
-        assert gui.active_lock_path is None
-        assert gui.lbl_running_warning.isHidden() is True
+    monkeypatch.setattr(gui, "has_active_manual_run", lambda: False)
+    gui.update_status()
+    assert gui.lbl_running_warning.isHidden() is True
+    assert gui.btn_view_run.isHidden() is True
 
 
 def test_close_event_save_prompt(gui, monkeypatch):
@@ -57,7 +54,6 @@ def test_close_event_save_prompt(gui, monkeypatch):
         "_save_pending_configuration",
         lambda show_popup=False: calls.__setitem__("pending", calls["pending"] + 1),
     )
-    monkeypatch.setattr("gui.main_window.scan_locks", list)
     gui._mark_configuration_clean()
     gui._mark_server_details_clean()
     gui.inputs["config"]["server"].setText("http://changed:2283")
@@ -83,7 +79,6 @@ def test_close_event_both_tracks_dirty_single_prompt(gui, monkeypatch):
         "_save_pending_configuration",
         lambda show_popup=False: calls.__setitem__("pending", calls["pending"] + 1),
     )
-    monkeypatch.setattr("gui.main_window.scan_locks", list)
     gui._mark_configuration_clean()
     gui._mark_server_details_clean()
     gui.inputs["config"]["api_key"].setText("new-key")
@@ -110,7 +105,6 @@ def test_close_event_cancel_ignores(gui, monkeypatch):
         "_save_pending_configuration",
         lambda show_popup=False: (_ for _ in ()).throw(AssertionError("save")),
     )
-    monkeypatch.setattr("gui.main_window.scan_locks", list)
     gui._mark_configuration_clean()
     gui._mark_server_details_clean()
     gui.inputs["config"]["server"].setText("http://changed:2283")
@@ -134,7 +128,6 @@ def test_close_event_discard_no_save(gui, monkeypatch):
         "_save_pending_configuration",
         lambda show_popup=False: calls.__setitem__("pending", calls["pending"] + 1),
     )
-    monkeypatch.setattr("gui.main_window.scan_locks", list)
     gui._mark_configuration_clean()
     gui._mark_server_details_clean()
     gui.inputs["config"]["server"].setText("http://changed:2283")
@@ -155,7 +148,6 @@ def test_close_event_clean_skips_save_prompt(gui, monkeypatch):
         return kwargs.get("defaultButton")
 
     monkeypatch.setattr("gui.mixins.persistence.QMessageBox.question", fake_question)
-    monkeypatch.setattr("gui.main_window.scan_locks", list)
     gui._mark_configuration_clean()
     gui._mark_server_details_clean()
     event = QCloseEvent()
@@ -275,71 +267,6 @@ def test_immich_tabs_show_inline_error_for_invalid_date_range(gui):
     assert lbl_arch.text()
 
     gui.inputs["archive-immich"]["from-date-range"].clear()
-
-
-def test_reset_run_state_clears_active_lock_paths(gui, tmp_path, monkeypatch):
-    from PySide6.QtWidgets import QMessageBox
-
-    fake_lock = tmp_path / "run_123.lock"
-    gui.active_lock_paths = {fake_lock}
-    gui.active_lock_path = fake_lock
-    gui.running_process = True
-
-    monkeypatch.setattr(
-        "PySide6.QtWidgets.QMessageBox.question",
-        lambda *a, **k: QMessageBox.StandardButton.Yes,
-    )
-    monkeypatch.setattr("core.process_tracker.reset_all_locks", lambda: 1)
-    monkeypatch.setattr("core.process_tracker.scan_locks", lambda: [])
-
-    gui.on_reset_run_state_clicked()
-    assert gui.active_lock_paths == set()
-    assert gui.active_lock_path is None
-    assert gui.running_process is False
-
-
-def test_reset_run_state_preserves_surviving_locks(gui, tmp_path, monkeypatch):
-    from PySide6.QtWidgets import QMessageBox
-
-    from core.process_tracker import RunLock
-
-    surviving_path = tmp_path / "run_surviving.lock"
-    gui.active_lock_paths = {surviving_path}
-    gui.active_lock_path = surviving_path
-
-    warn_calls = []
-    monkeypatch.setattr(
-        "PySide6.QtWidgets.QMessageBox.question",
-        lambda *a, **k: QMessageBox.StandardButton.Yes,
-    )
-    monkeypatch.setattr(
-        "PySide6.QtWidgets.QMessageBox.warning",
-        lambda *a, **k: warn_calls.append(a),
-    )
-    monkeypatch.setattr("core.process_tracker.reset_all_locks", lambda: 0)
-    monkeypatch.setattr(
-        "core.process_tracker.scan_locks",
-        lambda: [
-            RunLock(
-                run_id="surviving",
-                lock_path=surviving_path,
-                gui_pid=1,
-                started_at="2026-01-01T00:00:00+00:00",
-                tab_key="upload-folder",
-                command_summary="upload",
-                binary_path="./immich-go",
-            )
-        ],
-    )
-
-    timer_calls = []
-    monkeypatch.setattr(gui, "_start_process_timer", lambda: timer_calls.append(True))
-
-    gui.on_reset_run_state_clicked()
-    assert gui.active_lock_paths == {surviving_path}
-    assert gui.active_lock_path == surviving_path
-    assert timer_calls == [True]
-    assert warn_calls
 
 
 def test_weak_slot_releases_deleted_receiver():
