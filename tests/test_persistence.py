@@ -915,3 +915,32 @@ def test_create_profile_rollback_preserves_preexisting_destination_files(
     with pytest.raises(RuntimeError, match="Failed to copy secrets"):
         create_profile("dst", copy_from="src")
     assert dst_cfg.read_text(encoding="utf-8") == 'server = "http://original-dst"\n'
+
+
+def test_copy_secrets_aborts_before_writing_when_backup_read_fails(monkeypatch):
+    from core.config_manager import SecretStore
+
+    store: dict[str, str] = {
+        "src:api_key": "dummy-src-1",
+        "src:admin_api_key": "dummy-src-2",
+        "dst:api_key": "dummy-dst-1",
+    }
+    writes: list[tuple[str, str]] = []
+
+    class _FlakyReadKeyring:
+        def get_password(self, _service: str, user: str) -> str | None:
+            if user == "dst:api_key":
+                raise RuntimeError("keyring read failed")
+            return store.get(user)
+
+        def set_password(self, _service: str, user: str, val: str) -> None:
+            writes.append((user, val))
+            store[user] = val
+
+        def delete_password(self, _service: str, user: str) -> None:
+            store.pop(user, None)
+
+    monkeypatch.setattr("core.config_manager._get_keyring", lambda: _FlakyReadKeyring())
+    assert SecretStore.copy_secrets("src", "dst") is False
+    assert writes == []
+    assert store["dst:api_key"] == "dummy-dst-1"

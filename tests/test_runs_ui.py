@@ -501,7 +501,9 @@ def test_on_profile_changed_resets_state_even_when_reconcile_fails(
     assert page.lbl_run_title.text() == "No run selected"
 
 
-def test_startup_tolerates_reconcile_oserror(tmp_path, monkeypatch) -> None:
+def test_startup_tolerates_reconcile_oserror(
+    qapp, _session_config_root, tmp_path, monkeypatch
+) -> None:
     from unittest.mock import patch
 
     from PySide6.QtWidgets import QMessageBox
@@ -873,3 +875,60 @@ def test_terminal_canvas_protocol_and_ansi16_match_rust() -> None:
         (QColor(h).red(), QColor(h).green(), QColor(h).blue()) for h in _ANSI_16_HEX
     ]
     assert py_rgb == rust_rgb
+
+
+def test_close_event_vetoes_clear_deferred_close(gui, monkeypatch) -> None:
+    monkeypatch.setattr(gui, "has_active_manual_run", lambda: True)
+    monkeypatch.setattr(gui.tray_manager, "tray_available", True)
+    monkeypatch.setattr(
+        QMessageBox, "clickedButton", lambda box: getattr(box, "_clicked", None)
+    )
+
+    def _choose(label: str):
+        def _exec(box):
+            for btn in box.buttons():
+                if label in btn.text():
+                    box._clicked = btn
+                    break
+            return 0
+
+        return _exec
+
+    try:
+        # 1. Don't Quit clears deferred close
+        gui._pending_close_after_cancel = True
+        gui._quit_on_deferred_close = True
+        monkeypatch.setattr(QMessageBox, "exec", _choose("Don't Quit"))
+        ev1 = QCloseEvent()
+        gui.closeEvent(ev1)
+        assert not ev1.isAccepted()
+        assert gui._pending_close_after_cancel is False
+        assert gui._quit_on_deferred_close is False
+
+        # 2. Keep in Tray clears deferred close
+        gui._pending_close_after_cancel = True
+        gui._quit_on_deferred_close = True
+        monkeypatch.setattr(QMessageBox, "exec", _choose("Keep in Tray"))
+        ev2 = QCloseEvent()
+        gui.closeEvent(ev2)
+        assert not ev2.isAccepted()
+        assert gui._pending_close_after_cancel is False
+        assert gui._quit_on_deferred_close is False
+
+        # 3. Configuration save veto (Cancel) clears deferred close
+        gui._pending_close_after_cancel = True
+        gui._quit_on_deferred_close = True
+        monkeypatch.setattr(QMessageBox, "exec", _choose("Cancel Run"))
+        monkeypatch.setattr(
+            gui,
+            "_prompt_save_pending_configuration",
+            lambda _ctx: QMessageBox.StandardButton.Cancel,
+        )
+        ev3 = QCloseEvent()
+        gui.closeEvent(ev3)
+        assert not ev3.isAccepted()
+        assert gui._pending_close_after_cancel is False
+        assert gui._quit_on_deferred_close is False
+    finally:
+        gui._pending_close_after_cancel = False
+        gui._quit_on_deferred_close = False

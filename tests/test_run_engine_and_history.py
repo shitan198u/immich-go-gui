@@ -718,3 +718,173 @@ def test_extract_secret_env_values_and_sensitive_key_predicate() -> None:
         "dummy-placeholder-3",
     ]
     assert hasattr(load_alacritty_pty(), "PtySession")
+
+
+def test_alt_screen_frame_masks_trailing_secret_prefix(monkeypatch) -> None:
+    from types import SimpleNamespace
+
+    from core.run_engine import RunController, redact_trailing_secret_prefixes
+
+    dummy_val = "DUMMY_MARKER_98765"
+    assert (
+        redact_trailing_secret_prefixes("value=DUMMY_MAR\n", [dummy_val])
+        == "value=***REDACTED***\n"
+    )
+    assert (
+        redact_trailing_secret_prefixes("plain text ok", [dummy_val]) == "plain text ok"
+    )
+
+    saved_logs: list[str] = []
+    monkeypatch.setattr(
+        "core.run_engine.save_run_log",
+        lambda run_id, content, profile_name=None: (
+            saved_logs.append(content) or Path(f"/tmp/{run_id}.log")
+        ),
+    )
+    monkeypatch.setattr("core.run_engine.upsert_run_record", lambda _rec: None)
+
+    state = {"rev": 1, "exit": None, "alt": True, "vp": "token=DUMMY_MARK"}
+
+    class _AltSession:
+        def process_id(self) -> None:
+            return None
+
+        def revision(self) -> int:
+            return int(state["rev"])
+
+        def snapshot(self) -> object:
+            return SimpleNamespace(alt_screen=bool(state["alt"]))
+
+        def viewport_plain_text(self) -> str:
+            return str(state["vp"])
+
+        def poll_exit(self) -> int | None:
+            return state["exit"]
+
+        def output_drained(self) -> bool:
+            return True
+
+        def export_plain_text(self, _include_history: bool = True) -> str:
+            return "exited\n"
+
+    rec = RunRecord(
+        run_id="alt_prefix",
+        profile_name="default",
+        tab_key="upload-folder",
+        dry_run=True,
+        status=RunStatus.RUNNING,
+        display_command="immich-go upload",
+        started_at="2026-01-01T00:00:00+00:00",
+    )
+    ctrl = RunController(
+        record=rec,
+        session=_AltSession(),
+        secret_values=[dummy_val],
+        monotonic_start=0.0,
+    )
+    assert ctrl.poll() is None
+    state["rev"] = 2
+    state["alt"] = False
+    state["exit"] = 0
+    finished = ctrl.poll()
+    assert finished is not None
+    assert len(saved_logs) == 1
+    assert "DUMMY_MARK" not in saved_logs[0]
+    assert "***REDACTED***" in saved_logs[0]
+
+
+def test_run_controller_waits_for_output_drain_after_exit(monkeypatch) -> None:
+    from types import SimpleNamespace
+
+    from core.run_engine import RunController
+
+    saved_logs: list[str] = []
+    monkeypatch.setattr(
+        "core.run_engine.save_run_log",
+        lambda run_id, content, profile_name=None: (
+            saved_logs.append(content) or Path(f"/tmp/{run_id}.log")
+        ),
+    )
+    monkeypatch.setattr("core.run_engine.upsert_run_record", lambda _rec: None)
+
+    state = {"rev": 1, "exit": 0, "drained": False, "text": "partial\n"}
+
+    class _DrainingSession:
+        def process_id(self) -> None:
+            return None
+
+        def revision(self) -> int:
+            return int(state["rev"])
+
+        def snapshot(self) -> object:
+            return SimpleNamespace(alt_screen=False)
+
+        def poll_exit(self) -> int | None:
+            return int(state["exit"])
+
+        def output_drained(self) -> bool:
+            return bool(state["drained"])
+
+        def export_plain_text(self, _include_history: bool = True) -> str:
+            return str(state["text"])
+
+    rec = RunRecord(
+        run_id="drain_wait",
+        profile_name="default",
+        tab_key="stack",
+        dry_run=True,
+        status=RunStatus.RUNNING,
+        display_command="immich-go stack",
+        started_at="2026-01-01T00:00:00+00:00",
+    )
+    ctrl = RunController(
+        record=rec,
+        session=_DrainingSession(),
+        secret_values=[],
+        monotonic_start=0.0,
+    )
+    assert ctrl.poll() is None
+    assert saved_logs == []
+
+    state["rev"] = 2
+    state["text"] = "partial\nfinal line\n"
+    state["drained"] = True
+    finished = ctrl.poll()
+    assert finished is not None
+    assert saved_logs == ["partial\nfinal line\n"]
+
+
+def test_run_history_upsert_concurrent_processes_do_not_drop_records(
+    tmp_path, monkeypatch
+) -> None:
+    import os
+    import subprocess
+    import sys
+
+    cfg_path = tmp_path / "config.toml"
+    monkeypatch.setenv("IMMICH_GO_GUI_CONFIG", str(cfg_path))
+    script = (
+        "import os, sys\n"
+        "from core.models import RunRecord, RunStatus\n"
+        "from core.run_history import upsert_run_record\n"
+        "worker = sys.argv[1]\n"
+        "for i in range(10):\n"
+        "    upsert_run_record(RunRecord(\n"
+        "        run_id=f'{worker}_{i}', profile_name='default', tab_key='stack',\n"
+        "        dry_run=True, status=RunStatus.SUCCEEDED, display_command='cmd',\n"
+        "        started_at='2026-01-01T00:00:00+00:00',\n"
+        "    ), max_entries=50)\n"
+    )
+    env = dict(os.environ)
+    env["IMMICH_GO_GUI_CONFIG"] = str(cfg_path)
+    procs = [
+        subprocess.Popen([sys.executable, "-c", script, f"p{w}"], env=env)
+        for w in range(3)
+    ]
+    for proc in procs:
+        assert proc.wait(timeout=15) == 0
+
+    records = load_run_history("default", strict=True)
+    ids = {r.run_id for r in records}
+    expected = {f"p{w}_{i}" for w in range(3) for i in range(10)}
+    assert ids == expected

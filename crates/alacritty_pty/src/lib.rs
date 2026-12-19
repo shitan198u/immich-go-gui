@@ -1315,6 +1315,7 @@ impl PtySession {
                 let (done_lock, done_cv) = &*reader_state.reader_done;
                 *done_lock.lock().expect("reader_done poisoned") = true;
                 done_cv.notify_all();
+                reader_state.revision.fetch_add(1, Ordering::Release);
             }) {
             Ok(handle) => handle,
             Err(e) => {
@@ -1326,27 +1327,17 @@ impl PtySession {
             }
         };
 
-        let mut child = child_guard
-            .disarm()
-            .ok_or_else(|| PyRuntimeError::new_err("Missing child handle"))?;
         let waiter_state = Arc::clone(&state);
         let waiter_thread = match thread::Builder::new()
             .name("alacritty-pty-waiter".to_string())
             .spawn(move || {
+                let Some(mut child) = child_guard.disarm() else {
+                    return;
+                };
                 let code = match child.wait() {
                     Ok(status) => status.exit_code() as i32,
                     Err(_) => -1,
                 };
-                // Give the PTY reader a brief moment to flush remaining buffered output
-                // on normal exits without blocking indefinitely if a grandchild keeps the fd.
-                let (done_lock, done_cv) = &*waiter_state.reader_done;
-                let guard = done_lock.lock().expect("reader_done poisoned");
-                if !*guard {
-                    let _ = done_cv
-                        .wait_timeout_while(guard, Duration::from_millis(150), |done| !*done);
-                } else {
-                    drop(guard);
-                }
                 *waiter_state.exit_code.lock() = Some(code);
                 waiter_state.running.store(false, Ordering::Release);
                 waiter_state.input_tx.lock().take();
@@ -1474,6 +1465,15 @@ impl PtySession {
 
     fn poll_exit(&self) -> Option<i32> {
         *self.state.exit_code.lock()
+    }
+
+    fn output_drained(&self) -> bool {
+        *self
+            .state
+            .reader_done
+            .0
+            .lock()
+            .expect("reader_done poisoned")
     }
 
     fn is_running(&self) -> bool {

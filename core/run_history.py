@@ -5,10 +5,13 @@ Pure Python, Qt-free module.
 
 from __future__ import annotations
 
+import contextlib
 import logging
 import os
 import sys
+import threading
 import tomllib
+from collections.abc import Iterator
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -21,6 +24,44 @@ from .profile_manager import active_profile_name, profile_dir
 _log = logging.getLogger(__name__)
 
 DEFAULT_HISTORY_LIMIT = 50
+_history_locks_guard = threading.Lock()
+_history_thread_locks: dict[str, threading.RLock] = {}
+
+
+def _thread_lock_for_path(lock_path: Path) -> threading.RLock:
+    key = os.path.normcase(str(lock_path.resolve()))
+    with _history_locks_guard:
+        lock = _history_thread_locks.get(key)
+        if lock is None:
+            lock = threading.RLock()
+            _history_thread_locks[key] = lock
+        return lock
+
+
+@contextlib.contextmanager
+def _profile_history_lock(profile_name: str | None = None) -> Iterator[None]:
+    """Serialize per-profile history read-modify-write across threads and processes."""
+    lock_path = ensure_profile_runs_dir(profile_name) / ".history.lock"
+    thread_lock = _thread_lock_for_path(lock_path)
+    with thread_lock, lock_path.open("a+b") as fh:
+        if sys.platform.startswith("win"):
+            import msvcrt
+
+            fh.seek(0)
+            msvcrt.locking(fh.fileno(), msvcrt.LK_LOCK, 1)
+            try:
+                yield
+            finally:
+                fh.seek(0)
+                msvcrt.locking(fh.fileno(), msvcrt.LK_UNLCK, 1)
+        else:
+            import fcntl
+
+            fcntl.flock(fh.fileno(), fcntl.LOCK_EX)
+            try:
+                yield
+            finally:
+                fcntl.flock(fh.fileno(), fcntl.LOCK_UN)
 
 
 def profile_runs_dir(profile_name: str | None = None) -> Path:
@@ -158,12 +199,13 @@ def upsert_run_record(
     max_entries: int = DEFAULT_HISTORY_LIMIT,
 ) -> None:
     """Insert or update a run record at the head of history and prune stale logs."""
-    existing = load_run_history(record.profile_name, strict=True)
-    updated = [record] + [item for item in existing if item.run_id != record.run_id]
     limit = max(1, int(max_entries))
-    kept = updated[:limit]
-    pruned = updated[limit:]
-    _save_history_list(kept, record.profile_name)
+    with _profile_history_lock(record.profile_name):
+        existing = load_run_history(record.profile_name, strict=True)
+        updated = [record] + [item for item in existing if item.run_id != record.run_id]
+        kept = updated[:limit]
+        pruned = updated[limit:]
+        _save_history_list(kept, record.profile_name)
     for stale in pruned:
         _remove_log_file(stale.log_path)
 
@@ -197,12 +239,16 @@ def read_run_log(record: RunRecord) -> str:
 def delete_run_record(run_id: str, profile_name: str | None = None) -> bool:
     """Remove a single run record and its saved log file."""
     target_profile = (profile_name or "").strip() or active_profile_name()
-    records = load_run_history(target_profile)
-    removed = [r for r in records if r.run_id == run_id]
-    if not removed:
+    if not history_file_path(target_profile).is_file():
         return False
-    remaining = [r for r in records if r.run_id != run_id]
-    _save_history_list(remaining, target_profile)
+    removed: list[RunRecord] = []
+    with _profile_history_lock(target_profile):
+        records = load_run_history(target_profile)
+        removed = [r for r in records if r.run_id == run_id]
+        if not removed:
+            return False
+        remaining = [r for r in records if r.run_id != run_id]
+        _save_history_list(remaining, target_profile)
     for item in removed:
         _remove_log_file(item.log_path)
     return True
@@ -211,9 +257,12 @@ def delete_run_record(run_id: str, profile_name: str | None = None) -> bool:
 def clear_run_history(profile_name: str | None = None) -> int:
     """Clear all saved run records and log files for the given or active profile."""
     target_profile = (profile_name or "").strip() or active_profile_name()
-    records = load_run_history(target_profile)
-    if records or history_file_path(target_profile).is_file():
-        _save_history_list([], target_profile)
+    if not history_file_path(target_profile).is_file():
+        return 0
+    with _profile_history_lock(target_profile):
+        records = load_run_history(target_profile)
+        if records or history_file_path(target_profile).is_file():
+            _save_history_list([], target_profile)
     for item in records:
         _remove_log_file(item.log_path)
     return len(records)
@@ -292,22 +341,25 @@ def profile_has_live_run(profile_name: str | None = None) -> bool:
 def reconcile_interrupted_runs(profile_name: str | None = None) -> int:
     """Mark stale ``running`` entries whose owner GUI exited as ``interrupted``."""
     target_profile = (profile_name or "").strip() or active_profile_name()
-    records = load_run_history(target_profile)
-    if not records:
+    if not history_file_path(target_profile).is_file():
         return 0
     changed = 0
-    now_iso = datetime.now(UTC).isoformat()
-    for rec in records:
-        if rec.status == RunStatus.RUNNING:
-            if _owner_is_alive(rec):
-                # Legacy records without an owner_start_time use PID liveness only.
-                continue
-            rec.status = RunStatus.INTERRUPTED
-            if not rec.finished_at:
-                rec.finished_at = now_iso
-            changed += 1
-    if changed:
-        _save_history_list(records, target_profile)
+    with _profile_history_lock(target_profile):
+        records = load_run_history(target_profile)
+        if not records:
+            return 0
+        now_iso = datetime.now(UTC).isoformat()
+        for rec in records:
+            if rec.status == RunStatus.RUNNING:
+                if _owner_is_alive(rec):
+                    # Legacy records without an owner_start_time use PID liveness only.
+                    continue
+                rec.status = RunStatus.INTERRUPTED
+                if not rec.finished_at:
+                    rec.finished_at = now_iso
+                changed += 1
+        if changed:
+            _save_history_list(records, target_profile)
     return changed
 
 
@@ -315,22 +367,25 @@ def rebase_run_history_profile(old_name: str, new_name: str) -> None:
     """Update ``profile_name`` and ``log_path`` inside renamed profile's history."""
     if not old_name or not new_name or old_name == new_name:
         return
-    records = load_run_history(new_name, strict=True)
-    if not records:
+    if not history_file_path(new_name).is_file():
         return
-    new_runs = profile_runs_dir(new_name)
-    changed = False
-    for rec in records:
-        if rec.profile_name == old_name:
-            rec.profile_name = new_name
-            changed = True
-        if rec.log_path:
-            candidate = new_runs / Path(rec.log_path).name
-            if str(candidate) != rec.log_path and candidate.is_file():
-                rec.log_path = str(candidate)
+    with _profile_history_lock(new_name):
+        records = load_run_history(new_name, strict=True)
+        if not records:
+            return
+        new_runs = profile_runs_dir(new_name)
+        changed = False
+        for rec in records:
+            if rec.profile_name == old_name:
+                rec.profile_name = new_name
                 changed = True
-    if changed:
-        _save_history_list(records, new_name)
+            if rec.log_path:
+                candidate = new_runs / Path(rec.log_path).name
+                if str(candidate) != rec.log_path and candidate.is_file():
+                    rec.log_path = str(candidate)
+                    changed = True
+        if changed:
+            _save_history_list(records, new_name)
 
 
 def _remove_log_file(log_path: str) -> None:

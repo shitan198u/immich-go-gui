@@ -99,6 +99,41 @@ def redact_secrets(text: str, secret_values: Iterable[str]) -> str:
     return result
 
 
+def redact_trailing_secret_prefixes(
+    text: str,
+    secret_values: Iterable[str],
+    *,
+    min_prefix_len: int = 3,
+) -> str:
+    """Mask any partial secret prefix at the tail of a cached frame."""
+    if not text:
+        return text
+    stripped = text.rstrip()
+    if not stripped:
+        return text
+    suffix_ws = text[len(stripped) :]
+    secrets = sorted({s for s in secret_values if s}, key=len, reverse=True)
+    if not secrets:
+        return text
+    min_len = max(1, int(min_prefix_len))
+    longest_match = 0
+    for secret in secrets:
+        max_prefix = min(len(secret) - 1, len(stripped))
+        if max_prefix < min_len:
+            continue
+        for prefix_len in range(max_prefix, max(min_len - 1, longest_match), -1):
+            if stripped.endswith(secret[:prefix_len]):
+                longest_match = prefix_len
+                break
+    if longest_match <= 0:
+        return text
+    return f"{stripped[:-longest_match]}***REDACTED***{suffix_ws}"
+
+
+_POST_EXIT_DRAIN_IDLE_SECONDS = 0.5
+_CANCELLED_DRAIN_IDLE_SECONDS = 0.25
+
+
 def _resolve_binary(binary_path: str) -> str:
     try:
         resolved = Path(binary_path).expanduser().resolve()
@@ -249,6 +284,9 @@ class RunController:
         self.finished = False
         self._last_alt_frame = ""
         self._last_alt_rev = 0
+        self._exit_observed_code: int | None = None
+        self._last_drain_rev: int | None = None
+        self._last_drain_activity_at: float | None = None
         self._pending_completion: tuple[int, float, str, str] | None = None
         self._pending_final_status: RunStatus | None = None
         self._pending_log_path: str = ""
@@ -354,8 +392,9 @@ class RunController:
 
         # Snapshot alternate-screen content only when revision advances so
         # cancel/crash inside Bubbletea retains the last rendered frame cleanly.
+        rev: int | None = None
         try:
-            rev = self.session.revision()
+            rev = int(self.session.revision())
             if rev != self._last_alt_rev:
                 self._last_alt_rev = rev
                 if self.session.snapshot().alt_screen:
@@ -366,26 +405,62 @@ class RunController:
             pass
 
         if self._pending_completion is None:
-            exit_code = self.session.poll_exit()
-            if exit_code is None:
-                return None
+            if self._exit_observed_code is None:
+                exit_code = self.session.poll_exit()
+                if exit_code is None:
+                    return None
+                self._exit_observed_code = int(exit_code)
+                self._last_drain_rev = rev
+                self._last_drain_activity_at = time.monotonic()
 
+            try:
+                drained_fn = getattr(self.session, "output_drained", None)
+                output_drained = bool(drained_fn()) if callable(drained_fn) else True
+            except Exception:
+                output_drained = True
+
+            if not output_drained:
+                now = time.monotonic()
+                if rev is not None and rev != self._last_drain_rev:
+                    self._last_drain_rev = rev
+                    self._last_drain_activity_at = now
+                grace = (
+                    _CANCELLED_DRAIN_IDLE_SECONDS
+                    if self.cancelled
+                    else _POST_EXIT_DRAIN_IDLE_SECONDS
+                )
+                last_activity = (
+                    self._last_drain_activity_at
+                    if self._last_drain_activity_at is not None
+                    else now
+                )
+                if now - last_activity < grace:
+                    return None
+
+            exit_code = self._exit_observed_code
             duration = max(0.0, time.monotonic() - self._monotonic_start)
             raw_log = ""
             try:
                 raw_log = self.session.export_plain_text(True)
             except Exception:
                 raw_log = ""
-            if not raw_log.strip() and self._last_alt_frame.strip():
-                raw_log = self._last_alt_frame
+            alt_frame = ""
+            if self._last_alt_frame.strip():
+                alt_frame = redact_trailing_secret_prefixes(
+                    redact_secrets(self._last_alt_frame, self._secret_values),
+                    self._secret_values,
+                )
+            if not raw_log.strip() and alt_frame.strip():
+                raw_log = alt_frame
             elif (
-                self._last_alt_frame.strip()
+                alt_frame.strip()
                 and self._last_alt_frame.strip() not in raw_log
+                and alt_frame.strip() not in raw_log
             ):
                 raw_log = (
-                    f"{raw_log.rstrip()}\n\n--- Last TUI screen ---\n{self._last_alt_frame}"
+                    f"{raw_log.rstrip()}\n\n--- Last TUI screen ---\n{alt_frame}"
                     if raw_log.strip()
-                    else self._last_alt_frame
+                    else alt_frame
                 )
 
             clean_log = redact_secrets(raw_log, self._secret_values)
@@ -448,6 +523,10 @@ class RunController:
 
         self.record = candidate
         self._secret_values.clear()
+        self._last_alt_frame = ""
+        self._exit_observed_code = None
+        self._last_drain_rev = None
+        self._last_drain_activity_at = None
         self._pending_completion = None
         self._pending_final_status = None
         self.finished = True

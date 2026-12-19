@@ -144,17 +144,41 @@ class SecretStore:
                     pass
 
     @staticmethod
+    def _get_secret_strict(profile_name: str, key: str) -> str:
+        """Read a secret without masking backend errors as absence."""
+        if _keyring_disabled():
+            raise OSError("Keyring is disabled")
+        user = SecretStore._make_keyring_user(profile_name, key)
+        with _secret_store_lock:
+            val = _get_keyring().get_password(SecretStore.SERVICE_NAME, user)
+            if val:
+                return val
+            if profile_name == "default" and key == "api_key":
+                legacy_val = _get_keyring().get_password(
+                    SecretStore.SERVICE_NAME, "immich_api_key"
+                )
+                if legacy_val:
+                    return legacy_val
+            return ""
+
+    @staticmethod
     def copy_secrets(src_profile: str, dst_profile: str) -> bool:
         if _keyring_disabled():
             return False
+        to_copy: list[tuple[str, str]] = []
         previous: dict[str, str] = {}
-        written_keys: list[str] = []
-        ok = True
         for k in ("api_key", "admin_api_key"):
             val = SecretStore.get_secret(src_profile, k)
             if not val:
                 continue
-            previous[k] = SecretStore.get_secret(dst_profile, k)
+            try:
+                previous[k] = SecretStore._get_secret_strict(dst_profile, k)
+            except Exception:
+                return False
+            to_copy.append((k, val))
+        written_keys: list[str] = []
+        ok = True
+        for k, val in to_copy:
             if not SecretStore.set_secret(dst_profile, k, val):
                 ok = False
                 break
