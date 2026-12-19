@@ -73,7 +73,14 @@ jobs:
             git add uv.lock
             if git diff --cached --quiet; then
               echo "uv.lock already in sync after rebase; retaining refresh commit for next push attempt"
-            else
+            elif [ -n "$(git rev-list "origin/$HEAD_REF..HEAD")" ]; then
+              # HEAD still carries the refresh commit (rebase replayed it):
+              # amend it with the re-applied uv.lock diff.
               git commit -m "chore: refresh uv.lock for release" --amend --no-edit
+            else
+              # Rebase dropped the refresh commit because its patch is
+              # already upstream; HEAD is the remote tip, so amend would
+              # rewrite the remote tip and the next push would be rejected.
+              git commit -m "chore: refresh uv.lock for release"
             fi
           done
