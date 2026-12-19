@@ -333,6 +333,8 @@ def test_dev_immich_harness_uses_isolated_defaults():
     assert 'DEV_PORT="${DEV_PORT:-22840}"' in content
     assert "XDG_CONFIG_HOME" in content
     assert "provision_immich.sh" in content
+
+
 def test_flatpak_manifest_and_wrappers():
     """Verify Flatpak manifest, wrappers, and sandbox permissions invariants."""
     import yaml

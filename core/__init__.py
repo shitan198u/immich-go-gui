@@ -235,7 +235,6 @@ _EXPORT_MAP: dict[str, tuple[str, str]] = {
     "DEFAULT_FLATPAK_APP_ID": (".config_manager", "DEFAULT_FLATPAK_APP_ID"),
     "default_config_dir": (".config_manager", "default_config_dir"),
     "default_config_path": (".config_manager", "default_config_path"),
-    "DEFAULT_FLATPAK_APP_ID": (".config_manager", "DEFAULT_FLATPAK_APP_ID"),
     "default_secrets_path": (".config_manager", "default_secrets_path"),
     "flatpak_app_id": (".config_manager", "flatpak_app_id"),
     "get_api_key": (".config_manager", "get_api_key"),
@@ -321,7 +320,6 @@ _EXPORT_MAP: dict[str, tuple[str, str]] = {
 
 __all__ = [
     "ARCHIVE_TABS",
-    "DEFAULT_FLATPAK_APP_ID",
     "BINARY_BASE_DIR",
     "COMPATIBILITY_MATRIX",
     "DEFAULT_FLATPAK_APP_ID",
