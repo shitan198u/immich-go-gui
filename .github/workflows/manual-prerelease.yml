@@ -40,6 +40,8 @@ on:
 permissions:
   contents: write
   packages: write
+  # Required for `gh workflow run release.yml`; the repo default is read-only.
+  actions: write
 
 jobs:
   manual-prerelease:
