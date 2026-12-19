@@ -14,6 +14,13 @@ jobs:
   release-please:
     runs-on: ubuntu-latest
     steps:
+      - name: Checkout master
+        uses: actions/checkout@v7
+        with:
+          ref: master
+          fetch-depth: 0
+          persist-credentials: false
+
       - name: Verify RELEASE_PLEASE_TOKEN PAT is configured
         env:
           HAS_RELEASE_PAT: ${{ secrets.RELEASE_PLEASE_TOKEN != '' }}
@@ -33,3 +40,29 @@ jobs:
       # Release Please creates the semver tag (e.g. v1.2.0); release.yml already
       # triggers on tag push v[0-9]*. Do not also dispatch release.yml here —
       # that caused duplicate production builds for the same version.
+
+      - name: Setup uv
+        if: steps.release.outputs.release_created == 'true'
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+
+      # Release Please bumps pyproject.toml but not uv.lock, so the tracked
+      # lockfile would otherwise record the previous project version. Refresh it
+      # after the tag is created and commit the (usually one-line) change.
+      - name: Refresh uv.lock after release
+        if: steps.release.outputs.release_created == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.RELEASE_PLEASE_TOKEN }}
+          RELEASE_VERSION: ${{ steps.release.outputs.version }}
+        run: |
+          set -euo pipefail
+          uv lock
+          if git diff --quiet -- uv.lock; then
+            echo "uv.lock already in sync"
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git add uv.lock
+          git commit -m "chore: refresh uv.lock for ${RELEASE_VERSION}"
+          gh auth setup-git
+          git push origin HEAD:master
