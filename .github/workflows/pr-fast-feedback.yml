@@ -25,10 +25,18 @@ jobs:
     permissions:
       contents: read
     outputs:
-      has_code_changes: ${{ steps.check.outputs.has_code_changes }}
-      has_sync_relevant_changes: ${{ steps.check.outputs.has_sync_relevant_changes }}
-      run_compiled_smoke: ${{ steps.check.outputs.run_compiled_smoke }}
-      require_macos_completion: ${{ steps.check.outputs.require_macos_completion }}
+      run_tests: ${{ steps.gate.outputs.run_tests }}
+      run_quality: ${{ steps.gate.outputs.run_quality }}
+      run_security: ${{ steps.gate.outputs.run_security }}
+      run_docs: ${{ steps.gate.outputs.run_docs }}
+      smoke_linux: ${{ steps.gate.outputs.smoke_linux }}
+      smoke_windows: ${{ steps.gate.outputs.smoke_windows }}
+      smoke_macos: ${{ steps.gate.outputs.smoke_macos }}
+      verify_linux: ${{ steps.gate.outputs.verify_linux }}
+      verify_windows: ${{ steps.gate.outputs.verify_windows }}
+      verify_macos: ${{ steps.gate.outputs.verify_macos }}
+      require_macos_completion: ${{ steps.gate.outputs.require_macos_completion }}
+      is_doc_only: ${{ steps.gate.outputs.is_doc_only }}
     steps:
       - name: Checkout code
         uses: actions/checkout@v7
@@ -36,74 +44,22 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
 
-      - name: Check for code changes
-        id: check
+      - name: Classify changed files
+        id: gate
         env:
-          HAS_VERIFY_LABEL: ${{ contains(github.event.pull_request.labels.*.name, 'verify-build') }}
-          HAS_MACOS_LABEL: ${{ contains(github.event.pull_request.labels.*.name, 'macos') }}
+          EVENT_NAME: ${{ github.event_name }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
           HEAD_REF: ${{ github.head_ref }}
+          PR_LABELS: ${{ join(github.event.pull_request.labels.*.name, ',') }}
         run: |
-          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
-            echo "has_code_changes=true" >> "$GITHUB_OUTPUT"
-            echo "has_sync_relevant_changes=true" >> "$GITHUB_OUTPUT"
-            echo "run_compiled_smoke=true" >> "$GITHUB_OUTPUT"
-            echo "require_macos_completion=true" >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
-
-          if [[ "$HEAD_REF" == release-please--* ]]; then
-            IS_RELEASE_PR="true"
-          else
-            IS_RELEASE_PR="false"
-          fi
-
-          if [[ "$HAS_VERIFY_LABEL" == "true" ]] || [[ "$HAS_MACOS_LABEL" == "true" ]] || [[ "$IS_RELEASE_PR" == "true" ]]; then
-            echo "require_macos_completion=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "require_macos_completion=false" >> "$GITHUB_OUTPUT"
-          fi
-
-          CHANGED_FILES=$(git diff --name-only origin/${{ github.base_ref }}...HEAD)
-
-          if [[ -z "$CHANGED_FILES" ]]; then
-            echo "has_code_changes=false" >> "$GITHUB_OUTPUT"
-            echo "has_sync_relevant_changes=false" >> "$GITHUB_OUTPUT"
-            echo "run_compiled_smoke=false" >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
-
-          # Check if non-documentation files changed
-          NON_DOC_FILES=$(echo "$CHANGED_FILES" | grep -vE '\.(md|txt)$|^docs/|^\.github/ISSUE_TEMPLATE/' || true)
-
-          if [[ -n "$NON_DOC_FILES" ]]; then
-            echo "✅ Code changes detected"
-            echo "has_code_changes=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "⏭️ Only documentation changes"
-            echo "has_code_changes=false" >> "$GITHUB_OUTPUT"
-          fi
-
-          # Check if synchronization-relevant files changed
-          SYNC_FILES=$(echo "$CHANGED_FILES" | grep -E '^(pyproject\.toml|\.github/\.release-please-manifest\.json|docs/README\.md|docs/developer-guide/ci-cd-and-releases\.md|docs/developer-guide/testing\.md|docs/developer-guide/architecture\.md)$' || true)
-
-          if [[ -n "$SYNC_FILES" ]]; then
-            echo "🔄 Synchronization-relevant changes detected"
-            echo "has_sync_relevant_changes=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "has_sync_relevant_changes=false" >> "$GITHUB_OUTPUT"
-          fi
-
-          # Trigger compiled Nuitka + packaged container smoke tests explicitly on release-please PRs,
-          # verify-build label, or changes to entrypoint, core/, gui/, packaging, assets, or build workflows.
-          COMPILED_FILES=$(echo "$CHANGED_FILES" | grep -E '^(app\.py|theme\.py|pyproject\.toml|uv\.lock|core/|gui/|crates/|packaging/|assets/|scripts/(verify_packaged_linux\.sh|collect_appimage_libs\.py|e2e/)|\.github/actions/build-and-verify/|\.github/workflows/(release|pr-fast-feedback)\.yml)' || true)
-
-          if [[ "$HAS_VERIFY_LABEL" == "true" ]] || [[ "$IS_RELEASE_PR" == "true" ]] || [[ -n "$COMPILED_FILES" ]]; then
-            echo "🏗️ Compiled & packaged build smoke verification required"
-            echo "run_compiled_smoke=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "⏭️ Compiled build smoke skipped (add 'verify-build' PR label to force)"
-            echo "run_compiled_smoke=false" >> "$GITHUB_OUTPUT"
-          fi
+          python3 scripts/ci_gate.py \
+            --base "$BASE_SHA" \
+            --head "$HEAD_SHA" \
+            --head-ref "$HEAD_REF" \
+            --event "$EVENT_NAME" \
+            --labels "$PR_LABELS" \
+            --github-output "$GITHUB_OUTPUT"
 
   # 2a. Required Unit Tests & Conditional Compiled Smoke (Linux & Windows)
   verify:
@@ -113,7 +69,7 @@ jobs:
       contents: read
       packages: read
     needs: analyze-changes
-    if: needs.analyze-changes.outputs.has_code_changes == 'true' || needs.analyze-changes.outputs.run_compiled_smoke == 'true'
+    if: needs.analyze-changes.outputs.verify_linux == 'true' || needs.analyze-changes.outputs.verify_windows == 'true'
     strategy:
       fail-fast: false
       matrix:
@@ -147,23 +103,23 @@ jobs:
         run: uv sync --dev
 
       - name: Install Linux Desktop Dependencies
-        if: runner.os == 'Linux' && needs.analyze-changes.outputs.has_code_changes == 'true'
+        if: runner.os == 'Linux' && needs.analyze-changes.outputs.run_tests == 'true'
         run: |
           sudo apt-get update
           sudo apt-get install -y libxkbcommon-x11-0 libxcb-cursor0 xvfb libegl1 libgl1 libxcb-xinerama0 libxcb-icccm4 libxcb-image0 libxcb-keysyms1 libxcb-render-util0 libxcb-shape0
 
       - name: Run Pytest (Linux Xvfb)
-        if: runner.os == 'Linux' && needs.analyze-changes.outputs.has_code_changes == 'true'
+        if: runner.os == 'Linux' && needs.analyze-changes.outputs.run_tests == 'true'
         env:
           QT_QPA_PLATFORM: offscreen
         run: xvfb-run uv run pytest -n auto --dist loadscope
 
       - name: Run Pytest (Windows)
-        if: runner.os != 'Linux' && needs.analyze-changes.outputs.has_code_changes == 'true'
+        if: runner.os != 'Linux' && needs.analyze-changes.outputs.run_tests == 'true'
         run: uv run pytest -n auto --dist loadscope
 
       - name: Build, package, and verify runtime deliverables
-        if: needs.analyze-changes.outputs.run_compiled_smoke == 'true'
+        if: (runner.os == 'Linux' && needs.analyze-changes.outputs.smoke_linux == 'true') || (runner.os == 'Windows' && needs.analyze-changes.outputs.smoke_windows == 'true')
         uses: ./.github/actions/build-and-verify
         with:
           os-name: ${{ matrix.name }}
@@ -173,7 +129,7 @@ jobs:
           github-token: ${{ github.token }}
 
       - name: Upload PR GUI smoke screenshots
-        if: always() && needs.analyze-changes.outputs.run_compiled_smoke == 'true'
+        if: always() && ((runner.os == 'Linux' && needs.analyze-changes.outputs.smoke_linux == 'true') || (runner.os == 'Windows' && needs.analyze-changes.outputs.smoke_windows == 'true'))
         uses: actions/upload-artifact@v7
         with:
           name: pr-smoke-screenshots-${{ matrix.name }}
@@ -181,7 +137,7 @@ jobs:
           if-no-files-found: ignore
 
       - name: Upload PR real E2E failure logs
-        if: failure() && matrix.name == 'linux' && needs.analyze-changes.outputs.run_compiled_smoke == 'true'
+        if: failure() && matrix.name == 'linux' && needs.analyze-changes.outputs.smoke_linux == 'true'
         uses: actions/upload-artifact@v7
         with:
           name: pr-e2e-real-failure-logs
@@ -195,7 +151,7 @@ jobs:
     permissions:
       contents: read
     needs: analyze-changes
-    if: needs.analyze-changes.outputs.has_code_changes == 'true' || needs.analyze-changes.outputs.run_compiled_smoke == 'true'
+    if: needs.analyze-changes.outputs.verify_macos == 'true'
 
     steps:
       - name: Checkout Code
@@ -221,11 +177,11 @@ jobs:
         run: uv sync --dev
 
       - name: Run Pytest (macOS)
-        if: needs.analyze-changes.outputs.has_code_changes == 'true'
+        if: needs.analyze-changes.outputs.run_tests == 'true'
         run: uv run pytest -n auto --dist loadscope
 
       - name: Build, package, and verify runtime deliverables
-        if: needs.analyze-changes.outputs.run_compiled_smoke == 'true'
+        if: needs.analyze-changes.outputs.smoke_macos == 'true'
         uses: ./.github/actions/build-and-verify
         with:
           os-name: macos
@@ -234,7 +190,7 @@ jobs:
           run-real-e2e: false
 
       - name: Upload PR GUI smoke screenshots
-        if: always() && needs.analyze-changes.outputs.run_compiled_smoke == 'true'
+        if: always() && needs.analyze-changes.outputs.smoke_macos == 'true'
         uses: actions/upload-artifact@v7
         with:
           name: pr-smoke-screenshots-macos
@@ -248,7 +204,7 @@ jobs:
     permissions:
       contents: read
     needs: analyze-changes
-    if: needs.analyze-changes.outputs.has_code_changes == 'true' || needs.analyze-changes.outputs.has_sync_relevant_changes == 'true'
+    if: needs.analyze-changes.outputs.run_quality == 'true'
     steps:
       - name: Checkout Code
         uses: actions/checkout@v7
@@ -313,7 +269,7 @@ jobs:
       contents: read
       pull-requests: write
     needs: analyze-changes
-    if: needs.analyze-changes.outputs.has_code_changes == 'true'
+    if: needs.analyze-changes.outputs.run_security == 'true'
     steps:
       - name: Checkout Code
         uses: actions/checkout@v7
@@ -333,6 +289,57 @@ jobs:
           fail-on-severity: high
           comment-summary-in-pr: always
 
+  # 4b. Documentation Build & Link Check (docs edits skip code matrix but still validate site)
+  docs-check:
+    name: 📚 Docs Check
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    needs: analyze-changes
+    if: needs.analyze-changes.outputs.run_docs == 'true'
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Setup Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Rust build artifacts
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: crates/alacritty_pty
+          key: docs
+
+      - name: Setup uv
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+
+      - name: Install dependencies
+        run: uv sync --dev
+
+      - name: Build docs
+        run: uv run mkdocs build --strict
+
+      # mkdocs --strict validates markdown links, not image src attributes.
+      # lychee catches missing local assets (favicon, screenshots) and broken URLs.
+      - name: Link and asset check
+        uses: lycheeverse/lychee-action@v2
+        with:
+          args: >-
+            --offline
+            --include-fragments
+            --root-dir ${{ github.workspace }}/site
+            --index-files index.html,.
+            --remap '^file://.*/site/immich-go-gui(/.*)?$ file://${{ github.workspace }}/site$1'
+            --exclude-path site/assets/javascripts
+            --exclude-path site/assets/stylesheets
+            --exclude-path site/search
+            --exclude 'https://shitan198u.github.io/immich-go-gui/.*'
+            'site/**/*.html'
+          fail: true
+
   # 5. Aggregate Results & PR Commenting
   fast-feedback-complete:
     name: ✅ Fast Feedback Complete
@@ -341,22 +348,29 @@ jobs:
       actions: read
       contents: read
       pull-requests: write
-    needs: [analyze-changes, verify, verify-macos, quality, security-scan]
+    needs: [analyze-changes, verify, verify-macos, quality, security-scan, docs-check]
     if: always()
     steps:
-      - name: Check if doc-only PR
-        id: doc-check
+      - name: Check verification scope
+        id: gate-check
+        env:
+          RUN_TESTS: ${{ needs.analyze-changes.outputs.run_tests }}
+          RUN_QUALITY: ${{ needs.analyze-changes.outputs.run_quality }}
+          RUN_SECURITY: ${{ needs.analyze-changes.outputs.run_security }}
+          RUN_DOCS: ${{ needs.analyze-changes.outputs.run_docs }}
+          SMOKE_LINUX: ${{ needs.analyze-changes.outputs.smoke_linux }}
+          SMOKE_WINDOWS: ${{ needs.analyze-changes.outputs.smoke_windows }}
+          SMOKE_MACOS: ${{ needs.analyze-changes.outputs.smoke_macos }}
         run: |
-          if [[ "${{ needs.analyze-changes.outputs.has_code_changes }}" != "true" && "${{ needs.analyze-changes.outputs.has_sync_relevant_changes }}" != "true" && "${{ needs.analyze-changes.outputs.run_compiled_smoke }}" != "true" ]]; then
-            echo "📝 Documentation-only PR - skipping code quality checks"
-            echo "is_doc_only=true" >> "$GITHUB_OUTPUT"
-            exit 0
+          if [[ "$RUN_TESTS" == "true" || "$RUN_QUALITY" == "true" || "$RUN_SECURITY" == "true" || "$RUN_DOCS" == "true" || "$SMOKE_LINUX" == "true" || "$SMOKE_WINDOWS" == "true" || "$SMOKE_MACOS" == "true" ]]; then
+            echo "has_checks=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "has_checks=false" >> "$GITHUB_OUTPUT"
+            echo "No relevant code, docs, or build changes detected"
           fi
-          echo "is_doc_only=false" >> "$GITHUB_OUTPUT"
 
       - name: Verify All Job Statuses
         id: verify
-        if: steps.doc-check.outputs.is_doc_only != 'true'
         uses: actions/github-script@v9
         env:
           ANALYZE_STATUS: ${{ needs.analyze-changes.result }}
@@ -364,6 +378,7 @@ jobs:
           MACOS_VERIFY_STATUS: ${{ needs.verify-macos.result }}
           QUALITY_STATUS: ${{ needs.quality.result }}
           SECURITY_STATUS: ${{ needs.security-scan.result }}
+          DOCS_STATUS: ${{ needs.docs-check.result }}
           REQUIRE_MACOS: ${{ needs.analyze-changes.outputs.require_macos_completion }}
         with:
           script: |
@@ -373,6 +388,7 @@ jobs:
               MACOS_VERIFY_STATUS,
               QUALITY_STATUS,
               SECURITY_STATUS,
+              DOCS_STATUS,
               REQUIRE_MACOS,
               GITHUB_RUN_ATTEMPT,
             } = process.env;
@@ -382,6 +398,7 @@ jobs:
             core.info(`Tests & Smoke (macOS): ${MACOS_VERIFY_STATUS}`);
             core.info(`Quality Checks: ${QUALITY_STATUS}`);
             core.info(`Security Scan: ${SECURITY_STATUS}`);
+            core.info(`Docs Check: ${DOCS_STATUS}`);
             core.info(`Strict macOS completion required: ${REQUIRE_MACOS}`);
 
             const okOrSkipped = (s) => s === 'success' || s === 'skipped';
@@ -389,7 +406,8 @@ jobs:
               ANALYZE_STATUS !== 'success' ||
               !okOrSkipped(VERIFY_STATUS) ||
               !okOrSkipped(QUALITY_STATUS) ||
-              !okOrSkipped(SECURITY_STATUS)
+              !okOrSkipped(SECURITY_STATUS) ||
+              !okOrSkipped(DOCS_STATUS)
             ) {
               core.setFailed('❌ Fast feedback checks failed');
               return;
@@ -475,39 +493,83 @@ jobs:
         continue-on-error: true
         uses: actions/github-script@v9
         env:
-          IS_DOC_ONLY: ${{ steps.doc-check.outputs.is_doc_only }}
-          HAS_CODE_CHANGES: ${{ needs.analyze-changes.outputs.has_code_changes }}
-          RUN_COMPILED_SMOKE: ${{ needs.analyze-changes.outputs.run_compiled_smoke }}
+          IS_DOC_ONLY: ${{ needs.analyze-changes.outputs.is_doc_only }}
+          HAS_CHECKS: ${{ steps.gate-check.outputs.has_checks }}
+          RUN_TESTS: ${{ needs.analyze-changes.outputs.run_tests }}
+          RUN_QUALITY: ${{ needs.analyze-changes.outputs.run_quality }}
+          RUN_SECURITY: ${{ needs.analyze-changes.outputs.run_security }}
+          RUN_DOCS: ${{ needs.analyze-changes.outputs.run_docs }}
+          SMOKE_LINUX: ${{ needs.analyze-changes.outputs.smoke_linux }}
+          SMOKE_WINDOWS: ${{ needs.analyze-changes.outputs.smoke_windows }}
+          SMOKE_MACOS: ${{ needs.analyze-changes.outputs.smoke_macos }}
           VERIFY_RESULT: ${{ needs.verify.result }}
           QUALITY_RESULT: ${{ needs.quality.result }}
           SEC_RESULT: ${{ needs.security-scan.result }}
+          DOCS_RESULT: ${{ needs.docs-check.result }}
           MAC_VERIFY_LABEL: ${{ steps.verify.outputs.mac_verify_label || needs.verify-macos.result }}
         with:
           script: |
             const isDocOnly = process.env.IS_DOC_ONLY === 'true';
-            const hasCodeChanges = process.env.HAS_CODE_CHANGES === 'true';
-            const runCompiledSmoke = process.env.RUN_COMPILED_SMOKE === 'true';
+            const hasChecks = process.env.HAS_CHECKS === 'true';
+            const runTests = process.env.RUN_TESTS === 'true';
+            const runQuality = process.env.RUN_QUALITY === 'true';
+            const runSecurity = process.env.RUN_SECURITY === 'true';
+            const runDocs = process.env.RUN_DOCS === 'true';
+            const smokeLinux = process.env.SMOKE_LINUX === 'true';
+            const smokeWindows = process.env.SMOKE_WINDOWS === 'true';
+            const smokeMacos = process.env.SMOKE_MACOS === 'true';
             const verifyResult = process.env.VERIFY_RESULT;
             const qualityResult = process.env.QUALITY_RESULT;
             const secResult = process.env.SEC_RESULT;
+            const docsResult = process.env.DOCS_RESULT;
             const macVerifyLabel = process.env.MAC_VERIFY_LABEL;
+            const runCompiledSmoke = smokeLinux || smokeWindows || smokeMacos;
 
-            const unitLine = hasCodeChanges && verifyResult === 'success'
-              ? `- ✅ **Unit Tests** (Linux Xvfb, Windows; macOS: ${macVerifyLabel})`
-              : `- ⏭️ **Unit Tests** (${hasCodeChanges ? verifyResult : 'skipped'})`;
-            const qualityLine = qualityResult === 'success'
-              ? '- ✅ **Version & Test Count Sync** (`sync_version.py` / `sync_test_count.py --check`)'
-              : `- ⏭️ **Version & Test Count Sync** (${qualityResult})`;
-            const secLine = secResult === 'success'
-              ? '- ✅ **Security & Vulnerability Audit** (`pip-audit` / Dependency Review)'
-              : `- ⏭️ **Security & Vulnerability Audit** (${secResult})`;
-            const compiledLine = runCompiledSmoke && verifyResult === 'success'
-              ? `- ✅ **Compiled & Packaged Smoke** (Linux AppImage/DEB/RPM + E2E, Windows Setup/Portable; macOS DMG: ${macVerifyLabel})`
-              : '- ⏭️ **Compiled & Packaged Smoke** (skipped — add `verify-build` label to force)';
+            const unitLine = runTests
+              ? (verifyResult === 'success'
+                ? `- ✅ **Unit Tests** (Linux Xvfb, Windows; macOS: ${macVerifyLabel})`
+                : `- ❌ **Unit Tests** (${verifyResult})`)
+              : '- ⏭️ **Unit Tests** (skipped — no relevant changes)';
+            const docsLine = runDocs
+              ? (docsResult === 'success'
+                ? '- ✅ **Docs Build & Link Check** (`mkdocs build --strict` / lychee)'
+                : `- ❌ **Docs Build & Link Check** (${docsResult})`)
+              : '- ⏭️ **Docs Build & Link Check** (skipped — no docs changes)';
+            const qualityLine = runQuality
+              ? (qualityResult === 'success'
+                ? '- ✅ **Version & Test Count Sync** (`sync_version.py` / `sync_test_count.py --check`)'
+                : `- ❌ **Version & Test Count Sync** (${qualityResult})`)
+              : '- ⏭️ **Version & Test Count Sync** (skipped — no relevant changes)';
+            const secLine = runSecurity
+              ? (secResult === 'success'
+                ? '- ✅ **Security & Vulnerability Audit** (`pip-audit` / Dependency Review)'
+                : `- ❌ **Security & Vulnerability Audit** (${secResult})`)
+              : '- ⏭️ **Security & Vulnerability Audit** (skipped — no dependency changes)';
 
-            const commentBody = isDocOnly
-              ? `## ✅ Fast Feedback Passed (Documentation)\n\nThis PR contains documentation/non-code changes — code verification was skipped.\n\n**Status:** Ready for review.`
-              : `## ✅ Fast Feedback Passed\n\nAll required automated code quality checks passed:\n${unitLine}\n${qualityLine}\n${secLine}\n${compiledLine}\n\n**Status:** Ready to merge once approved!`;
+            const smokePlatforms = [];
+            if (smokeLinux) smokePlatforms.push('Linux AppImage/DEB/RPM + E2E');
+            if (smokeWindows) smokePlatforms.push('Windows Setup/Portable');
+            if (smokeMacos) smokePlatforms.push(`macOS DMG: ${macVerifyLabel}`);
+            const compiledLine = !runCompiledSmoke
+              ? '- ⏭️ **Compiled & Packaged Smoke** (skipped — no build-relevant changes; add `verify-build` label to force)'
+              : (verifyResult === 'success'
+                ? `- ✅ **Compiled & Packaged Smoke** (${smokePlatforms.join(', ')})`
+                : `- ❌ **Compiled & Packaged Smoke** (${verifyResult})`);
+
+            let commentBody;
+            if (!hasChecks) {
+              commentBody = `## ✅ Fast Feedback Passed\n\nNo relevant code, docs, or build checks are required for this PR's changes.\n\n**Status:** Ready for review.`;
+            } else if (isDocOnly) {
+              const nonCodeLines = [];
+              if (runDocs) nonCodeLines.push(docsLine);
+              if (runQuality) nonCodeLines.push(qualityLine);
+              commentBody = `## ✅ Fast Feedback Passed (Documentation / non-code)\n\nCode verification and compiled smoke were skipped because no build-relevant files changed:\n${nonCodeLines.join('\n')}\n\n**Status:** Ready for review.`;
+            } else {
+              const lines = [unitLine];
+              if (runDocs) lines.push(docsLine);
+              lines.push(qualityLine, secLine, compiledLine);
+              commentBody = `## ✅ Fast Feedback Passed\n\nAll required automated code quality checks passed:\n${lines.join('\n')}\n\n**Status:** Ready to merge once approved!`;
+            }
 
             const { data: comments } = await github.rest.issues.listComments({
               owner: context.repo.owner,
