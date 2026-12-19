@@ -178,11 +178,38 @@ class MonitorMixin:
         self._ensure_monitor_backends()
         assert self._watcher is not None
         try:
+            from core import DEFAULT_FLATPAK_APP_ID, flatpak_app_id, is_flatpak
+
             self._watcher.start()
+            watched_count = getattr(
+                self._watcher,
+                "watched_count",
+                len(self.monitor_config.folders),
+            )
+            skipped = list(getattr(self._watcher, "skipped_folders", ()))
+            if skipped:
+                hint = ""
+                if is_flatpak():
+                    app_id = flatpak_app_id() or DEFAULT_FLATPAK_APP_ID
+                    hint = (
+                        " (In Flatpak, re-select via Browse or run "
+                        f"`flatpak override --user --filesystem=<path>:ro {app_id}`)"
+                    )
+                self._monitor_signals.log_entry.emit(
+                    "",
+                    f"Watcher skipped {len(skipped)} inaccessible folder(s): "
+                    + ", ".join(skipped)
+                    + hint,
+                    "warn",
+                )
             if self._is_monitor_tab_ui_built() and self._watcher.running:
-                self.watcher_status.set_active(len(self.monitor_config.folders))
+                self.watcher_status.set_active(watched_count, len(skipped))
             elif self._is_monitor_tab_ui_built():
-                self.watcher_status.set_inactive("No folders configured")
+                self.watcher_status.set_inactive(
+                    "Configured folders unavailable"
+                    if self.monitor_config.folders
+                    else "No folders configured"
+                )
         except Exception as e:
             if self._is_monitor_tab_ui_built():
                 self.watcher_status.set_error(f"Watcher error: {e}")

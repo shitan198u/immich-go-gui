@@ -10,6 +10,8 @@ from datetime import UTC, datetime
 from pathlib import Path
 from urllib.parse import urlsplit
 
+from .config_manager import DEFAULT_FLATPAK_APP_ID, flatpak_app_id, is_flatpak
+
 
 def validate_server_url(url: str) -> tuple[bool, str | None]:
     """Validate server URL format."""
@@ -207,6 +209,14 @@ def expand_source_paths(raw_text: str) -> tuple[list[str], list[str]]:
     expanded_paths: list[str] = []
     warnings: list[str] = []
 
+    flatpak_hint = (
+        " If it exists outside Home, use Browse (portal) or grant access via "
+        f"Flatseal or `flatpak override --user --filesystem=/mnt/your-drive:ro "
+        f"{flatpak_app_id() or DEFAULT_FLATPAK_APP_ID}`."
+        if is_flatpak()
+        else ""
+    )
+
     lines = [line.strip() for line in raw_text.splitlines() if line.strip()]
     for line in lines:
         item = os.path.expanduser(line)
@@ -217,13 +227,13 @@ def expand_source_paths(raw_text: str) -> tuple[list[str], list[str]]:
             matches = glob.glob(item, recursive=True)
             if not matches:
                 warnings.append(
-                    f"Glob pattern '{line}' matched no files or directories."
+                    f"Glob pattern '{line}' matched no files or directories.{flatpak_hint}"
                 )
             else:
                 expanded_paths.extend(sorted(matches))
         else:
             if not os.path.exists(item):
-                warnings.append(f"Source path '{line}' does not exist.")
+                warnings.append(f"Source path '{line}' does not exist.{flatpak_hint}")
             expanded_paths.append(item)
 
     return expanded_paths, warnings
@@ -249,9 +259,15 @@ def validate_destination_folder(
         if not dest_path.is_dir():
             warnings.append(f"Destination '{write_to}' exists but is not a directory.")
         elif not os.access(dest_path, os.W_OK):
-            warnings.append(
-                f"Destination folder '{write_to}' exists but is not writable."
-            )
+            msg = f"Destination folder '{write_to}' exists but is not writable."
+            if is_flatpak():
+                app_id = flatpak_app_id() or DEFAULT_FLATPAK_APP_ID
+                msg += (
+                    " If targeting a path outside Home inside Flatpak, use Browse "
+                    "(portal), pick a Home folder, or grant write access via Flatseal "
+                    f"or `flatpak override --user --filesystem=<path> {app_id}`."
+                )
+            warnings.append(msg)
 
     for src in source_paths:
         if not src:

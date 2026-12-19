@@ -89,6 +89,8 @@ def test_create_sample_png(tmp_path: Path) -> None:
     data = png_path.read_bytes()
     assert data.startswith(b"\x89PNG\r\n\x1a\n")
     assert len(data) > 20
+    second_path = create_sample_png(tmp_path, "sample2.png")
+    assert second_path.read_bytes() != data
 
 
 def test_execute_plan_via_pty_env_injects_secret(tmp_path: Path, monkeypatch) -> None:

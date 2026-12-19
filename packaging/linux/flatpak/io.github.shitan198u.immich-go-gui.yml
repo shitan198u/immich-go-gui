@@ -1,0 +1,59 @@
+id: io.github.shitan198u.immich-go-gui
+runtime: org.freedesktop.Platform
+runtime-version: "26.08"
+sdk: org.freedesktop.Sdk
+command: immich-go-gui
+default-branch: stable
+separate-locales: false
+# Ubuntu 22.04's flatpak-builder 1.2.x calls legacy `appstream-compose`, which
+# is absent in Freedesktop 26.08 SDK; build_flatpak.sh validates metainfo via
+# `appstreamcli validate --no-net`.
+appstream-compose: false
+build-options:
+  no-debuginfo: true
+finish-args:
+  # Immich server connections, managed immich-go downloads, and app update checks.
+  - --share=network
+  # Shared memory for X11 rendering when using the X11 socket.
+  - --share=ipc
+  # Native Wayland when available with X11 fallback for X11-only sessions.
+  - --socket=wayland
+  - --socket=fallback-x11
+  # Hardware-accelerated Qt and Alacritty rendering.
+  - --device=dri
+  # Store Immich API keys in the desktop Secret Service keyring (falls back to secrets.toml).
+  - --talk-name=org.freedesktop.secrets
+  # Allow reading, globbing, monitoring, and Archive writes inside your home directory.
+  # App config and managed immich-go binaries remain in Flatpak's XDG app directories.
+  - --filesystem=home
+  # Force portal file dialogs for external/NAS paths outside Home.
+  - --env=QT_QPA_PLATFORMTHEME=xdgdesktopportal
+modules:
+  - name: immich-go-gui
+    buildsystem: simple
+    build-commands:
+      - mkdir -p /app/opt/immich-go-gui/usr/bin /app/opt/immich-go-gui/usr/lib
+      - cp -a appdir/usr/bin/. /app/opt/immich-go-gui/usr/bin/
+      - cp -a appdir/usr/lib/. /app/opt/immich-go-gui/usr/lib/
+      - test -x /app/opt/immich-go-gui/usr/bin/Immich-Go-GUI
+      - install -Dm755 immich-go-gui-wrapper /app/bin/immich-go-gui
+      - sed -e 's|Exec=/opt/immich-go-gui/Immich-Go-GUI|Exec=immich-go-gui|' -e 's|Icon=immich-go-gui|Icon=io.github.shitan198u.immich-go-gui|' immich-go-gui.desktop > io.github.shitan198u.immich-go-gui.desktop
+      - install -Dm644 io.github.shitan198u.immich-go-gui.desktop /app/share/applications/io.github.shitan198u.immich-go-gui.desktop
+      - sed -e 's|<launchable type="desktop-id">immich-go-gui.desktop</launchable>|<launchable type="desktop-id">io.github.shitan198u.immich-go-gui.desktop</launchable>|' -e 's|<icon type="stock">immich-go-gui</icon>|<icon type="stock">io.github.shitan198u.immich-go-gui</icon>|' immich-go-gui.metainfo.xml > io.github.shitan198u.immich-go-gui.metainfo.xml
+      - install -Dm644 io.github.shitan198u.immich-go-gui.metainfo.xml /app/share/metainfo/io.github.shitan198u.immich-go-gui.metainfo.xml
+      - install -Dm644 immich-go-gui.png /app/share/icons/hicolor/512x512/apps/io.github.shitan198u.immich-go-gui.png
+      - install -Dm644 LICENSE.txt /app/share/licenses/io.github.shitan198u.immich-go-gui/LICENSE
+    sources:
+      - type: dir
+        path: AppDir
+        dest: appdir
+      - type: file
+        path: immich-go-gui-wrapper
+      - type: file
+        path: immich-go-gui.desktop
+      - type: file
+        path: immich-go-gui.metainfo.xml
+      - type: file
+        path: immich-go-gui.png
+      - type: file
+        path: LICENSE.txt

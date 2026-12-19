@@ -268,6 +268,54 @@ def test_destination_validation(tmp_path):
     assert "inside the source path" in warnings[0]
 
 
+def test_flatpak_runtime_detection_and_hints(tmp_path, monkeypatch):
+    from core import binary_manager, config_manager
+
+    fake_info = tmp_path / ".flatpak-info"
+    fake_info.write_text(
+        "[Application]\nname=io.github.shitan198u.immich-go-gui\n", encoding="utf-8"
+    )
+    xdg_data = tmp_path / "flatpak-data"
+    monkeypatch.setenv("XDG_DATA_HOME", str(xdg_data))
+
+    monkeypatch.delenv("FLATPAK_ID", raising=False)
+    monkeypatch.setattr(config_manager, "FLATPAK_INFO_PATH", fake_info)
+    assert config_manager.is_flatpak() is True
+    assert config_manager.flatpak_app_id() == "io.github.shitan198u.immich-go-gui"
+    assert config_manager.SecretStore._service_name() == "immich-go-gui-flatpak"
+    assert (
+        binary_manager.default_binary_base_dir() == xdg_data / "immich-go-gui" / "bin"
+    )
+    assert (
+        binary_manager.default_metadata_path()
+        == xdg_data / "immich-go-gui" / "bin" / "metadata.json"
+    )
+
+    _, src_warnings = expand_source_paths(str(tmp_path / "missing-dir"))
+    assert len(src_warnings) == 1
+    assert "flatpak override" in src_warnings[0]
+
+    _, glob_warnings = expand_source_paths(str(tmp_path / "missing-*.jpg"))
+    assert len(glob_warnings) == 1
+    assert "flatpak override" in glob_warnings[0]
+
+    ro_dest = tmp_path / "ro-dest"
+    ro_dest.mkdir()
+    monkeypatch.setattr(os, "access", lambda _path, _mode: False)
+    dest_warnings = validate_destination_folder(str(ro_dest), [])
+    assert len(dest_warnings) == 1
+    assert "outside Home inside Flatpak" in dest_warnings[0]
+    assert "flatpak override" in dest_warnings[0]
+
+    monkeypatch.setattr(config_manager, "FLATPAK_INFO_PATH", tmp_path / "absent")
+    assert config_manager.is_flatpak() is False
+    assert config_manager.flatpak_app_id() is None
+    assert config_manager.SecretStore._service_name() == "immich-go-gui"
+    assert binary_manager.default_binary_base_dir() == (
+        Path.home() / ".immich-go-gui" / "bin"
+    )
+
+
 def test_command_builder_destructive_warnings():
     config_state = {"server": "http://localhost:2283", "api_key": "test_key"}
     tab_state = {

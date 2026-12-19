@@ -314,11 +314,12 @@ class WatcherStatusWidget(QFrame):
         style.unpolish(self._status_dot)
         style.polish(self._status_dot)
 
-    def set_active(self, folder_count: int) -> None:
+    def set_active(self, folder_count: int, skipped_count: int = 0) -> None:
         self._set_dot_state("active")
-        self._status_text.setText(
-            f"File watcher active — monitoring {folder_count} folder(s)"
-        )
+        text = f"File watcher active — monitoring {folder_count} folder(s)"
+        if skipped_count > 0:
+            text += f" ({skipped_count} inaccessible/skipped)"
+        self._status_text.setText(text)
 
     def set_inactive(self, reason: str = "") -> None:
         self._set_dot_state("inactive")

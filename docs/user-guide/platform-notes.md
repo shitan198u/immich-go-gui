@@ -14,7 +14,7 @@ Immich-Go-GUI-{VERSION}-{OS}-{ARCH}.{ext}
 |----------|-------|
 | Windows | `…-Windows-x86_64-Setup.exe`, `…-Windows-x86_64-Portable.zip` |
 | macOS | `…-macOS-arm64.dmg` (Apple Silicon) |
-| Linux | `…-x86_64.AppImage`, `…-Linux-x86_64.deb`, `…-Linux-x86_64.rpm`, `…-Linux-x86_64-Portable.tar.gz` |
+| Linux | `…-x86_64.AppImage`, `…-Linux-x86_64.flatpak`, `…-Linux-x86_64.deb`, `…-Linux-x86_64.rpm`, `…-Linux-x86_64-Portable.tar.gz` |
 
 Download only from the official [Releases page](https://github.com/shitan198u/immich-go-gui/releases/latest).
 
@@ -105,6 +105,25 @@ sudo rpm -i Immich-Go-GUI-*-Linux-x86_64.rpm
 ```
 
 A desktop entry is included via packaging metadata (`immich-go-gui.desktop`).
+
+### Flatpak bundle
+
+```bash
+flatpak install --user ./Immich-Go-GUI-*-Linux-x86_64.flatpak
+flatpak run io.github.shitan198u.immich-go-gui
+```
+
+The Flatpak bundle uses `org.freedesktop.Platform` `26.08`, embeds the Alacritty PTY in the Runs view (no external terminal), and grants network access, Wayland with `fallback-x11` display access, DRI GPU rendering, Secret Service keyring access, and read/write access to your Home folder (`--filesystem=home`) so user uploads/archives in Home work smoothly. Inside Flatpak, all application state stays inside `~/.var/app/io.github.shitan198u.immich-go-gui/`: settings, profiles, and fallback secrets are stored under `~/.var/app/io.github.shitan198u.immich-go-gui/config/immich-go-gui/`, while managed `immich-go` binaries are stored under `~/.var/app/io.github.shitan198u.immich-go-gui/data/immich-go-gui/bin/`.
+
+External/NAS drives (`/mnt`, `/media`, `/run/media`) work via the **Browse** portal dialog. For typed, globbed, or monitored external paths, grant access via Flatseal or `flatpak override`:
+
+```bash
+# Read-only access for upload source folders:
+flatpak override --user --filesystem=/mnt/your-drive:ro io.github.shitan198u.immich-go-gui
+
+# Read-write access for writable Archive destination folders:
+flatpak override --user --filesystem=/mnt/your-drive io.github.shitan198u.immich-go-gui
+```
 
 ### Portable tarball
 

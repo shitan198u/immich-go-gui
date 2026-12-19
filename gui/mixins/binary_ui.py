@@ -12,8 +12,8 @@ from PySide6.QtWidgets import (
 )
 
 from core import (
-    BINARY_BASE_DIR,
     clean_version,
+    default_binary_base_dir,
     get_binary_path,
     load_binary_metadata,
     save_binary_metadata,
@@ -302,7 +302,9 @@ class BinaryUIMixin:
         binary_filename = (
             "immich-go.exe" if sys.platform.startswith("win") else "immich-go"
         )
-        binary_path = os.path.join(BINARY_BASE_DIR, clean_v, binary_filename)
+        binary_path = os.path.join(
+            str(default_binary_base_dir()), clean_v, binary_filename
+        )
 
         if os.path.exists(binary_path) and not force_download:
             if self.binary_manager.verify_extracted_binary(binary_path):

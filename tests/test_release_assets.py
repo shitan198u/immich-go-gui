@@ -18,6 +18,7 @@ def _sample_release_data(version: str = "1.6.0", mac_arch: str = "arm64"):
         f"Immich-Go-GUI-{version}-Linux-x86_64.deb",
         f"Immich-Go-GUI-{version}-Linux-x86_64.rpm",
         f"Immich-Go-GUI-{version}-Linux-x86_64-Portable.tar.gz",
+        f"Immich-Go-GUI-{version}-Linux-x86_64.flatpak",
     ]
     win_names = [
         f"Immich-Go-GUI-{version}-Windows-x86_64-Setup.exe",
@@ -83,9 +84,16 @@ def _sample_release_data(version: str = "1.6.0", mac_arch: str = "arm64"):
     return assets, checksum_texts
 
 
-def test_verify_release_completeness_accepts_full_10_assets() -> None:
+def test_verify_release_completeness_accepts_full_11_assets() -> None:
     assets, checksum_texts = _sample_release_data("1.6.0", mac_arch="arm64")
     assert verify_release_completeness("1.6.0", assets, checksum_texts) == []
+
+
+def test_verify_release_completeness_rejects_missing_linux_flatpak() -> None:
+    assets, checksum_texts = _sample_release_data("1.6.0")
+    assets = [a for a in assets if not a["name"].endswith(".flatpak")]
+    errors = verify_release_completeness("1.6.0", assets, checksum_texts)
+    assert any("flatpak" in err.lower() for err in errors)
 
 
 def test_verify_release_completeness_accepts_intel_dmg_and_prerelease() -> None:

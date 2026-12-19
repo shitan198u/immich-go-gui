@@ -15,6 +15,7 @@ from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import Path
 
+from .config_manager import DEFAULT_FLATPAK_APP_ID, flatpak_app_id, is_flatpak
 from .models import (
     BinaryStatus,
     UpdateDecision,
@@ -22,8 +23,25 @@ from .models import (
     VersionSupport,
 )
 
-BINARY_BASE_DIR = os.path.join(os.path.expanduser("~"), ".immich-go-gui", "bin")
-METADATA_PATH = os.path.join(BINARY_BASE_DIR, "metadata.json")
+
+def default_binary_base_dir() -> Path:
+    """Return managed binary directory (Flatpak XDG data dir or ~/.immich-go-gui/bin)."""
+    if is_flatpak():
+        xdg_data = os.environ.get("XDG_DATA_HOME", "").strip()
+        if xdg_data:
+            return Path(xdg_data) / "immich-go-gui" / "bin"
+        app_id = flatpak_app_id() or DEFAULT_FLATPAK_APP_ID
+        return Path.home() / ".var" / "app" / app_id / "data" / "immich-go-gui" / "bin"
+    return Path.home() / ".immich-go-gui" / "bin"
+
+
+def default_metadata_path() -> Path:
+    """Return path to the managed binary metadata JSON file."""
+    return default_binary_base_dir() / "metadata.json"
+
+
+BINARY_BASE_DIR = str(default_binary_base_dir())
+METADATA_PATH = str(default_metadata_path())
 
 # The GUI is built and tested against immich-go v0.32.0.
 RECOMMENDED_IMMICH_GO_VERSION = "0.32.0"
@@ -150,16 +168,18 @@ def calculate_sha256(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
 
 
-def load_binary_metadata(metadata_path: str = METADATA_PATH) -> dict:
+def load_binary_metadata(metadata_path: str | None = None) -> dict:
     """
     Load binary metadata from disk and migrate records from schema version 1.
 
     Parameters:
-        metadata_path (str): Path to the metadata JSON file.
+        metadata_path (str | None): Path to the metadata JSON file.
 
     Returns:
         dict: Metadata containing default top-level fields and migrated version records.
     """
+    if metadata_path is None:
+        metadata_path = str(default_metadata_path())
     meta = {
         "schema_version": 2,
         "selected_version": "",
@@ -197,8 +217,10 @@ def load_binary_metadata(metadata_path: str = METADATA_PATH) -> dict:
     return meta
 
 
-def save_binary_metadata(meta: dict, metadata_path: str = METADATA_PATH) -> None:
+def save_binary_metadata(meta: dict, metadata_path: str | None = None) -> None:
     """Saves binary metadata JSON to disk atomically."""
+    if metadata_path is None:
+        metadata_path = str(default_metadata_path())
     base_dir = os.path.dirname(metadata_path)
     os.makedirs(base_dir, exist_ok=True)
 
@@ -208,8 +230,10 @@ def save_binary_metadata(meta: dict, metadata_path: str = METADATA_PATH) -> None
     os.replace(tmp_path, metadata_path)
 
 
-def get_binary_path(meta: dict | None = None, base_dir: str = BINARY_BASE_DIR) -> str:
+def get_binary_path(meta: dict | None = None, base_dir: str | None = None) -> str:
     """Resolve effective executable binary path from metadata or standard directory."""
+    if base_dir is None:
+        base_dir = str(default_binary_base_dir())
     if meta is None:
         meta = load_binary_metadata()
 
@@ -251,7 +275,7 @@ class BinaryManager:
         os_name: str | None = None,
         arch: str | None = None,
     ):
-        self.base_dir = base_dir or BINARY_BASE_DIR
+        self.base_dir = base_dir or str(default_binary_base_dir())
         self.metadata_path = metadata_path or os.path.join(
             self.base_dir, "metadata.json"
         )

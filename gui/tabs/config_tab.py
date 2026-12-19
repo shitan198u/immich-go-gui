@@ -13,7 +13,15 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from core import default_secrets_path, load_binary_metadata
+from core import (
+    DEFAULT_FLATPAK_APP_ID,
+    default_binary_base_dir,
+    default_config_dir,
+    default_secrets_path,
+    flatpak_app_id,
+    is_flatpak,
+    load_binary_metadata,
+)
 from gui.mixins.app_update import _gui_version
 from gui.widgets import BasePage, Card, ElidingLabel, FormSection, spin_with_unit_label
 from theme import THEME_DARK, THEME_LIGHT, THEME_SYSTEM
@@ -183,10 +191,18 @@ def build_config_tab(host) -> QWidget:
     host.manual_binary_edit.textChanged.connect(
         lambda _text="": host.binary_debounce.start()
     )
+    flatpak_active = is_flatpak()
+    app_id = flatpak_app_id() or DEFAULT_FLATPAK_APP_ID
+    manual_hint = "If set, this path is used instead of the managed binary."
+    if flatpak_active:
+        manual_hint += (
+            " Inside Flatpak, select a binary inside Home or via Browse "
+            "(system host paths like /usr/local/bin are hidden in the sandbox)."
+        )
     manual_form.add_row(
         "Manual Binary Path",
         host.manual_binary_edit,
-        "If set, this path is used instead of the managed binary.",
+        manual_hint,
     )
     card2.layout.addLayout(manual_form)
     page_bin.addWidget(card2)
@@ -221,6 +237,17 @@ def build_config_tab(host) -> QWidget:
     releases_link.setOpenExternalLinks(True)
     releases_hint_layout.addWidget(releases_hint)
     releases_hint_layout.addWidget(releases_link)
+    if flatpak_active:
+        flatpak_hint = QLabel(
+            f"Flatpak sandbox active ({app_id}): Home is accessible; "
+            "external/NAS drives (/mnt, /media, /run/media) use Browse (portal) "
+            "or Flatseal / flatpak override, settings live under "
+            f"{default_config_dir()}, and managed binaries live under "
+            f"{default_binary_base_dir()}."
+        )
+        flatpak_hint.setObjectName("Hint")
+        flatpak_hint.setWordWrap(True)
+        releases_hint_layout.addWidget(flatpak_hint)
     app_form.add_row("", releases_hint_container)
     card_app.layout.addLayout(app_form)
     page_bin.addWidget(card_app)

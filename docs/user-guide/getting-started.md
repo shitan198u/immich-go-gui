@@ -19,7 +19,7 @@ The application builds the command and runs immich-go in an embedded interactive
 2. Download the package for your operating system:
    - **Windows**: `Immich-Go-GUI-{VERSION}-Windows-x86_64-Setup.exe` or `…-Portable.zip`
    - **macOS**: `Immich-Go-GUI-{VERSION}-macOS-arm64.dmg` (Apple Silicon)
-   - **Linux**: AppImage, `.deb`, `.rpm`, or portable `.tar.gz`
+   - **Linux**: AppImage, `.flatpak`, `.deb`, `.rpm`, or portable `.tar.gz`
 3. Run the executable. No Python installation is required.
 
 OS-specific tips (Gatekeeper, AppImage permissions, Defender): **[Platform Notes](platform-notes.md)**.
