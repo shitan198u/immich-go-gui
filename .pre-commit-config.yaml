@@ -37,4 +37,10 @@ repos:
         entry: uv run python scripts/sync_test_count.py --check
         language: system
         pass_filenames: false
+      - id: arbitre
+        name: arbitre (workflow lint)
+        entry: uvx arbitre@3.1.0
+        language: system
+        pass_filenames: true
+        files: ^\.github/(workflows|actions)/.*\.(yml|yaml)$|^\.github/dependabot\.yml$
         always_run: true

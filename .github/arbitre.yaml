@@ -1,0 +1,6 @@
+# yaml-language-server: $schema=https://raw.githubusercontent.com/jdx/arbitre/main/schema/arbitre-config.json
+profile: default
+baseline: auto
+rules:
+  missing-timeout:
+    default-minutes: 15
