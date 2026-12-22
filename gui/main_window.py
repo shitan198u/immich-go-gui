@@ -154,6 +154,7 @@ class ImmichGoGUI(
         self.setMinimumSize(900, 600)
 
         self._pending_close_after_cancel = False
+        self._pending_restart_command = None
         self._quit_on_deferred_close = False
         self.log = setup_logging()
         self.log.info("GUI started, profile=%s", active_profile_name())
@@ -457,11 +458,16 @@ class ImmichGoGUI(
                 event.ignore()
                 return
             cancel_manual_on_close = True
-        elif hasattr(self, "tray_manager") and self.tray_manager.handle_close(event):
+        elif (
+            hasattr(self, "tray_manager")
+            and not getattr(self, "_restart_intent", False)
+            and self.tray_manager.handle_close(event)
+        ):
             return
 
         reply = self._prompt_save_pending_configuration("closing")
         if reply == QMessageBox.StandardButton.Cancel:
+            self._pending_restart_command = None
             self._pending_close_after_cancel = False
             self._quit_on_deferred_close = False
             event.ignore()
@@ -498,6 +504,7 @@ class ImmichGoGUI(
                         event.ignore()
                         return
 
+        self._pending_restart_command = None
         self._pending_close_after_cancel = False
         self._quit_on_deferred_close = False
         self._is_closing = True

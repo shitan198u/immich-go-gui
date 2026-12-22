@@ -152,10 +152,14 @@ class ExecutionMixin:
             self._quit_on_deferred_close = False
             self._force_close = True
             closed = self.close()
-            if closed and quit_app:
-                app = QApplication.instance()
-                if app is not None:
-                    app.quit()
+            self._force_close = False
+            if closed:
+                if getattr(self, "_pending_restart_command", None):
+                    self._launch_pending_restart()
+                elif quit_app:
+                    app = QApplication.instance()
+                    if app is not None:
+                        app.quit()
             return
 
         tray = getattr(self, "tray_manager", None)

@@ -248,11 +248,30 @@ class AppUpdateMixin:
         replacement launched. Setting ``_force_close`` here would skip
         the "Run In Progress" decision and silently cancel a manual
         command. The app is quit only after the close is accepted.
+
+        ``_restart_intent`` bypasses tray-minimize only (the window must
+        actually close, not hide). A rejected close caused by a deferred
+        run cancellation keeps the command pending; it is launched from
+        ``_on_manual_run_finished`` once shutdown completes, and cleared
+        if the user cancels shutdown instead.
         """
-        if not self.close():
+        self._pending_restart_command = list(relaunch_command)
+        self._restart_intent = True
+        try:
+            closed = self.close()
+        finally:
+            self._restart_intent = False
+        if closed:
+            self._launch_pending_restart()
+
+    def _launch_pending_restart(self) -> None:
+        """Launch the replacement AppImage after a completed close."""
+        command = getattr(self, "_pending_restart_command", None)
+        self._pending_restart_command = None
+        if not command:
             return
         subprocess.Popen(
-            relaunch_command,
+            command,
             start_new_session=True,
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,

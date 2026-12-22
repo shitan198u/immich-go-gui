@@ -357,7 +357,7 @@ def test_handle_appimage_update_result_clears_active_flag(qapp, monkeypatch):
     assert host._appimage_update_progress is None
 
 
-def test_relaunch_and_quit_rejected_close_does_not_launch(qapp, monkeypatch):
+def test_relaunch_and_quit_rejected_close_keeps_pending(qapp, monkeypatch):
     host = _UpdateHost()
     host.close = MagicMock(return_value=False)
     popen = MagicMock()
@@ -365,6 +365,8 @@ def test_relaunch_and_quit_rejected_close_does_not_launch(qapp, monkeypatch):
     host._relaunch_and_quit(["/tmp/new.AppImage"])
     popen.assert_not_called()
     host.close.assert_called_once()
+    assert host._pending_restart_command == ["/tmp/new.AppImage"]
+    assert host._restart_intent is False
 
 
 def test_relaunch_and_quit_launches_only_after_close_accepted(qapp, monkeypatch):
@@ -375,4 +377,17 @@ def test_relaunch_and_quit_launches_only_after_close_accepted(qapp, monkeypatch)
     host._relaunch_and_quit(["/tmp/new.AppImage"])
     host.close.assert_called_once()
     popen.assert_called_once()
+    assert host._pending_restart_command is None
     assert not getattr(host, "_force_close", False)
+
+
+def test_launch_pending_restart_launches_once(qapp, monkeypatch):
+    host = _UpdateHost()
+    host._pending_restart_command = ["/tmp/new.AppImage"]
+    popen = MagicMock()
+    monkeypatch.setattr("gui.mixins.app_update.subprocess.Popen", popen)
+    host._launch_pending_restart()
+    popen.assert_called_once()
+    assert host._pending_restart_command is None
+    host._launch_pending_restart()
+    popen.assert_called_once()
