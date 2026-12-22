@@ -43,7 +43,10 @@ def clean_gui_release_version(tag: str) -> str:
     if match:
         return match.group(1)
     cleaned = clean_version(tag)
-    return cleaned or tag.split(",")[0].strip().split()[0].strip()
+    if not cleaned:
+        parts = tag.split(",")[0].strip().split()
+        return parts[0] if parts else ""
+    return cleaned
 
 
 def is_parseable_semver(version: str) -> bool:

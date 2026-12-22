@@ -20,7 +20,7 @@ def _public_dns(monkeypatch):
 
 
 def test_network_connection_success():
-    with patch("requests.get") as mock_get:
+    with patch("requests.Session.request") as mock_get:
         mock_resp = MagicMock()
         mock_resp.status_code = 200
         mock_resp.json.return_value = {"version": "v1.100.0"}
@@ -34,7 +34,7 @@ def test_network_connection_success():
 
 
 def test_network_connection_auth_failure():
-    with patch("requests.get") as mock_get:
+    with patch("requests.Session.request") as mock_get:
         mock_resp = MagicMock()
         mock_resp.status_code = 401
         mock_get.return_value = mock_resp
@@ -46,14 +46,14 @@ def test_network_connection_auth_failure():
 
 
 def test_network_connection_ssl_error():
-    with patch("requests.get", side_effect=requests.exceptions.SSLError):
+    with patch("requests.Session.request", side_effect=requests.exceptions.SSLError):
         res = run_test_immich_connection("https://localhost:2283", "secret_key")
         assert res.ok is False
         assert "SSL certificate verification failed" in res.message
 
 
 def test_network_connection_timeout():
-    with patch("requests.get", side_effect=requests.exceptions.Timeout):
+    with patch("requests.Session.request", side_effect=requests.exceptions.Timeout):
         res = run_test_immich_connection("http://localhost:2283", "secret_key")
         assert res.ok is False
         assert "timed out" in res.message
@@ -68,7 +68,7 @@ def test_check_preflight_server_connection_serverless():
 
 
 def test_check_preflight_server_connection_success():
-    with patch("requests.get") as mock_get:
+    with patch("requests.Session.request") as mock_get:
         mock_resp = MagicMock()
         mock_resp.status_code = 200
         mock_resp.json.return_value = {"version": "v1.100.0"}
@@ -81,7 +81,9 @@ def test_check_preflight_server_connection_success():
 
 
 def test_check_preflight_server_connection_unreachable():
-    with patch("requests.get", side_effect=requests.exceptions.ConnectionError):
+    with patch(
+        "requests.Session.request", side_effect=requests.exceptions.ConnectionError
+    ):
         res = check_preflight_server_connection(
             "upload-folder", {"server": "http://localhost:2283", "api_key": "key"}
         )
@@ -96,7 +98,9 @@ def test_status_card_reflects_connection_test_failure(gui):
     assert gui._conn_test_debounce.isActive()
 
     with (
-        patch("requests.get", side_effect=requests.exceptions.ConnectionError),
+        patch(
+            "requests.Session.request", side_effect=requests.exceptions.ConnectionError
+        ),
         patch("PySide6.QtWidgets.QMessageBox.warning"),
     ):
         gui.on_test_connection_clicked()
@@ -141,7 +145,7 @@ def test_auto_test_connection_discards_stale_results(gui):
 
 
 def test_connection_redirect_is_aborted():
-    with patch("requests.get") as mock_get:
+    with patch("requests.Session.request") as mock_get:
         mock_resp = MagicMock()
         mock_resp.status_code = 302
         mock_get.return_value = mock_resp
@@ -161,7 +165,7 @@ def test_connection_private_address_blocked_before_request(monkeypatch):
             (socket.AF_INET, socket.SOCK_STREAM, 6, "", ("169.254.169.254", 0))
         ],
     )
-    with patch("requests.get") as mock_get:
+    with patch("requests.Session.request") as mock_get:
         res = run_test_immich_connection("http://metadata.internal:2283", "secret_key")
 
     assert res.ok is False
@@ -170,7 +174,7 @@ def test_connection_private_address_blocked_before_request(monkeypatch):
 
 
 def test_connection_literal_private_ip_blocked_before_request():
-    with patch("requests.get") as mock_get:
+    with patch("requests.Session.request") as mock_get:
         res = run_test_immich_connection("http://169.254.169.254", "k")
 
     assert res.ok is False
@@ -179,7 +183,7 @@ def test_connection_literal_private_ip_blocked_before_request():
 
 
 def test_connection_userinfo_url_rejected_before_request():
-    with patch("requests.get") as mock_get:
+    with patch("requests.Session.request") as mock_get:
         res = run_test_immich_connection("https://user:pass@host/", "k")
 
     assert res.ok is False
@@ -192,9 +196,48 @@ def test_connection_unresolvable_host_blocked(monkeypatch):
         raise OSError("name resolution failed")
 
     monkeypatch.setattr("core.network.socket.getaddrinfo", _fail)
-    with patch("requests.get") as mock_get:
+    with patch("requests.Session.request") as mock_get:
         res = run_test_immich_connection("http://no-such-host.invalid", "k")
 
     assert res.ok is False
     assert "Could not resolve server hostname" in res.message
     mock_get.assert_not_called()
+
+
+def test_connection_mixed_dns_answer_blocked(monkeypatch):
+    """One private + one public address must still be rejected."""
+    monkeypatch.setattr(
+        "core.network.socket.getaddrinfo",
+        lambda host, port, *a, **k: [
+            (socket.AF_INET, socket.SOCK_STREAM, 6, "", ("93.184.216.34", 0)),
+            (socket.AF_INET, socket.SOCK_STREAM, 6, "", ("127.0.0.1", 0)),
+        ],
+    )
+    with patch("requests.Session.request") as mock_get:
+        res = run_test_immich_connection("http://mixed.example.com:2283", "k")
+
+    assert res.ok is False
+    assert "private or local address" in res.message
+    mock_get.assert_not_called()
+
+
+def test_connection_allow_local_permits_loopback():
+    with patch("requests.Session.request") as mock_get:
+        mock_resp = MagicMock()
+        mock_resp.status_code = 200
+        mock_resp.json.return_value = {"version": "v1.100.0"}
+        mock_get.return_value = mock_resp
+
+        res = run_test_immich_connection("http://127.0.0.1:2283", "k", allow_local=True)
+
+    assert res.ok is True
+    assert mock_get.call_count == 1
+
+
+def test_pinned_connection_dials_only_validated_ip():
+    from core.network import _make_pinned_connection_classes
+
+    http_cls, _https_cls = _make_pinned_connection_classes("93.184.216.34")
+    conn = http_cls("example.com", 2283)
+    assert conn._pinned_ip == "93.184.216.34"
+    assert conn.host == "example.com"

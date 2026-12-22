@@ -29,35 +29,137 @@ def normalize_server_url(url: str) -> str:
     return url.rstrip("/")
 
 
-def _host_is_private_or_local(host: str) -> bool | None:
-    """True when every resolved address for *host* is private/local.
+def _resolve_addresses(host: str) -> list[str] | None:
+    """Return resolved IP literals for *host*, or ``None`` if unresolvable.
 
-    Returns ``None`` when the hostname cannot be resolved. Literal
-    IPs are checked directly without a DNS lookup.
+    Literal IPs are returned directly without a DNS lookup.
     """
     try:
-        ip = ipaddress.ip_address(host)
+        return [str(ipaddress.ip_address(host))]
     except ValueError:
-        ip = None
-    if ip is not None:
-        return bool(
-            ip.is_private or ip.is_loopback or ip.is_link_local or ip.is_reserved
-        )
+        pass
     try:
         infos = socket.getaddrinfo(host, None)
     except (OSError, UnicodeError):
         return None
-    if not infos:
+    addresses: list[str] = [str(sockaddr[0]) for *_rest, sockaddr in infos]
+    return addresses or None
+
+
+def _is_non_public_address(address: str) -> bool:
+    try:
+        ip = ipaddress.ip_address(address)
+    except ValueError:
+        return True
+    return bool(ip.is_private or ip.is_loopback or ip.is_link_local or ip.is_reserved)
+
+
+def _host_is_private_or_local(host: str) -> bool | None:
+    """True when any resolved address for *host* is private/local.
+
+    Returns ``None`` when the hostname cannot be resolved. A mixed answer
+    (one public, one private) is treated as untrusted.
+    """
+    addresses = _resolve_addresses(host)
+    if addresses is None:
         return None
-    return all(
-        bool(
-            (addr := ipaddress.ip_address(sockaddr[0])).is_private
-            or addr.is_loopback
-            or addr.is_link_local
-            or addr.is_reserved
+    return any(_is_non_public_address(addr) for addr in addresses)
+
+
+class _PinnedHTTPConnection:
+    """Marker mixin: dials ``_pinned_ip`` instead of resolving the hostname.
+
+    ``host`` stays the real hostname, so the HTTP Host header, TLS SNI and
+    certificate verification all use the original name; only the TCP
+    endpoint is pinned to the address validated before the request.
+    """
+
+    _pinned_ip: str | None = None
+    host: str  # provided by the urllib3 connection base class
+    port: int
+    timeout: float | None
+    source_address: tuple[str, int] | None
+    socket_options: list[tuple[int, int, int | bytes]] | None
+
+    def _new_conn(self):  # type: ignore[no-untyped-def]
+        import urllib3.connection as _conn
+        from urllib3.exceptions import (
+            ConnectTimeoutError,
+            NameResolutionError,
+            NewConnectionError,
         )
-        for *_rest, sockaddr in infos
-    )
+
+        if not self._pinned_ip:
+            return super()._new_conn()  # type: ignore[attr-defined, misc]  # ty: ignore[missing-attribute]
+        try:
+            return _conn.connection.create_connection(
+                (self._pinned_ip, self.port),  # type: ignore[arg-type]
+                self.timeout,
+                source_address=self.source_address,
+                socket_options=self.socket_options,
+            )
+        except socket.gaierror as exc:
+            raise NameResolutionError(self.host, self, exc) from exc  # type: ignore[arg-type]  # ty: ignore[invalid-argument-type]
+        except socket.timeout as exc:
+            raise ConnectTimeoutError(
+                self,
+                f"Connection to {self.host} timed out.",  # type: ignore[arg-type]
+            ) from exc
+        except OSError as exc:
+            raise NewConnectionError(
+                self,  # type: ignore[arg-type]  # ty: ignore[invalid-argument-type]
+                f"Failed to establish a new connection: {exc}",
+            ) from exc
+
+
+def _make_pinned_connection_classes(pinned_ip: str) -> tuple[type, type]:  # type: ignore[return]
+    """Build HTTP/HTTPS connection classes dialing *pinned_ip* only."""
+    import urllib3.connection as _conn
+
+    class _PinnedHTTP(_PinnedHTTPConnection, _conn.HTTPConnection):
+        _pinned_ip = pinned_ip
+
+    class _PinnedHTTPS(_PinnedHTTPConnection, _conn.HTTPSConnection):
+        _pinned_ip = pinned_ip
+
+    return _PinnedHTTP, _PinnedHTTPS
+
+
+def _pinned_get(requests, url, headers, *, verify, timeout, pinned_ip):
+    """GET *url* through a Session whose pools dial only *pinned_ip*."""
+    from requests.adapters import HTTPAdapter
+    from urllib3.connectionpool import HTTPConnectionPool, HTTPSConnectionPool
+
+    http_cls, https_cls = _make_pinned_connection_classes(pinned_ip)
+
+    class _PinnedHTTPPool(HTTPConnectionPool):
+        ConnectionCls = http_cls  # type: ignore[assignment]  # ty: ignore[invalid-assignment]
+
+    class _PinnedHTTPSPool(HTTPSConnectionPool):
+        ConnectionCls = https_cls  # type: ignore[assignment]  # ty: ignore[invalid-assignment]
+
+    class _PinnedAdapter(HTTPAdapter):
+        def init_poolmanager(self, connections, maxsize, block=False, **pool_kwargs):
+            super().init_poolmanager(connections, maxsize, block=block, **pool_kwargs)
+            self.poolmanager.pool_classes_by_scheme = {  # type: ignore[assignment]  # ty: ignore[invalid-assignment]
+                "http": _PinnedHTTPPool,
+                "https": _PinnedHTTPSPool,
+            }
+
+    session = requests.Session()
+    session.mount("http://", _PinnedAdapter())
+    session.mount("https://", _PinnedAdapter())
+    try:
+        return session.request(
+            "GET",
+            url,
+            headers=headers,
+            verify=verify,
+            timeout=timeout,
+            allow_redirects=False,
+        )
+    finally:
+        session.close()
 
 
 def test_immich_connection(
@@ -65,10 +167,18 @@ def test_immich_connection(
     api_key: str,
     skip_ssl: bool = False,
     timeout: float = 6.0,
+    allow_local: bool = False,
 ) -> ConnectionTestResult:
     """Test connectivity and API key validity against an Immich server.
 
     Does not leak or log the API key.
+
+    By default, hosts resolving to any private/loopback/link-local/reserved
+    address are rejected before any request, and the request is pinned to
+    the first validated address so a DNS rebinding between the check and the
+    connection cannot redirect it. ``allow_local`` skips the address check
+    for servers the user explicitly configured (GUI) or that the e2e
+    harness provisions on loopback.
     """
     clean_url = normalize_server_url(server_url)
     if not clean_url:
@@ -81,20 +191,6 @@ def test_immich_connection(
     if not api_key:
         return ConnectionTestResult(ok=False, message="API key is empty")
 
-    host = urlsplit(clean_url).hostname or ""
-    if not host:
-        return ConnectionTestResult(ok=False, message="Server URL hostname is missing")
-    private = _host_is_private_or_local(host)
-    if private is None:
-        return ConnectionTestResult(
-            ok=False, message="Could not resolve server hostname."
-        )
-    if private:
-        return ConnectionTestResult(
-            ok=False,
-            message="Server URL resolves to a private or local address.",
-        )
-
     try:
         import requests
     except Exception as exc:
@@ -102,22 +198,35 @@ def test_immich_connection(
             ok=False, message=f"Failed to load HTTP client: {exc}"
         )
 
+    host = urlsplit(clean_url).hostname or ""
+    addresses = _resolve_addresses(host)
+    if addresses is None:
+        return ConnectionTestResult(
+            ok=False, message="Could not resolve server hostname."
+        )
+    if not allow_local and any(_is_non_public_address(addr) for addr in addresses):
+        return ConnectionTestResult(
+            ok=False,
+            message="Server URL resolves to a private or local address.",
+        )
     target_endpoint = f"{clean_url}/api/server/about"
+    pinned_ip = addresses[0]
+
     headers = {
         "x-api-key": api_key,
         "Accept": "application/json",
     }
 
     try:
-        response = requests.get(
+        response = _pinned_get(
+            requests,
             target_endpoint,
-            headers=headers,
+            headers,
             verify=not skip_ssl,
             timeout=timeout,
-            allow_redirects=False,
+            pinned_ip=pinned_ip,
         )
         status_code = response.status_code
-
         if 300 <= status_code < 400:
             return ConnectionTestResult(
                 ok=False,
@@ -202,7 +311,9 @@ def check_preflight_server_connection(
     api_key = config_state.get("api_key", "")
     skip_ssl = bool(config_state.get("skip-ssl", False))
 
-    res = test_immich_connection(srv_url, api_key, skip_ssl=skip_ssl, timeout=timeout)
+    res = test_immich_connection(
+        srv_url, api_key, skip_ssl=skip_ssl, timeout=timeout, allow_local=True
+    )
     if not res.ok:
         return res
 
@@ -212,7 +323,11 @@ def check_preflight_server_connection(
         from_ssl = bool(tab_state.get("from-skip-ssl", False))
         if from_srv and from_key:
             from_res = test_immich_connection(
-                from_srv, from_key, skip_ssl=from_ssl, timeout=timeout
+                from_srv,
+                from_key,
+                skip_ssl=from_ssl,
+                timeout=timeout,
+                allow_local=True,
             )
             if not from_res.ok:
                 return ConnectionTestResult(

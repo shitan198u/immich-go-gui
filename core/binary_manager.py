@@ -113,6 +113,27 @@ _BREAKING_RE = re.compile(
 MAX_BINARY_ARCHIVE_BYTES = 512 * 1024 * 1024
 
 
+def _close_untransferred_fds(*fds: int | None) -> None:
+    """Close any mkstemp descriptors not yet handed to ``os.fdopen``."""
+    for fd in fds:
+        if fd is not None:
+            try:
+                os.close(fd)
+            except OSError:
+                pass
+
+
+def _fdopen_transfer(fd_var: list, fd: int, mode: str):
+    """Wrap ``os.fdopen`` and clear ``fd_var[0]`` so the ``finally`` skip it.
+
+    Ownership of the descriptor moves to the returned file object; the
+    caller must still use ``with`` so the file object is closed.
+    """
+    file_obj = os.fdopen(fd, mode)
+    fd_var[0] = None
+    return file_obj
+
+
 def clean_version(version: str) -> str:
     """Normalize version string by removing leading 'v', build info, and whitespace.
 
@@ -701,12 +722,20 @@ class BinaryManager:
             "immich-go.exe" if self.os_name.startswith("win") else "immich-go"
         )
         binary_path = os.path.join(version_dir, binary_filename)
-        temp_archive_fd, temp_archive = tempfile.mkstemp(
-            dir=version_dir, prefix=".download-", suffix=".tmp"
-        )
-        temp_bin_fd, temp_bin = tempfile.mkstemp(
-            dir=version_dir, prefix=".immich-go-", suffix=".tmp"
-        )
+        temp_archive_fd: list[int | None] = [None]
+        temp_bin_fd: list[int | None] = [None]
+        temp_archive = ""
+        temp_bin = ""
+        try:
+            temp_archive_fd[0], temp_archive = tempfile.mkstemp(
+                dir=version_dir, prefix=".download-", suffix=".tmp"
+            )
+            temp_bin_fd[0], temp_bin = tempfile.mkstemp(
+                dir=version_dir, prefix=".immich-go-", suffix=".tmp"
+            )
+        except BaseException:
+            _close_untransferred_fds(temp_archive_fd[0], temp_bin_fd[0])
+            raise
 
         try:
             import tarfile
@@ -722,14 +751,13 @@ class BinaryManager:
                 res.raise_for_status()
                 total = int(res.headers.get("content-length", 0))
                 if total > MAX_BINARY_ARCHIVE_BYTES:
-                    os.close(temp_archive_fd)
-                    os.close(temp_bin_fd)
+                    _close_untransferred_fds(temp_archive_fd[0], temp_bin_fd[0])
                     return (
                         False,
                         "Downloaded archive exceeds the maximum allowed size — install aborted",
                     )
                 downloaded = 0
-                with os.fdopen(temp_archive_fd, "wb") as f:
+                with _fdopen_transfer(temp_archive_fd, temp_archive_fd[0], "wb") as f:
                     for chunk in res.iter_content(chunk_size=1024 * 1024):
                         if cancel_check and cancel_check():
                             return False, "Download cancelled by user"
@@ -769,7 +797,9 @@ class BinaryManager:
                         if base in ("immich-go", "immich-go.exe"):
                             with (
                                 z.open(filename) as source,
-                                os.fdopen(temp_bin_fd, "wb") as target,
+                                _fdopen_transfer(
+                                    temp_bin_fd, temp_bin_fd[0], "wb"
+                                ) as target,
                             ):
                                 target.write(source.read())
                             found = True
@@ -784,7 +814,9 @@ class BinaryManager:
                         if base in ("immich-go", "immich-go.exe"):
                             source = tar.extractfile(member)
                             if source:
-                                with os.fdopen(temp_bin_fd, "wb") as target:
+                                with _fdopen_transfer(
+                                    temp_bin_fd, temp_bin_fd[0], "wb"
+                                ) as target:
                                     target.write(source.read())
                                 found = True
                             break
@@ -803,8 +835,9 @@ class BinaryManager:
         except Exception as e:
             return False, str(e)
         finally:
+            _close_untransferred_fds(temp_archive_fd[0], temp_bin_fd[0])
             for tmp_f in (temp_archive, temp_bin):
-                if os.path.exists(tmp_f):
+                if tmp_f and os.path.exists(tmp_f):
                     try:
                         os.remove(tmp_f)
                     except OSError:

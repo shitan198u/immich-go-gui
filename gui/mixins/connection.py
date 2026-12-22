@@ -32,6 +32,7 @@ class _ConnTask(QRunnable):
             self._api_key,
             skip_ssl=self._skip_ssl,
             timeout=self._timeout,
+            allow_local=True,
         )
         self._signals.finished.emit(self._gen, res)
 

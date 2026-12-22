@@ -124,7 +124,7 @@ print("ok")
 
 def test_run_real_e2e_smoke_end_to_end(tmp_path: Path, monkeypatch) -> None:
     expected_key = "e2e-test-key-999"
-    url = "http://93.184.216.34:2283"
+    url = "http://127.0.0.1:2283"
     fake_bin = _write_fake_immich_go(tmp_path, expected_key)
 
     def _fake_get(req_url: str, headers: dict | None = None, **_kwargs):
@@ -150,8 +150,14 @@ def test_run_real_e2e_smoke_end_to_end(tmp_path: Path, monkeypatch) -> None:
             return _FakeResponse(200, {"assets": {"items": items}})
         return _FakeResponse(404, {"message": "Not found"})
 
+    def _fake_session_request(self, method, req_url, headers=None, **_kwargs):
+        if method.upper() == "POST":
+            return _fake_post(req_url, headers=headers, **_kwargs)
+        return _fake_get(req_url, headers=headers, **_kwargs)
+
     monkeypatch.setattr(requests, "get", _fake_get)
     monkeypatch.setattr(requests, "post", _fake_post)
+    monkeypatch.setattr(requests.Session, "request", _fake_session_request)
 
     cfg_path = tmp_path / "cfg" / "config.toml"
     monkeypatch.setenv("IMMICH_GO_GUI_CONFIG", str(cfg_path))
@@ -184,17 +190,23 @@ def test_run_real_e2e_smoke_rejects_empty_media_dir(
     import pytest
 
     expected_key = "e2e-test-key-999"
-    url = "http://93.184.216.34:2283"
+    url = "http://127.0.0.1:2283"
     fake_bin = _write_fake_immich_go(tmp_path, expected_key)
     empty_dir = tmp_path / "empty_media"
     empty_dir.mkdir()
 
-    monkeypatch.setattr(
-        requests,
-        "get",
-        lambda req_url, headers=None, **_kwargs: _FakeResponse(
+    def _fake_get(req_url, headers=None, **_kwargs):
+        return _FakeResponse(
             200 if (headers or {}).get("x-api-key") == expected_key else 401,
             {"version": "v1.132.0"},
+        )
+
+    monkeypatch.setattr(requests, "get", _fake_get)
+    monkeypatch.setattr(
+        requests.Session,
+        "request",
+        lambda self, method, req_url, headers=None, **_kwargs: _fake_get(
+            req_url, headers=headers, **_kwargs
         ),
     )
     monkeypatch.setenv("IMMICH_GO_GUI_CONFIG", str(tmp_path / "cfg" / "config.toml"))

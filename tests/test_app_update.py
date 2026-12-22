@@ -46,6 +46,14 @@ def test_extract_base_semver():
     assert extract_base_semver("dev") == "dev"
 
 
+def test_clean_gui_release_version_empty_after_prefix():
+    assert clean_gui_release_version("v") == ""
+    assert clean_gui_release_version("immich-go-gui-") == ""
+    assert is_parseable_semver("v") is False
+    assert is_parseable_semver("immich-go-gui-") is False
+    assert clean_gui_release_version("dev") == "dev"
+
+
 def test_clean_gui_release_version_strips_release_please_tag():
     assert clean_gui_release_version("immich-go-gui-v1.2.0") == "1.2.0"
     assert clean_gui_release_version("v1.2.1") == "1.2.1"

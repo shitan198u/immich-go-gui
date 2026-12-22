@@ -255,13 +255,15 @@ def run_real_e2e_smoke(
             )
 
         # 2. Live Immich connection preflight (valid key + invalid key)
-        ok_res = test_immich_connection(clean_url, api_key)
+        ok_res = test_immich_connection(clean_url, api_key, allow_local=True)
         if not ok_res.ok or ok_res.status_code != 200:
             raise RuntimeError(
                 f"Connection preflight failed: {ok_res.message} (status={ok_res.status_code})"
             )
 
-        bad_res = test_immich_connection(clean_url, "invalid-e2e-api-key")
+        bad_res = test_immich_connection(
+            clean_url, "invalid-e2e-api-key", allow_local=True
+        )
         if bad_res.ok or bad_res.status_code not in (401, 403):
             raise RuntimeError(
                 f"Expected 401/403 for invalid API key, got ok={bad_res.ok} "
