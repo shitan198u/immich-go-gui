@@ -160,7 +160,7 @@ def parse_version_output(text: str) -> str:
     if not lines:
         return ""
     for line in lines:
-        match = re.search(r"v?(\d+\.\d+\.\d+(?:-[a-zA-Z0-9.]+)?)\b", line)
+        match = re.search(r"v?(\d+\.\d+\.\d+(?:[-\w.]+)?)\b", line)
         if match:
             return clean_version(match.group(1))
     return clean_version(lines[0])

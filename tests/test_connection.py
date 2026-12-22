@@ -245,11 +245,39 @@ def test_pinned_connection_dials_only_validated_ip():
 def test_canonical_hostname_idna_encodes_unicode():
     from core.network import _canonical_hostname
 
-    assert _canonical_hostname("faß.de") == "fass.de"
+    assert _canonical_hostname("faß.de") == "xn--fa-hia.de"
     assert _canonical_hostname("xn--fa-hia.de") == "xn--fa-hia.de"
     assert _canonical_hostname("127.0.0.1") == "127.0.0.1"
     assert _canonical_hostname("example.com.") == "example.com"
     assert _canonical_hostname("") is None
+
+
+def test_connection_preserves_path_prefix_and_ipv6_brackets():
+    from unittest.mock import MagicMock, patch
+
+    from core.network import test_immich_connection
+
+    with patch("requests.Session.request") as mock_req:
+        mock_resp = MagicMock()
+        mock_resp.status_code = 200
+        mock_resp.json.return_value = {"version": "v1.0.0"}
+        mock_req.return_value = mock_resp
+        res = test_immich_connection(
+            "https://photos.example/immich", "k", allow_local=True
+        )
+    assert res.ok is True
+    assert mock_req.call_args.args[1] == (
+        "https://photos.example/immich/api/server/about"
+    )
+
+    with patch("requests.Session.request") as mock_req:
+        mock_resp = MagicMock()
+        mock_resp.status_code = 200
+        mock_resp.json.return_value = {"version": "v1.0.0"}
+        mock_req.return_value = mock_resp
+        res = test_immich_connection("http://[::1]:2283", "k", allow_local=True)
+    assert res.ok is True
+    assert mock_req.call_args.args[1] == "http://[::1]:2283/api/server/about"
 
 
 def test_pinned_connection_falls_back_to_next_address(monkeypatch):

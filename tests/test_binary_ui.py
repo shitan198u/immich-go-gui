@@ -512,6 +512,14 @@ def test_clean_version_rejects_path_traversal():
     assert clean_version("0.32.0-beta.1") == "0.32.0-beta.1"
 
 
+def test_parse_version_output_preserves_multi_hyphen_prerelease():
+    from core.binary_manager import parse_version_output
+
+    assert parse_version_output("immich-go version 0.33.0-rc-1") == "0.33.0-rc-1"
+    assert parse_version_output("immich-go version 0.33.0-rc") == "0.33.0-rc"
+    assert parse_version_output("v0.32.0") == "0.32.0"
+
+
 def test_verify_extracted_binary_enforces_expected_version(tmp_path):
     from core.binary_manager import BinaryManager
 

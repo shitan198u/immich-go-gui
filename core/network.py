@@ -45,8 +45,10 @@ def _canonical_hostname(host: str) -> str | None:
     else:
         return host
     try:
-        return host.encode("idna").decode("ascii")
-    except (UnicodeError, ValueError):
+        import idna
+
+        return idna.encode(host, uts46=True).decode("ascii")
+    except (UnicodeError, ValueError, idna.IDNAError):
         return None
 
 
@@ -60,10 +62,14 @@ def _resolve_addresses(host: str) -> list[str] | None:
     except ValueError:
         pass
     try:
-        infos = socket.getaddrinfo(host, None)
+        infos = socket.getaddrinfo(host, socket.AF_UNSPEC, socket.SOCK_STREAM)
     except (OSError, UnicodeError):
         return None
-    addresses: list[str] = [str(sockaddr[0]) for *_rest, sockaddr in infos]
+    addresses: list[str] = []
+    for *_rest, sockaddr in infos:
+        addr = str(sockaddr[0])
+        if addr not in addresses:
+            addresses.append(addr)
     return addresses or None
 
 
@@ -172,6 +178,7 @@ def _pinned_get(requests, url, headers, *, verify, timeout, pinned_ips):
             }
 
     session = requests.Session()
+    session.trust_env = False
     session.mount("http://", _PinnedAdapter())
     session.mount("https://", _PinnedAdapter())
     try:
@@ -231,10 +238,11 @@ def test_immich_connection(
     # Rebuild the request URL from the canonical hostname so validation
     # and the pinned request always target the same name (IDNA).
     parts = urlsplit(clean_url)
-    netloc = host
+    authority_host = f"[{host}]" if ":" in host else host
+    netloc = authority_host
     if parts.port is not None:
-        netloc = f"{host}:{parts.port}"
-    clean_url = f"{parts.scheme}://{netloc}"
+        netloc = f"{authority_host}:{parts.port}"
+    clean_url = f"{parts.scheme}://{netloc}{parts.path.rstrip('/')}"
     addresses = _resolve_addresses(host)
     if addresses is None:
         return ConnectionTestResult(
