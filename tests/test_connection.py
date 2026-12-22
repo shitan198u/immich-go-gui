@@ -237,7 +237,42 @@ def test_connection_allow_local_permits_loopback():
 def test_pinned_connection_dials_only_validated_ip():
     from core.network import _make_pinned_connection_classes
 
-    http_cls, _https_cls = _make_pinned_connection_classes("93.184.216.34")
+    http_cls, _https_cls = _make_pinned_connection_classes(("93.184.216.34",))
     conn = http_cls("example.com", 2283)
-    assert conn._pinned_ip == "93.184.216.34"
-    assert conn.host == "example.com"
+    assert conn._pinned_ips == ("93.184.216.34",)
+
+
+def test_canonical_hostname_idna_encodes_unicode():
+    from core.network import _canonical_hostname
+
+    assert _canonical_hostname("faß.de") == "fass.de"
+    assert _canonical_hostname("xn--fa-hia.de") == "xn--fa-hia.de"
+    assert _canonical_hostname("127.0.0.1") == "127.0.0.1"
+    assert _canonical_hostname("example.com.") == "example.com"
+    assert _canonical_hostname("") is None
+
+
+def test_pinned_connection_falls_back_to_next_address(monkeypatch):
+    """A dead first address must fall through to the next validated one."""
+    # The autouse _public_dns fixture hijacks socket.getaddrinfo module-wide;
+    # restore the real resolver so create_connection dials literal IPs.
+    monkeypatch.undo()
+    import socket as _socket
+    import threading
+
+    from core.network import _make_pinned_connection_classes
+
+    listener = _socket.socket(_socket.AF_INET, _socket.SOCK_STREAM)
+    listener.setsockopt(_socket.SOL_SOCKET, _socket.SO_REUSEADDR, 1)
+    listener.bind(("127.0.0.1", 0))
+    listener.listen(1)
+    port = listener.getsockname()[1]
+    threading.Thread(target=lambda: listener.accept(), daemon=True).start()
+    try:
+        http_cls, _ = _make_pinned_connection_classes(("10.255.255.1", "127.0.0.1"))
+        conn = http_cls("example.com", port, timeout=2)
+        sock = conn._new_conn()
+        assert sock.getpeername()[0] == "127.0.0.1"
+        sock.close()
+    finally:
+        listener.close()

@@ -29,6 +29,27 @@ def normalize_server_url(url: str) -> str:
     return url.rstrip("/")
 
 
+def _canonical_hostname(host: str) -> str | None:
+    """IDNA-encode *host* so validation and the request use the same name.
+
+    Returns ``None`` for empty or un-encodable hosts. Literal IPs pass
+    through unchanged.
+    """
+    host = host.strip().rstrip(".")
+    if not host:
+        return None
+    try:
+        ipaddress.ip_address(host)
+    except ValueError:
+        pass
+    else:
+        return host
+    try:
+        return host.encode("idna").decode("ascii")
+    except (UnicodeError, ValueError):
+        return None
+
+
 def _resolve_addresses(host: str) -> list[str] | None:
     """Return resolved IP literals for *host*, or ``None`` if unresolvable.
 
@@ -67,14 +88,14 @@ def _host_is_private_or_local(host: str) -> bool | None:
 
 
 class _PinnedHTTPConnection:
-    """Marker mixin: dials ``_pinned_ip`` instead of resolving the hostname.
+    """Marker mixin: dials only validated addresses instead of resolving.
 
     ``host`` stays the real hostname, so the HTTP Host header, TLS SNI and
     certificate verification all use the original name; only the TCP
-    endpoint is pinned to the address validated before the request.
+    endpoint is pinned to the validated addresses, tried in order.
     """
 
-    _pinned_ip: str | None = None
+    _pinned_ips: tuple[str, ...] = ()
     host: str  # provided by the urllib3 connection base class
     port: int
     timeout: float | None
@@ -89,48 +110,52 @@ class _PinnedHTTPConnection:
             NewConnectionError,
         )
 
-        if not self._pinned_ip:
+        if not self._pinned_ips:
             return super()._new_conn()  # type: ignore[attr-defined, misc]  # ty: ignore[missing-attribute]
-        try:
-            return _conn.connection.create_connection(
-                (self._pinned_ip, self.port),  # type: ignore[arg-type]
-                self.timeout,
-                source_address=self.source_address,
-                socket_options=self.socket_options,
-            )
-        except socket.gaierror as exc:
-            raise NameResolutionError(self.host, self, exc) from exc  # type: ignore[arg-type]  # ty: ignore[invalid-argument-type]
-        except socket.timeout as exc:
+        last_exc: OSError | None = None
+        for pinned_ip in self._pinned_ips:
+            try:
+                return _conn.connection.create_connection(
+                    (pinned_ip, self.port),  # type: ignore[arg-type]
+                    self.timeout,
+                    source_address=self.source_address,
+                    socket_options=self.socket_options,
+                )
+            except OSError as exc:
+                last_exc = exc
+        assert last_exc is not None
+        if isinstance(last_exc, socket.gaierror):
+            raise NameResolutionError(self.host, self, last_exc) from last_exc  # type: ignore[arg-type]  # ty: ignore[invalid-argument-type]
+        if isinstance(last_exc, socket.timeout):
             raise ConnectTimeoutError(
                 self,
                 f"Connection to {self.host} timed out.",  # type: ignore[arg-type]
-            ) from exc
-        except OSError as exc:
-            raise NewConnectionError(
-                self,  # type: ignore[arg-type]  # ty: ignore[invalid-argument-type]
-                f"Failed to establish a new connection: {exc}",
-            ) from exc
+            ) from last_exc
+        raise NewConnectionError(  # type: ignore[arg-type]
+            self,  # type: ignore[arg-type]  # ty: ignore[invalid-argument-type]
+            f"Failed to establish a new connection: {last_exc}",
+        ) from last_exc
 
 
-def _make_pinned_connection_classes(pinned_ip: str) -> tuple[type, type]:  # type: ignore[return]
-    """Build HTTP/HTTPS connection classes dialing *pinned_ip* only."""
+def _make_pinned_connection_classes(pinned_ips: tuple[str, ...]) -> tuple[type, type]:  # type: ignore[return]
+    """Build HTTP/HTTPS connection classes dialing only *pinned_ips*."""
     import urllib3.connection as _conn
 
     class _PinnedHTTP(_PinnedHTTPConnection, _conn.HTTPConnection):
-        _pinned_ip = pinned_ip
+        _pinned_ips = pinned_ips
 
     class _PinnedHTTPS(_PinnedHTTPConnection, _conn.HTTPSConnection):
-        _pinned_ip = pinned_ip
+        _pinned_ips = pinned_ips
 
     return _PinnedHTTP, _PinnedHTTPS
 
 
-def _pinned_get(requests, url, headers, *, verify, timeout, pinned_ip):
-    """GET *url* through a Session whose pools dial only *pinned_ip*."""
+def _pinned_get(requests, url, headers, *, verify, timeout, pinned_ips):
+    """GET *url* through a Session whose pools dial only *pinned_ips*."""
     from requests.adapters import HTTPAdapter
     from urllib3.connectionpool import HTTPConnectionPool, HTTPSConnectionPool
 
-    http_cls, https_cls = _make_pinned_connection_classes(pinned_ip)
+    http_cls, https_cls = _make_pinned_connection_classes(tuple(pinned_ips))
 
     class _PinnedHTTPPool(HTTPConnectionPool):
         ConnectionCls = http_cls  # type: ignore[assignment]  # ty: ignore[invalid-assignment]
@@ -198,7 +223,18 @@ def test_immich_connection(
             ok=False, message=f"Failed to load HTTP client: {exc}"
         )
 
-    host = urlsplit(clean_url).hostname or ""
+    host = _canonical_hostname(urlsplit(clean_url).hostname or "")
+    if not host:
+        return ConnectionTestResult(
+            ok=False, message="Server URL hostname is missing or invalid."
+        )
+    # Rebuild the request URL from the canonical hostname so validation
+    # and the pinned request always target the same name (IDNA).
+    parts = urlsplit(clean_url)
+    netloc = host
+    if parts.port is not None:
+        netloc = f"{host}:{parts.port}"
+    clean_url = f"{parts.scheme}://{netloc}"
     addresses = _resolve_addresses(host)
     if addresses is None:
         return ConnectionTestResult(
@@ -210,7 +246,6 @@ def test_immich_connection(
             message="Server URL resolves to a private or local address.",
         )
     target_endpoint = f"{clean_url}/api/server/about"
-    pinned_ip = addresses[0]
 
     headers = {
         "x-api-key": api_key,
@@ -224,7 +259,7 @@ def test_immich_connection(
             headers,
             verify=not skip_ssl,
             timeout=timeout,
-            pinned_ip=pinned_ip,
+            pinned_ips=addresses,
         )
         status_code = response.status_code
         if 300 <= status_code < 400:

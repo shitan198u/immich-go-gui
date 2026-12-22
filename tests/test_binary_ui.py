@@ -619,6 +619,21 @@ def test_download_and_install_rejects_oversized_archive(tmp_path, monkeypatch):
     assert "maximum allowed size" in msg
 
 
+def test_download_and_install_mkstemp_failure_returns_false(tmp_path, monkeypatch):
+    """mkstemp OSError must return (False, ...) so InstallWorker can emit."""
+    from core import binary_manager
+    from core.binary_manager import BinaryManager
+
+    def _boom(*a, **k):
+        raise OSError("disk full")
+
+    monkeypatch.setattr(binary_manager.tempfile, "mkstemp", _boom)
+    bm = BinaryManager(base_dir=str(tmp_path), os_name="linux", arch="x86_64")
+    success, msg = bm.download_and_install(version="0.32.0")
+    assert success is False
+    assert "disk full" in msg
+
+
 def test_save_binary_metadata_leaves_no_tmp_residue(tmp_path):
     from core.binary_manager import save_binary_metadata
 

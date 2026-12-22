@@ -726,6 +726,7 @@ class BinaryManager:
         temp_bin_fd: list[int | None] = [None]
         temp_archive = ""
         temp_bin = ""
+
         try:
             temp_archive_fd[0], temp_archive = tempfile.mkstemp(
                 dir=version_dir, prefix=".download-", suffix=".tmp"
@@ -733,11 +734,6 @@ class BinaryManager:
             temp_bin_fd[0], temp_bin = tempfile.mkstemp(
                 dir=version_dir, prefix=".immich-go-", suffix=".tmp"
             )
-        except BaseException:
-            _close_untransferred_fds(temp_archive_fd[0], temp_bin_fd[0])
-            raise
-
-        try:
             import tarfile
             import zipfile
 
@@ -751,7 +747,6 @@ class BinaryManager:
                 res.raise_for_status()
                 total = int(res.headers.get("content-length", 0))
                 if total > MAX_BINARY_ARCHIVE_BYTES:
-                    _close_untransferred_fds(temp_archive_fd[0], temp_bin_fd[0])
                     return (
                         False,
                         "Downloaded archive exceeds the maximum allowed size — install aborted",
