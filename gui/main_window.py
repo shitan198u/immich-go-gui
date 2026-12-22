@@ -504,7 +504,8 @@ class ImmichGoGUI(
                         event.ignore()
                         return
 
-        self._pending_restart_command = None
+        if not getattr(self, "_restart_intent", False):
+            self._pending_restart_command = None
         self._pending_close_after_cancel = False
         self._quit_on_deferred_close = False
         self._is_closing = True

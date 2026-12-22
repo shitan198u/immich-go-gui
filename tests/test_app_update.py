@@ -391,3 +391,15 @@ def test_launch_pending_restart_launches_once(qapp, monkeypatch):
     assert host._pending_restart_command is None
     host._launch_pending_restart()
     popen.assert_called_once()
+
+
+def test_cancel_requested_keeps_dialog_visible(qapp):
+    import threading
+
+    host = _UpdateHost()
+    host._appimage_update_cancel = threading.Event()
+    host._appimage_update_progress = MagicMock()
+    host._on_appimage_update_cancel_requested()
+    assert host._appimage_update_cancel.is_set()
+    host._appimage_update_progress.setLabelText.assert_called_once_with("Cancelling…")
+    host._appimage_update_progress.show.assert_called_once()

@@ -186,6 +186,21 @@ class AppUpdateMixin:
         if progress is not None:
             progress.setValue(percent)
 
+    def _on_appimage_update_cancel_requested(self) -> None:
+        """Mark cancellation without hiding the dialog until the worker ends.
+
+        ``QProgressDialog.cancel()`` hides the dialog even with
+        auto-close off, so re-show it in a "Cancelling…" state; the
+        completion handler closes it once the worker reports back.
+        """
+        cancel_event = getattr(self, "_appimage_update_cancel", None)
+        if cancel_event is not None:
+            cancel_event.set()
+        progress = getattr(self, "_appimage_update_progress", None)
+        if progress is not None:
+            progress.setLabelText("Cancelling…")
+            progress.show()
+
     def _start_appimage_update(self, release) -> None:
         import threading
 
@@ -205,9 +220,12 @@ class AppUpdateMixin:
         # (or reset) the dialog before the delta subprocess runs.
         progress.setAutoReset(False)
         progress.setAutoClose(False)
-        progress.canceled.connect(cancel_event.set)
-        progress.setValue(0)
+        # Keep the dialog visible while cancellation is pending: the
+        # handler sets the cancel event and re-shows the dialog with a
+        # "Cancelling…" label instead of letting cancel() hide it.
         self._appimage_update_progress = progress
+        progress.canceled.connect(self._on_appimage_update_cancel_requested)
+        progress.setValue(0)
         QThreadPool.globalInstance().start(
             _AppImageUpdateTask(self._appimage_update_signals, release, cancel_event)
         )
