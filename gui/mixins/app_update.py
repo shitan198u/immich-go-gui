@@ -103,6 +103,8 @@ class AppUpdateMixin:
             self._update_check_signals = signals
 
     def check_for_application_updates(self) -> None:
+        if getattr(self, "_appimage_update_active", False):
+            return
         self._ensure_update_check_worker()
         installed = _gui_version()
         is_dev = not is_parseable_semver(installed) or installed == "dev"
@@ -187,6 +189,9 @@ class AppUpdateMixin:
     def _start_appimage_update(self, release) -> None:
         import threading
 
+        if getattr(self, "_appimage_update_active", False):
+            return
+        self._appimage_update_active = True
         self._ensure_appimage_update_worker()
         if hasattr(self, "btn_check_app_updates"):
             self.btn_check_app_updates.setEnabled(False)
@@ -196,6 +201,10 @@ class AppUpdateMixin:
         progress = QProgressDialog("Downloading update…", "Cancel", 0, 100, self)
         progress.setWindowTitle("Updating AppImage")
         progress.setWindowModality(Qt.WindowModality.ApplicationModal)
+        # Progress reports per-download; reaching 100% must not auto-close
+        # (or reset) the dialog before the delta subprocess runs.
+        progress.setAutoReset(False)
+        progress.setAutoClose(False)
         progress.canceled.connect(cancel_event.set)
         progress.setValue(0)
         self._appimage_update_progress = progress
@@ -204,9 +213,11 @@ class AppUpdateMixin:
         )
 
     def _handle_appimage_update_result(self, result) -> None:
+        self._appimage_update_active = False
         progress = getattr(self, "_appimage_update_progress", None)
         if progress is not None:
             progress.close()
+            self._appimage_update_progress = None
         if hasattr(self, "btn_check_app_updates"):
             self.btn_check_app_updates.setEnabled(True)
         if not result.ok:
@@ -226,15 +237,37 @@ class AppUpdateMixin:
             QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
         )
         if answer == QMessageBox.StandardButton.Yes:
-            subprocess.Popen(
-                result.relaunch_command,
-                start_new_session=True,
-                stdout=subprocess.DEVNULL,
-                stderr=subprocess.DEVNULL,
-            )
+            self._relaunch_and_quit(result.relaunch_command)
+
+    def _relaunch_and_quit(self, relaunch_command: list[str]) -> None:
+        """Launch the replacement, then shut this instance down.
+
+        The save decision is resolved first: launching before
+        ``closeEvent`` runs would leave a second instance running when
+        the user cancels the save prompt. The replacement is launched
+        only after shutdown is accepted (clean, or the pending save is
+        flushed); if the close is rejected, nothing is launched.
+        """
+        if hasattr(self, "_prompt_save_pending_configuration"):
+            reply = self._prompt_save_pending_configuration("restarting")
+            if reply == QMessageBox.StandardButton.Cancel:
+                return
+            if reply == QMessageBox.StandardButton.Save:
+                self._save_pending_configuration(show_popup=False)
+        subprocess.Popen(
+            relaunch_command,
+            start_new_session=True,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        )
+        self._force_close = True
+        closed = self.close()
+        if closed:
             from PySide6.QtWidgets import QApplication
 
-            QApplication.instance().quit()
+            app = QApplication.instance()
+            if app is not None:
+                app.quit()
 
     def app_update_status_state(self) -> str:
         if not hasattr(self, "lbl_app_update_status"):

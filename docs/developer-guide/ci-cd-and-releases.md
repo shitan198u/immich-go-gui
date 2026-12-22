@@ -62,7 +62,7 @@ Examples:
 - `Immich-Go-GUI-1.1.0-x86_64.AppImage`
 
 
-The AppImage is built with `appimagetool -u "zsync|https://github.com/shitan198u/immich-go-gui/releases/download/v$BUILD_VERSION/…AppImage.zsync"` (see `.github/actions/build-and-verify/action.yml`), which embeds update information and generates the `.zsync` file (the build fails if the `.zsync` is missing or empty). The publish gate in `scripts/verify_release_assets.py` requires the `.zsync` as a Linux deliverable and includes it in the Linux `SHA256SUMS.txt` manifest, so the AppImage can self-update in place via `appimageupdatetool`.
+The AppImage is built with `appimagetool -u "gh-releases-zsync|shitan198u|immich-go-gui|latest|Immich-Go-GUI-*-x86_64.AppImage.zsync"` (see `.github/actions/build-and-verify/action.yml`), which embeds update information and generates the `.zsync` file (the build fails if the `.zsync` is missing or empty). The `gh-releases-zsync` scheme (not a pinned `zsync|<url>`) resolves `/releases/latest`, so an image built as 1.7.0 can delta-update to 1.8.0. The publish gate in `scripts/verify_release_assets.py` requires the `.zsync` as a Linux deliverable and includes it in the Linux `SHA256SUMS.txt` manifest, so the AppImage can self-update in place via `appimageupdatetool`.
 
 ## Packaging Configs
 

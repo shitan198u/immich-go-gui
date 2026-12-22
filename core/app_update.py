@@ -61,6 +61,22 @@ def is_parseable_semver(version: str) -> bool:
 GITHUB_REPO = "shitan198u/immich-go-gui"
 LATEST_RELEASE_URL = f"https://api.github.com/repos/{GITHUB_REPO}/releases/latest"
 
+APPIMAGE_ASSET_GLOB = "Immich-Go-GUI-*-x86_64.AppImage"
+
+
+def appimage_zsync_update_info() -> str:
+    """Update info embedded in built AppImages for ``appimageupdatetool``.
+
+    ``gh-releases-zsync`` (not a pinned ``zsync|<url>``) makes the tool
+    resolve ``/releases/latest`` and pick the newest matching asset, so an
+    image built as 1.7.0 can delta-update to 1.8.0. The filename is a
+    glob (``*`` + pattern, sorted newest-first upstream); the ``.zsync``
+    asset name is derived by appending ``.zsync`` to the AppImage name.
+    Upstream splits ``owner/repo`` into separate components.
+    """
+    owner, repo = GITHUB_REPO.split("/", 1)
+    return f"gh-releases-zsync|{owner}|{repo}|latest|{APPIMAGE_ASSET_GLOB}.zsync"
+
 
 @dataclass
 class GuiReleaseAsset:

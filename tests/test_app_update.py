@@ -12,6 +12,7 @@ from core.app_update import (
     is_parseable_semver,
     is_update_available,
 )
+from core.appimage_update import AppImageUpdateResult
 from gui.mixins.app_update import AppUpdateMixin, clean_display_version
 
 
@@ -315,3 +316,64 @@ def test_check_for_application_updates_offers_appimage_update(
 def test_clean_display_version_strips_v_prefix():
     assert clean_display_version("v1.2.3") == "1.2.3"
     assert clean_display_version("immich-go-gui-v1.2.0") == "1.2.0"
+
+
+def test_start_appimage_update_rejected_while_active(qapp, monkeypatch):
+    host = _UpdateHost()
+    host._appimage_update_active = True
+    started = MagicMock()
+    monkeypatch.setattr("gui.mixins.app_update.QThreadPool.globalInstance", MagicMock())
+    host._start_appimage_update(
+        GuiReleaseInfo(
+            tag="v1.2.0", version="1.2.0", html_url="https://example.invalid"
+        )
+    )
+    started.assert_not_called()
+
+
+def test_check_for_application_updates_rejected_while_update_active(qapp, monkeypatch):
+    host = _UpdateHost()
+    host._appimage_update_active = True
+    monkeypatch.setattr("gui.mixins.app_update._gui_version", lambda: "1.2.0")
+    monkeypatch.setattr("gui.mixins.app_update.QThreadPool.globalInstance", MagicMock())
+    host.check_for_application_updates()
+    assert not hasattr(host, "_pending_update_check")
+
+
+def test_handle_appimage_update_result_clears_active_flag(qapp, monkeypatch):
+    host = _UpdateHost()
+    host._appimage_update_active = True
+    host._appimage_update_progress = MagicMock()
+    monkeypatch.setattr("gui.mixins.app_update.QMessageBox", MagicMock())
+    host._handle_appimage_update_result(AppImageUpdateResult(False, "nope"))
+    assert host._appimage_update_active is False
+    assert host._appimage_update_progress is None
+
+
+def test_relaunch_and_quit_cancel_does_not_launch(qapp, monkeypatch):
+    host = _UpdateHost()
+    host._prompt_save_pending_configuration = MagicMock(
+        return_value=QMessageBox.StandardButton.Cancel
+    )
+    popen = MagicMock()
+    monkeypatch.setattr("gui.mixins.app_update.subprocess.Popen", popen)
+    host._relaunch_and_quit(["/tmp/new.AppImage"])
+    popen.assert_not_called()
+    assert not getattr(host, "_force_close", False)
+
+
+def test_relaunch_and_quit_saves_then_launches(qapp, monkeypatch):
+    host = _UpdateHost()
+    host._prompt_save_pending_configuration = MagicMock(
+        return_value=QMessageBox.StandardButton.Save
+    )
+    save = MagicMock()
+    host._save_pending_configuration = save
+    host.close = MagicMock(return_value=True)
+    popen = MagicMock()
+    monkeypatch.setattr("gui.mixins.app_update.subprocess.Popen", popen)
+    host._relaunch_and_quit(["/tmp/new.AppImage"])
+    save.assert_called_once_with(show_popup=False)
+    popen.assert_called_once()
+    assert host._force_close is True
+    host.close.assert_called_once()
