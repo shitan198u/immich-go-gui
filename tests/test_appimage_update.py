@@ -270,8 +270,8 @@ def test_update_appimage_delta_success(tmp_path):
     assert result.ok is True
     assert result.relaunch_command == [str(target)]
     assert target.read_bytes() == b"new-bytes"
-    assert stat.S_IMODE(target.stat().st_mode) == 0o755
-    # No stray staged file left behind.
+    if os.name != "nt":  # chmod modes are not enforced on Windows
+        assert stat.S_IMODE(target.stat().st_mode) == 0o755
     assert sorted(p.name for p in tmp_path.iterdir()) == [target.name]
     args = run.call_args.args[0]
     assert args[0] == "/tmp/appimageupdatetool.AppImage"
@@ -465,7 +465,8 @@ def test_fresh_update_dir_is_private_and_exclusive(tmp_path, monkeypatch):
     assert first != second
     assert first != preexisting
     assert first.is_dir() and second.is_dir()
-    assert stat.S_IMODE(first.stat().st_mode) == 0o700
+    if os.name != "nt":  # mkdtemp mode bits are not enforced on Windows
+        assert stat.S_IMODE(first.stat().st_mode) == 0o700
     assert first.parent == tmp_path / "immich-go-gui-update"
 
 
