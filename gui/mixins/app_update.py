@@ -240,34 +240,28 @@ class AppUpdateMixin:
             self._relaunch_and_quit(result.relaunch_command)
 
     def _relaunch_and_quit(self, relaunch_command: list[str]) -> None:
-        """Launch the replacement, then shut this instance down.
+        """Shut this instance down, then launch the replacement.
 
-        The save decision is resolved first: launching before
-        ``closeEvent`` runs would leave a second instance running when
-        the user cancels the save prompt. The replacement is launched
-        only after shutdown is accepted (clean, or the pending save is
-        flushed); if the close is rejected, nothing is launched.
+        Closing first (without ``_force_close``) lets ``closeEvent``
+        resolve the save prompt and the active-run choices exactly as a
+        manual quit would; only if that close is accepted is the
+        replacement launched. Setting ``_force_close`` here would skip
+        the "Run In Progress" decision and silently cancel a manual
+        command. The app is quit only after the close is accepted.
         """
-        if hasattr(self, "_prompt_save_pending_configuration"):
-            reply = self._prompt_save_pending_configuration("restarting")
-            if reply == QMessageBox.StandardButton.Cancel:
-                return
-            if reply == QMessageBox.StandardButton.Save:
-                self._save_pending_configuration(show_popup=False)
+        if not self.close():
+            return
         subprocess.Popen(
             relaunch_command,
             start_new_session=True,
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
         )
-        self._force_close = True
-        closed = self.close()
-        if closed:
-            from PySide6.QtWidgets import QApplication
+        from PySide6.QtWidgets import QApplication
 
-            app = QApplication.instance()
-            if app is not None:
-                app.quit()
+        app = QApplication.instance()
+        if app is not None:
+            app.quit()
 
     def app_update_status_state(self) -> str:
         if not hasattr(self, "lbl_app_update_status"):
