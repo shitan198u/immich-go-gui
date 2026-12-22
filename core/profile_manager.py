@@ -223,6 +223,8 @@ def migrate_single_config_to_default() -> None:
     if old_secrets.exists() and not default_sec.exists():
         try:
             shutil.copy2(old_secrets, default_sec)
+            if os.name == "posix":
+                os.chmod(default_sec, 0o600)
             if not default_sec.exists():
                 _log.error(
                     "Profile migration failed: secrets copy did not create target file"
@@ -287,16 +289,26 @@ def ensure_default_profile() -> None:
 
 
 def active_profile_name() -> str:
-    """Returns the currently active profile name."""
+    """Returns the currently active profile name.
+
+    Falls back to ``"default"`` when the stored name fails validation,
+    so a poisoned index can never steer path resolution outside the
+    profiles root.
+    """
     ensure_default_profile()
     idx_data = _load_profiles_index()
-    return idx_data.get("active_profile", "default")
+    stored = idx_data.get("active_profile") or "default"
+    valid, _err = validate_profile_name(stored)
+    return stored if valid else "default"
 
 
 def set_active_profile_name(name: str) -> None:
     """Sets the active profile name in profiles.toml."""
     ensure_default_profile()
     clean_name = sanitize_profile_name(name)
+    valid, err = validate_profile_name(clean_name)
+    if not valid:
+        raise ValueError(err or f"Invalid profile name '{clean_name}'.")
     idx_data = _load_profiles_index()
     p_list = idx_data.get("profiles", [])
 
@@ -363,6 +375,8 @@ def create_profile(name: str, copy_from: str | None = None) -> ProfileInfo:
                 else:
                     created_files.append(dst_path)
                 shutil.copy2(src_path, dst_path)
+                if os.name == "posix" and src_path.name == "secrets.toml":
+                    os.chmod(dst_path, 0o600)
 
             def _rollback_copied_files() -> None:
                 if not p_dir_existed:

@@ -290,6 +290,17 @@ class BinaryUIMixin:
     def update_binary(
         self, version: str | None = None, force_download: bool = False
     ) -> bool:
+        if getattr(self, "_binary_update_active", False):
+            return False
+        self._binary_update_active = True
+        try:
+            return self._update_binary_impl(version, force_download)
+        finally:
+            self._binary_update_active = False
+
+    def _update_binary_impl(
+        self, version: str | None = None, force_download: bool = False
+    ) -> bool:
         if version is None:
             version = self.get_latest_release_info()
             if not version:

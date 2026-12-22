@@ -13,6 +13,7 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import Any
 
+from .binary_manager import scrub_sensitive_env
 from .folder_filters import should_skip_file
 from .monitor_config import FolderFilter, MonitorConfig
 
@@ -297,9 +298,9 @@ def run_folder_upload(
             raise ValueError("Invalid upload command: " + "; ".join(plan.errors))
         args = plan.argv
 
-        # Use plan.env (includes server/API key via env vars, not CLI args)
-        env = os.environ.copy()
-        env.update(plan.env)
+        # Scrub host secrets (GITHUB_TOKEN, etc.) from the child env;
+        # plan.env carries the IMMICH_GO_* values the child needs.
+        env = scrub_sensitive_env(plan.env)
 
         secrets = [s for s in ([api_key] + list(plan.env.values())) if s and len(s) > 3]
 

@@ -1,9 +1,22 @@
+import socket
 from unittest.mock import MagicMock, patch
 
+import pytest
 import requests
 
 from core.network import check_preflight_server_connection
 from core.network import test_immich_connection as run_test_immich_connection
+
+
+@pytest.fixture(autouse=True)
+def _public_dns(monkeypatch):
+    """Resolve every hostname to a public address so the address guard passes."""
+    monkeypatch.setattr(
+        "core.network.socket.getaddrinfo",
+        lambda host, port, *a, **k: [
+            (socket.AF_INET, socket.SOCK_STREAM, 6, "", ("93.184.216.34", 0))
+        ],
+    )
 
 
 def test_network_connection_success():
@@ -125,3 +138,63 @@ def test_auto_test_connection_discards_stale_results(gui):
         cur_gen, ConnectionTestResult(ok=False, message="current")
     )
     assert gui._last_conn_test_ok is False
+
+
+def test_connection_redirect_is_aborted():
+    with patch("requests.get") as mock_get:
+        mock_resp = MagicMock()
+        mock_resp.status_code = 302
+        mock_get.return_value = mock_resp
+
+        res = run_test_immich_connection("http://example.com:2283", "secret_key")
+
+    assert res.ok is False
+    assert "redirected" in res.message
+    assert mock_get.call_count == 1
+    assert mock_get.call_args.kwargs["allow_redirects"] is False
+
+
+def test_connection_private_address_blocked_before_request(monkeypatch):
+    monkeypatch.setattr(
+        "core.network.socket.getaddrinfo",
+        lambda host, port, *a, **k: [
+            (socket.AF_INET, socket.SOCK_STREAM, 6, "", ("169.254.169.254", 0))
+        ],
+    )
+    with patch("requests.get") as mock_get:
+        res = run_test_immich_connection("http://metadata.internal:2283", "secret_key")
+
+    assert res.ok is False
+    assert "private or local address" in res.message
+    mock_get.assert_not_called()
+
+
+def test_connection_literal_private_ip_blocked_before_request():
+    with patch("requests.get") as mock_get:
+        res = run_test_immich_connection("http://169.254.169.254", "k")
+
+    assert res.ok is False
+    assert "private or local address" in res.message
+    mock_get.assert_not_called()
+
+
+def test_connection_userinfo_url_rejected_before_request():
+    with patch("requests.get") as mock_get:
+        res = run_test_immich_connection("https://user:pass@host/", "k")
+
+    assert res.ok is False
+    assert "username or password" in res.message
+    mock_get.assert_not_called()
+
+
+def test_connection_unresolvable_host_blocked(monkeypatch):
+    def _fail(*a, **k):
+        raise OSError("name resolution failed")
+
+    monkeypatch.setattr("core.network.socket.getaddrinfo", _fail)
+    with patch("requests.get") as mock_get:
+        res = run_test_immich_connection("http://no-such-host.invalid", "k")
+
+    assert res.ok is False
+    assert "Could not resolve server hostname" in res.message
+    mock_get.assert_not_called()

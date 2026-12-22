@@ -25,6 +25,8 @@ def validate_server_url(url: str) -> tuple[bool, str | None]:
 
     if parts.scheme not in ("http", "https"):
         return False, "Server URL must start with http:// or https://"
+    if parts.username is not None or parts.password is not None:
+        return False, "Server URL must not contain a username or password"
     if not parts.hostname:
         return False, "Server URL hostname is missing"
     if parts.netloc and any(c.isspace() for c in parts.netloc):

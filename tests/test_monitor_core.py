@@ -491,6 +491,64 @@ def test_run_folder_upload_end_to_end_with_stub(tmp_path, monkeypatch):
     assert logs
 
 
+def test_run_folder_upload_scrubs_host_secrets_from_child_env(tmp_path, monkeypatch):
+    import io
+
+    from core import folder_runner
+    from core.folder_runner import RunnerState, run_folder_upload
+    from core.models import CommandPlan
+
+    captured: dict[str, object] = {}
+
+    class _FakeProc:
+        returncode = 0
+        pid = 12345
+
+        def __init__(self, *args, **kwargs):
+            captured.update(kwargs)
+            self.stdout = io.StringIO("")
+            self.stderr = io.StringIO("")
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *exc):
+            return False
+
+        def poll(self):
+            return 0
+
+    plan = CommandPlan()
+    plan.argv = ["version"]
+    plan.env = {"IMMICH_GO_API_KEY": "plan-api-key"}
+
+    monkeypatch.setattr(folder_runner, "_resolve_binary_path", lambda: sys.executable)
+    monkeypatch.setattr(folder_runner, "_build_upload_plan", lambda *a, **k: plan)
+    monkeypatch.setattr(folder_runner.subprocess, "Popen", _FakeProc)
+    monkeypatch.setenv("GITHUB_TOKEN", "secret-token")
+    monkeypatch.setenv("GH_TOKEN", "secret-gh-token")
+    monkeypatch.setenv("IMMICH_GO_GUI_API_KEY", "gui-secret")
+
+    state = RunnerState()
+    state.reset()
+    result = run_folder_upload(
+        folder=str(tmp_path),
+        config=MonitorConfig(),
+        server_url="http://localhost:2283",
+        api_key="k",
+        since_utc=datetime.now(UTC) - timedelta(days=1),
+        log_dir=str(tmp_path / "logs"),
+        state=state,
+    )
+
+    assert result.success is True
+    child_env = captured["env"]
+    assert "GITHUB_TOKEN" not in child_env
+    assert "GH_TOKEN" not in child_env
+    assert "IMMICH_GO_GUI_API_KEY" not in child_env
+    assert child_env["IMMICH_GO_API_KEY"] == "plan-api-key"
+
+
 def test_tally_report_line_parses_summary_and_report():
     from core.folder_runner import UploadResult, _tally_report_line
 

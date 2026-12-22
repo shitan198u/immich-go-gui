@@ -42,7 +42,8 @@ def clean_gui_release_version(tag: str) -> str:
     match = _SEMVER_PATTERN.search(tag)
     if match:
         return match.group(1)
-    return clean_version(tag)
+    cleaned = clean_version(tag)
+    return cleaned or tag.split(",")[0].strip().split()[0].strip()
 
 
 def is_parseable_semver(version: str) -> bool:

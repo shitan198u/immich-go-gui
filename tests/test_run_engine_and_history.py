@@ -1082,3 +1082,45 @@ def test_clear_run_history_preserves_live_running_record(
     assert live_log.is_file()
     remaining = load_run_history("default")
     assert [r.run_id for r in remaining] == ["live_1"]
+
+
+def test_read_run_log_refuses_path_outside_runs_dir(
+    tmp_path: Path, monkeypatch
+) -> None:
+    from core.run_history import _is_inside_profile_runs_dir, _remove_log_file
+
+    monkeypatch.setenv("IMMICH_GO_GUI_CONFIG", str(tmp_path / "config.toml"))
+    secret = tmp_path / "secret.txt"
+    secret.write_text("top secret", encoding="utf-8")
+
+    record = RunRecord(
+        run_id="evil",
+        profile_name="default",
+        tab_key="stack",
+        dry_run=True,
+        status=RunStatus.SUCCEEDED,
+        display_command="immich-go stack",
+        started_at="2026-01-01T00:00:00+00:00",
+        log_path=str(secret),
+    )
+    assert read_run_log(record) == ""
+
+    _remove_log_file(str(secret), "default")
+    assert secret.is_file()
+    assert _is_inside_profile_runs_dir(secret, "default") is False
+
+    # A legitimate in-dir log still reads and deletes.
+    good = save_run_log("ok1", "hello", profile_name="default")
+    legit = RunRecord(
+        run_id="ok1",
+        profile_name="default",
+        tab_key="stack",
+        dry_run=True,
+        status=RunStatus.SUCCEEDED,
+        display_command="immich-go stack",
+        started_at="2026-01-01T00:00:00+00:00",
+        log_path=str(good),
+    )
+    assert read_run_log(legit) == "hello\n"
+    _remove_log_file(str(good), "default")
+    assert not good.exists()

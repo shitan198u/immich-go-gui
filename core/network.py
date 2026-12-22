@@ -3,7 +3,12 @@
 Pure Python module, Qt-free.
 """
 
+import ipaddress
+import socket
 from dataclasses import dataclass
+from urllib.parse import urlsplit
+
+from .validation import validate_server_url
 
 
 @dataclass
@@ -24,6 +29,37 @@ def normalize_server_url(url: str) -> str:
     return url.rstrip("/")
 
 
+def _host_is_private_or_local(host: str) -> bool | None:
+    """True when every resolved address for *host* is private/local.
+
+    Returns ``None`` when the hostname cannot be resolved. Literal
+    IPs are checked directly without a DNS lookup.
+    """
+    try:
+        ip = ipaddress.ip_address(host)
+    except ValueError:
+        ip = None
+    if ip is not None:
+        return bool(
+            ip.is_private or ip.is_loopback or ip.is_link_local or ip.is_reserved
+        )
+    try:
+        infos = socket.getaddrinfo(host, None)
+    except (OSError, UnicodeError):
+        return None
+    if not infos:
+        return None
+    return all(
+        bool(
+            (addr := ipaddress.ip_address(sockaddr[0])).is_private
+            or addr.is_loopback
+            or addr.is_link_local
+            or addr.is_reserved
+        )
+        for *_rest, sockaddr in infos
+    )
+
+
 def test_immich_connection(
     server_url: str,
     api_key: str,
@@ -38,8 +74,26 @@ def test_immich_connection(
     if not clean_url:
         return ConnectionTestResult(ok=False, message="Server URL is empty")
 
+    ok, err = validate_server_url(clean_url)
+    if not ok:
+        return ConnectionTestResult(ok=False, message=err or "Invalid server URL")
+
     if not api_key:
         return ConnectionTestResult(ok=False, message="API key is empty")
+
+    host = urlsplit(clean_url).hostname or ""
+    if not host:
+        return ConnectionTestResult(ok=False, message="Server URL hostname is missing")
+    private = _host_is_private_or_local(host)
+    if private is None:
+        return ConnectionTestResult(
+            ok=False, message="Could not resolve server hostname."
+        )
+    if private:
+        return ConnectionTestResult(
+            ok=False,
+            message="Server URL resolves to a private or local address.",
+        )
 
     try:
         import requests
@@ -60,9 +114,16 @@ def test_immich_connection(
             headers=headers,
             verify=not skip_ssl,
             timeout=timeout,
+            allow_redirects=False,
         )
         status_code = response.status_code
 
+        if 300 <= status_code < 400:
+            return ConnectionTestResult(
+                ok=False,
+                message="Server redirected to another host — connection test aborted.",
+                status_code=status_code,
+            )
         if status_code == 200:
             version = None
             try:

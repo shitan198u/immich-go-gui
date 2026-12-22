@@ -225,3 +225,59 @@ def test_profile_switch_resets_password_visibility_and_conn_state(
     assert gui._last_conn_test_ok is None
     assert getattr(gui, "_conn_test_gen", 0) > prev_gen
     assert gui.status_card.txt_s.text() != "Server: Connected"
+
+
+def test_active_profile_name_rejects_poisoned_index(tmp_path, monkeypatch):
+    from core.profile_manager import clear_profiles_cache, global_profiles_path
+
+    cfg_dir = tmp_path / "config_dir"
+    monkeypatch.setenv("IMMICH_GO_GUI_CONFIG", str(cfg_dir / "config.toml"))
+    clear_profiles_cache()
+    list_profiles()
+    idx = global_profiles_path()
+    idx.write_text(
+        'active_profile = "../escape"\n[[profiles]]\nname = "default"\n',
+        encoding="utf-8",
+    )
+    clear_profiles_cache()
+
+    assert active_profile_name() == "default"
+
+
+def test_set_active_profile_name_rejects_invalid_names(tmp_path, monkeypatch):
+    import pytest
+
+    cfg_dir = tmp_path / "config_dir"
+    monkeypatch.setenv("IMMICH_GO_GUI_CONFIG", str(cfg_dir / "config.toml"))
+
+    with pytest.raises(ValueError):
+        set_active_profile_name("../x")
+    with pytest.raises(ValueError):
+        set_active_profile_name("")
+
+
+def test_legacy_secrets_migration_restricts_permissions(tmp_path, monkeypatch):
+    import os
+    import stat
+
+    from core.profile_manager import (
+        clear_profiles_cache,
+        migrate_single_config_to_default,
+        profile_secrets_path,
+    )
+
+    base = tmp_path / "immich-go-gui"
+    base.mkdir()
+    legacy = base / "secrets.toml"
+    legacy.write_text('api_key = "secret"\n', encoding="utf-8")
+    os.chmod(legacy, 0o644)
+
+    monkeypatch.setattr("core.config_manager.default_config_dir", lambda: base)
+    clear_profiles_cache()
+
+    migrate_single_config_to_default()
+
+    dest = profile_secrets_path("default")
+    assert dest.is_file()
+    if os.name == "posix":
+        assert stat.S_IMODE(dest.stat().st_mode) == 0o600

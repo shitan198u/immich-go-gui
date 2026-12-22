@@ -124,7 +124,7 @@ print("ok")
 
 def test_run_real_e2e_smoke_end_to_end(tmp_path: Path, monkeypatch) -> None:
     expected_key = "e2e-test-key-999"
-    url = "http://127.0.0.1:2283"
+    url = "http://93.184.216.34:2283"
     fake_bin = _write_fake_immich_go(tmp_path, expected_key)
 
     def _fake_get(req_url: str, headers: dict | None = None, **_kwargs):
@@ -184,7 +184,7 @@ def test_run_real_e2e_smoke_rejects_empty_media_dir(
     import pytest
 
     expected_key = "e2e-test-key-999"
-    url = "http://127.0.0.1:2283"
+    url = "http://93.184.216.34:2283"
     fake_bin = _write_fake_immich_go(tmp_path, expected_key)
     empty_dir = tmp_path / "empty_media"
     empty_dir.mkdir()

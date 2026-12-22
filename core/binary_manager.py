@@ -11,6 +11,7 @@ import platform
 import re
 import subprocess
 import sys
+import tempfile
 from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import Path
@@ -108,16 +109,28 @@ _BREAKING_RE = re.compile(
     re.IGNORECASE,
 )
 
+# Maximum accepted release-archive size (512 MiB) — rejects oversized downloads.
+MAX_BINARY_ARCHIVE_BYTES = 512 * 1024 * 1024
+
 
 def clean_version(version: str) -> str:
-    """Normalize version string by removing leading 'v', build info, and whitespace."""
+    """Normalize version string by removing leading 'v', build info, and whitespace.
+
+    Returns ``""`` for anything that is not a bare semver-ish token
+    (no path separators or ``..``), so callers can reject it as invalid.
+    """
     version = version.strip()
     if not version:
         return ""
     if version.startswith(("v", "V")):
         version = version[1:]
     # Handle version string like "0.32.0, built with..."
-    return version.split(",")[0].strip().split()[0].strip()
+    version = version.split(",")[0].strip().split()[0].strip()
+    if "/" in version or "\\" in version or ".." in version:
+        return ""
+    if not re.fullmatch(r"\d+\.\d+\.\d+([-\w.]+)?", version):
+        return ""
+    return version
 
 
 def parse_version_output(text: str) -> str:
@@ -224,10 +237,17 @@ def save_binary_metadata(meta: dict, metadata_path: str | None = None) -> None:
     base_dir = os.path.dirname(metadata_path)
     os.makedirs(base_dir, exist_ok=True)
 
-    tmp_path = metadata_path + ".tmp"
-    with open(tmp_path, "w", encoding="utf-8") as f:
-        json.dump(meta, f, indent=2)
-    os.replace(tmp_path, metadata_path)
+    fd, tmp_path = tempfile.mkstemp(dir=base_dir, prefix=".metadata-", suffix=".tmp")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            json.dump(meta, f, indent=2)
+        os.replace(tmp_path, metadata_path)
+    except BaseException:
+        try:
+            os.remove(tmp_path)
+        except OSError:
+            pass
+        raise
 
 
 def get_binary_path(meta: dict | None = None, base_dir: str | None = None) -> str:
@@ -626,8 +646,14 @@ class BinaryManager:
 
         return self.get_download_url(version)
 
-    def verify_extracted_binary(self, binary_path: str) -> bool:
-        """Verify extracted binary by setting execution permissions and running version command."""
+    def verify_extracted_binary(
+        self, binary_path: str, expected_version: str | None = None
+    ) -> bool:
+        """Verify extracted binary by setting execution permissions and running version command.
+
+        When *expected_version* is given, the reported version must match it
+        exactly; otherwise any parseable version is accepted.
+        """
         if not os.path.exists(binary_path):
             return False
         if not self.os_name.startswith("win"):
@@ -647,6 +673,8 @@ class BinaryManager:
                 check=False,
             )
             v_text = parse_version_output(res.stdout or res.stderr)
+            if expected_version is not None:
+                return v_text == clean_version(expected_version)
             return bool(v_text)
         except Exception:
             return False
@@ -673,8 +701,12 @@ class BinaryManager:
             "immich-go.exe" if self.os_name.startswith("win") else "immich-go"
         )
         binary_path = os.path.join(version_dir, binary_filename)
-        temp_archive = os.path.join(version_dir, "download.tmp")
-        temp_bin = binary_path + ".tmp"
+        temp_archive_fd, temp_archive = tempfile.mkstemp(
+            dir=version_dir, prefix=".download-", suffix=".tmp"
+        )
+        temp_bin_fd, temp_bin = tempfile.mkstemp(
+            dir=version_dir, prefix=".immich-go-", suffix=".tmp"
+        )
 
         try:
             import tarfile
@@ -689,12 +721,24 @@ class BinaryManager:
             with requests.get(url, stream=True, timeout=60) as res:
                 res.raise_for_status()
                 total = int(res.headers.get("content-length", 0))
+                if total > MAX_BINARY_ARCHIVE_BYTES:
+                    os.close(temp_archive_fd)
+                    os.close(temp_bin_fd)
+                    return (
+                        False,
+                        "Downloaded archive exceeds the maximum allowed size — install aborted",
+                    )
                 downloaded = 0
-                with open(temp_archive, "wb") as f:
+                with os.fdopen(temp_archive_fd, "wb") as f:
                     for chunk in res.iter_content(chunk_size=1024 * 1024):
                         if cancel_check and cancel_check():
                             return False, "Download cancelled by user"
                         downloaded += len(chunk)
+                        if downloaded > MAX_BINARY_ARCHIVE_BYTES:
+                            return (
+                                False,
+                                "Downloaded archive exceeds the maximum allowed size — install aborted",
+                            )
                         f.write(chunk)
                         if total > 0 and progress_cb:
                             progress_cb(int(downloaded * 100 / total))
@@ -725,7 +769,7 @@ class BinaryManager:
                         if base in ("immich-go", "immich-go.exe"):
                             with (
                                 z.open(filename) as source,
-                                open(temp_bin, "wb") as target,
+                                os.fdopen(temp_bin_fd, "wb") as target,
                             ):
                                 target.write(source.read())
                             found = True
@@ -740,7 +784,7 @@ class BinaryManager:
                         if base in ("immich-go", "immich-go.exe"):
                             source = tar.extractfile(member)
                             if source:
-                                with open(temp_bin, "wb") as target:
+                                with os.fdopen(temp_bin_fd, "wb") as target:
                                     target.write(source.read())
                                 found = True
                             break
@@ -749,7 +793,7 @@ class BinaryManager:
             else:
                 return False, f"Unsupported archive format: {url}"
 
-            if not self.verify_extracted_binary(temp_bin):
+            if not self.verify_extracted_binary(temp_bin, expected_version=clean_v):
                 return False, "Extracted binary failed post-install verification check."
 
             os.replace(temp_bin, binary_path)

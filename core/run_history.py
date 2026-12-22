@@ -212,7 +212,7 @@ def upsert_run_record(
             pruned = []
         _save_history_list(kept, record.profile_name)
     for stale in pruned:
-        _remove_log_file(stale.log_path)
+        _remove_log_file(stale.log_path, stale.profile_name)
 
 
 def save_run_log(
@@ -228,11 +228,25 @@ def save_run_log(
     return log_path
 
 
+def _is_inside_profile_runs_dir(path: Path, profile_name: str | None = None) -> bool:
+    """True when *path* resolves inside the profile's runs directory.
+
+    Pure path check: never creates the directory.
+    """
+    try:
+        base = profile_runs_dir(profile_name).resolve()
+        return path.resolve().is_relative_to(base)
+    except OSError:
+        return False
+
+
 def read_run_log(record: RunRecord) -> str:
     """Read the persisted plain-text log for a RunRecord (empty if missing)."""
     if not record.log_path:
         return ""
     path = Path(record.log_path)
+    if not _is_inside_profile_runs_dir(path, record.profile_name):
+        return ""
     if not path.is_file():
         return ""
     try:
@@ -255,7 +269,7 @@ def delete_run_record(run_id: str, profile_name: str | None = None) -> bool:
         remaining = [r for r in records if r.run_id != run_id]
         _save_history_list(remaining, target_profile)
     for item in removed:
-        _remove_log_file(item.log_path)
+        _remove_log_file(item.log_path, item.profile_name)
     return True
 
 
@@ -279,7 +293,7 @@ def clear_run_history(profile_name: str | None = None) -> int:
         if removed or history_file_path(target_profile).is_file():
             _save_history_list(kept, target_profile)
     for item in removed:
-        _remove_log_file(item.log_path)
+        _remove_log_file(item.log_path, item.profile_name)
     return len(removed)
 
 
@@ -403,11 +417,13 @@ def rebase_run_history_profile(old_name: str, new_name: str) -> None:
             _save_history_list(records, new_name)
 
 
-def _remove_log_file(log_path: str) -> None:
+def _remove_log_file(log_path: str, profile_name: str | None = None) -> None:
     if not log_path:
         return
     try:
         path = Path(log_path)
+        if not _is_inside_profile_runs_dir(path, profile_name):
+            return
         if path.is_file():
             path.unlink()
     except OSError:

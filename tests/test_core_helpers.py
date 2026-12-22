@@ -617,6 +617,14 @@ def test_validate_server_url():
     assert ok is False
     assert "whitespace" in err.lower()
 
+    ok, err = validate_server_url("https://user:pass@host/")
+    assert ok is False
+    assert "username or password" in err.lower()
+
+    ok, err = validate_server_url("https://user@host/")
+    assert ok is False
+    assert "username or password" in err.lower()
+
 
 def test_prepare_pty_environment_and_redaction(monkeypatch):
     from core.run_engine import prepare_pty_environment, redact_secrets
