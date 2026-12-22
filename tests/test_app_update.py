@@ -61,6 +61,18 @@ def test_get_latest_gui_release_parses_release_please_tag(mock_get):
         json=lambda: {
             "tag_name": "immich-go-gui-v1.2.0",
             "html_url": "https://github.com/shitan198u/immich-go-gui/releases/tag/immich-go-gui-v1.2.0",
+            "assets": [
+                {
+                    "name": "Immich-Go-GUI-1.2.0-x86_64.AppImage",
+                    "browser_download_url": "https://example.invalid/Immich-Go-GUI-1.2.0-x86_64.AppImage",
+                    "size": 12345,
+                },
+                {
+                    "name": "Immich-Go-GUI-1.2.0-linux-SHA256SUMS.txt",
+                    "browser_download_url": "https://example.invalid/Immich-Go-GUI-1.2.0-linux-SHA256SUMS.txt",
+                    "size": 512,
+                },
+            ],
         },
     )
     mock_get.return_value.raise_for_status = MagicMock()
@@ -68,6 +80,13 @@ def test_get_latest_gui_release_parses_release_please_tag(mock_get):
     release = get_latest_gui_release()
     assert release is not None
     assert release.version == "1.2.0"
+    assert [a.name for a in release.assets] == [
+        "Immich-Go-GUI-1.2.0-x86_64.AppImage",
+        "Immich-Go-GUI-1.2.0-linux-SHA256SUMS.txt",
+    ]
+    from core.app_update import find_appimage_asset
+
+    assert find_appimage_asset(release, "1.2.0") is not None
 
 
 class _StatusLabel:
@@ -244,6 +263,53 @@ def test_check_for_application_updates_opens_download_page(qapp, monkeypatch):
     host.check_for_application_updates()
     _drain_update_check()
     open_mock.assert_called_once_with(release_url)
+
+
+def test_check_for_application_updates_offers_appimage_update(
+    qapp, monkeypatch, tmp_path
+):
+    """AppImage-capable host gets a Download & Update button; it starts the update."""
+    host = _UpdateHost()
+    target = tmp_path / "Immich-Go-GUI-1.1.0-x86_64.AppImage"
+    target.write_bytes(b"old")
+    target.chmod(0o755)
+    monkeypatch.setenv("APPIMAGE", str(target))
+    monkeypatch.setattr(
+        "gui.mixins.app_update._gui_version",
+        lambda: "1.1.0",
+    )
+    monkeypatch.setattr(
+        "gui.mixins.app_update.get_latest_gui_release",
+        lambda: GuiReleaseInfo(
+            tag="v1.2.0",
+            version="1.2.0",
+            html_url="https://example.com/release",
+        ),
+    )
+    msgbox_mock = MagicMock()
+    msgbox_mock.ButtonRole = QMessageBox.ButtonRole
+    msgbox_mock.StandardButton = QMessageBox.StandardButton
+    msg = MagicMock()
+    update_btn = MagicMock()
+    open_btn = MagicMock()
+    msg.addButton.side_effect = [update_btn, open_btn, MagicMock()]
+    msg.clickedButton.return_value = update_btn
+    msgbox_mock.return_value = msg
+    monkeypatch.setattr("gui.mixins.app_update.QMessageBox", msgbox_mock)
+    monkeypatch.setattr("gui.mixins.app_update.QProgressDialog", MagicMock())
+    started = MagicMock()
+    monkeypatch.setattr("gui.mixins.app_update.update_appimage", started)
+
+    host.check_for_application_updates()
+    _drain_update_check()
+    from PySide6.QtCore import QThreadPool
+    from PySide6.QtWidgets import QApplication
+
+    QThreadPool.globalInstance().waitForDone()
+    QApplication.processEvents()
+    # First addButton call is the AppImage Download & Update button.
+    assert msg.addButton.call_args_list[0].args[0] == "Download & Update"
+    started.assert_called_once()
 
 
 def test_clean_display_version_strips_v_prefix():

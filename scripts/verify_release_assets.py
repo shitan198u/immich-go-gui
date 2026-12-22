@@ -2,7 +2,7 @@
 """Verify completeness and checksum integrity of a Draft/Prerelease GitHub release.
 
 Uses ``gh`` CLI so Draft releases are accessible via ``GH_TOKEN`` and optionally
-promotes the release out of Draft state once all 11 platform assets verify.
+promotes the release out of Draft state once all 12 platform assets verify.
 """
 
 from __future__ import annotations
@@ -27,6 +27,7 @@ def expected_platform_assets(version: str) -> dict[str, dict[str, Any]]:
             "manifest": f"Immich-Go-GUI-{version}-linux-SHA256SUMS.txt",
             "deliverables": [
                 re.compile(rf"^Immich-Go-GUI-{escaped}-x86_64\.AppImage$"),
+                re.compile(rf"^Immich-Go-GUI-{escaped}-x86_64\.AppImage\.zsync$"),
                 re.compile(rf"^Immich-Go-GUI-{escaped}-Linux-x86_64\.deb$"),
                 re.compile(rf"^Immich-Go-GUI-{escaped}-Linux-x86_64\.rpm$"),
                 re.compile(
@@ -72,7 +73,7 @@ def verify_release_completeness(
     assets: list[dict[str, Any]],
     checksum_texts: dict[str, str],
 ) -> list[str]:
-    """Return a list of verification errors; empty list means all 11 assets passed."""
+    """Return a list of verification errors; empty list means all 12 assets passed."""
     errors: list[str] = []
     by_name: dict[str, dict[str, Any]] = {}
     for asset in assets:
@@ -243,7 +244,7 @@ def main() -> int:
     try:
         fetch_and_verify_release(args.tag, args.version)
         print(
-            f"Verified all 11 expected assets and checksums for {args.tag} ({args.version})."
+            f"Verified all 12 expected assets and checksums for {args.tag} ({args.version})."
         )
         if args.publish:
             publish_release(args.tag, prerelease=args.prerelease)

@@ -17,7 +17,7 @@ Pull requests go directly to `master`. Use **squash merge** when appropriate to 
 | PR Fast Feedback | `.github/workflows/pr-fast-feedback.yml` | PR to `master` | Path-gated unit tests & per-platform conditional compiled/packaged smoke (`verify`, `verify-macos`), docs build/link check, quality checks, dependency security audit |
 | CodeQL | `.github/workflows/codeql.yml` | Push/PR/schedule | Python security scanning |
 | Release Please | `.github/workflows/release-please.yml` | Push to `master` | Automated version bump PR |
-| Release Build | `.github/workflows/release.yml` | Tag `v[0-9]*` or manual | Pytest gate, Draft creation (`isDraft` guarded), parallel OS builds/verification, 11-asset + SHA-256 completeness gate (`production-release` approval for `v*` push tags), and atomic publish |
+| Release Build | `.github/workflows/release.yml` | Tag `v[0-9]*` or manual | Pytest gate, Draft creation (`isDraft` guarded), parallel OS builds/verification, 12-asset + SHA-256 completeness gate (`production-release` approval for `v*` push tags), and atomic publish |
 | Manual Prerelease | `.github/workflows/manual-prerelease.yml` | Manual dispatch | Pre-release builds (ignores non-`vX.Y.Z` tags such as `test-*` when computing baseline) |
 | Docs | `.github/workflows/docs.yml` | Tag `v[0-9]*` or manual | MkDocs build, link check, GitHub Pages deploy |
 
@@ -28,7 +28,7 @@ Configuration files:
 - `.github/release-please-config.json`
 - `.github/.release-please-manifest.json`
 
-When merging to `master`, Release Please opens a version bump PR (`release-please--*`). On merge (requiring `secrets.RELEASE_PLEASE_TOKEN` PAT — workflow fails fast if missing instead of falling back to `GITHUB_TOKEN`), it pushes the `v[0-9]*` git tag (`force-tag-creation: true`) and opens a **Draft** GitHub Release (`draft: true`). `release.yml` prepares the Draft release (rejecting manual `workflow_dispatch` on non-prerelease `v*` tags, isolating manual branch dispatches under `test-{VERSION}-r{RUN_ID}`, and refusing to modify or overwrite already-published releases where `isDraft != true`), compiles and uploads all 3 platforms independently (`fail-fast: false`), verifies all **11 expected assets** (`8` deliverables + `3` `SHA256SUMS.txt` manifests) plus required `sha256:` digests via `scripts/verify_release_assets.py`, and waits for `production-release` environment approval before running `gh release edit --draft=false --latest`.
+When merging to `master`, Release Please opens a version bump PR (`release-please--*`). On merge (requiring `secrets.RELEASE_PLEASE_TOKEN` PAT — workflow fails fast if missing instead of falling back to `GITHUB_TOKEN`), it pushes the `v[0-9]*` git tag (`force-tag-creation: true`) and opens a **Draft** GitHub Release (`draft: true`). `release.yml` prepares the Draft release (rejecting manual `workflow_dispatch` on non-prerelease `v*` tags, isolating manual branch dispatches under `test-{VERSION}-r{RUN_ID}`, and refusing to modify or overwrite already-published releases where `isDraft != true`), compiles and uploads all 3 platforms independently (`fail-fast: false`), verifies all **12 expected assets** (`9` deliverables + `3` `SHA256SUMS.txt` manifests) plus required `sha256:` digests via `scripts/verify_release_assets.py`, and waits for `production-release` environment approval before running `gh release edit --draft=false --latest`.
 
 Release Please bumps `pyproject.toml`, `core/version.py`, the manifest, and the sync-tracked docs, but **not** `uv.lock`. A separate `release-lock-refresh.yml` workflow runs on `release-please--*` PRs, runs `uv lock`, and commits the refreshed lockfile (normally a single root-version line) to the release PR branch, so the tracked lockfile never records a stale project version when the release merges. The refresh is idempotent and retries with a rebase if the release branch advances. `manual-prerelease.yml` needs the `actions: write` permission because it dispatches `release.yml` explicitly — it pushes the prerelease tag with `GITHUB_TOKEN`, which intentionally does not trigger other workflows (so `docs.yml` does not deploy prerelease docs).
 
@@ -46,7 +46,7 @@ Built with Nuitka (directives embedded at top of `app.py`):
 |----------|---------|
 | Windows | Setup `.exe`, portable `.exe` |
 | macOS | `.dmg` app bundle |
-| Linux | AppImage, `.deb`, `.rpm`, `.tar.gz`, `.flatpak` |
+| Linux | AppImage (plus `.zsync` update file), `.deb`, `.rpm`, `.tar.gz`, `.flatpak` |
 
 ### Artifact Naming Convention
 
@@ -60,6 +60,9 @@ Examples:
 
 - `Immich-Go-GUI-1.1.0-Windows-x86_64-Setup.exe`
 - `Immich-Go-GUI-1.1.0-x86_64.AppImage`
+
+
+The AppImage is built with `appimagetool -u "zsync|https://github.com/shitan198u/immich-go-gui/releases/download/v$BUILD_VERSION/…AppImage.zsync"` (see `.github/actions/build-and-verify/action.yml`), which embeds update information and generates the `.zsync` file (the build fails if the `.zsync` is missing or empty). The publish gate in `scripts/verify_release_assets.py` requires the `.zsync` as a Linux deliverable and includes it in the Linux `SHA256SUMS.txt` manifest, so the AppImage can self-update in place via `appimageupdatetool`.
 
 ## Packaging Configs
 

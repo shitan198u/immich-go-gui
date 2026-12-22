@@ -74,7 +74,7 @@ The **Application** card checks whether a newer **Immich-Go GUI** release is pub
 | **Check for Updates** | Fetches the latest release; always shows a status message and dialog |
 | **Releases link** | Opens [GitHub Releases](https://github.com/shitan198u/immich-go-gui/releases) in your browser |
 
-The GUI does **not** download or install itself. When an update is available, use **Open Download Page** in the dialog (or the releases link) and install the new package manually (installer, AppImage, DMG, etc.).
+**AppImage builds can update themselves in place.** When the running process is an AppImage (detected via the `$APPIMAGE` environment variable set by the AppImage runtime) and the file/folder is writable, **Check for Updates** offers **Download & Update**: the update downloads only the changed blocks via `appimageupdatetool` (zsync delta), falling back to a full download verified against the published SHA-256 manifest. A checksum mismatch or missing manifest entry aborts and leaves the running install untouched. All other formats still download manually: use **Open Download Page** in the dialog (or the releases link) and install the new package manually (installer, AppImage, DMG, etc.). If the AppImage location is read-only, the GUI falls back to the manual download page.
 
 The same check is available from **File → Check for Application Updates…**.
 

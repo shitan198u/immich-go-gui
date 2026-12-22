@@ -1,7 +1,8 @@
+import subprocess
 import webbrowser
 
-from PySide6.QtCore import QObject, QRunnable, QThreadPool, Signal
-from PySide6.QtWidgets import QMessageBox
+from PySide6.QtCore import QObject, QRunnable, Qt, QThreadPool, Signal
+from PySide6.QtWidgets import QMessageBox, QProgressDialog
 
 from core.app_update import (
     clean_gui_release_version,
@@ -9,6 +10,8 @@ from core.app_update import (
     is_parseable_semver,
     is_update_available,
 )
+from core.appimage_detect import appimage_update_capable
+from core.appimage_update import update_appimage
 from core.version import get_app_version as _gui_version
 
 
@@ -29,6 +32,32 @@ class _UpdateCheckTask(QRunnable):
         self._signals.finished.emit(get_latest_gui_release())
 
 
+class _AppImageUpdateSignals(QObject):
+    """Signal bridge from the AppImage update worker thread to the GUI thread."""
+
+    finished = Signal(object)
+    progress = Signal(int)
+
+
+class _AppImageUpdateTask(QRunnable):
+    """Runs core.appimage_update.update_appimage off the GUI thread."""
+
+    def __init__(self, signals: _AppImageUpdateSignals, release, cancel_event) -> None:
+        super().__init__()
+        self._signals = signals
+        self._release = release
+        self._cancel_event = cancel_event
+
+    def run(self) -> None:
+        self._signals.finished.emit(
+            update_appimage(
+                self._release,
+                progress_cb=self._signals.progress.emit,
+                cancel_check=lambda: self._cancel_event.is_set(),
+            )
+        )
+
+
 class AppUpdateMixin:
     _APP_UPDATE_STATUS_DEFAULT = "Check for updates to see status."
     _APP_UPDATE_COLOR_OK = "#22C55E"
@@ -41,6 +70,10 @@ class AppUpdateMixin:
             self.lbl_app_version.setText(installed)
         if not is_parseable_semver(installed) or installed == "dev":
             self._set_app_update_status("Development build", "default")
+        elif appimage_update_capable():
+            self._set_app_update_status(
+                "AppImage detected — in-place updates available.", "default"
+            )
         else:
             self._set_app_update_status(self._APP_UPDATE_STATUS_DEFAULT, "default")
 
@@ -115,12 +148,19 @@ class AppUpdateMixin:
                 f"A newer version is available (v{release.version}).\n"
                 f"You are running v{installed}."
             )
+            update_btn = None
+            if appimage_update_capable():
+                update_btn = msg.addButton(
+                    "Download & Update", QMessageBox.ButtonRole.ActionRole
+                )
             open_btn = msg.addButton(
                 "Open Download Page", QMessageBox.ButtonRole.AcceptRole
             )
             msg.addButton(QMessageBox.StandardButton.Close)
             msg.exec()
-            if msg.clickedButton() == open_btn:
+            if update_btn is not None and msg.clickedButton() == update_btn:
+                self._start_appimage_update(release)
+            elif msg.clickedButton() == open_btn:
                 webbrowser.open(release.html_url)
             return
 
@@ -132,15 +172,79 @@ class AppUpdateMixin:
             f"You are on the latest release (v{display}).",
         )
 
+    def _ensure_appimage_update_worker(self) -> None:
+        if not hasattr(self, "_appimage_update_signals"):
+            signals = _AppImageUpdateSignals()
+            signals.finished.connect(self._handle_appimage_update_result)
+            signals.progress.connect(self._on_appimage_update_progress)
+            self._appimage_update_signals = signals
+
+    def _on_appimage_update_progress(self, percent: int) -> None:
+        progress = getattr(self, "_appimage_update_progress", None)
+        if progress is not None:
+            progress.setValue(percent)
+
+    def _start_appimage_update(self, release) -> None:
+        import threading
+
+        self._ensure_appimage_update_worker()
+        if hasattr(self, "btn_check_app_updates"):
+            self.btn_check_app_updates.setEnabled(False)
+        self._set_app_update_status("Updating…", "warn")
+        cancel_event = threading.Event()
+        self._appimage_update_cancel = cancel_event
+        progress = QProgressDialog("Downloading update…", "Cancel", 0, 100, self)
+        progress.setWindowTitle("Updating AppImage")
+        progress.setWindowModality(Qt.WindowModality.ApplicationModal)
+        progress.canceled.connect(cancel_event.set)
+        progress.setValue(0)
+        self._appimage_update_progress = progress
+        QThreadPool.globalInstance().start(
+            _AppImageUpdateTask(self._appimage_update_signals, release, cancel_event)
+        )
+
+    def _handle_appimage_update_result(self, result) -> None:
+        progress = getattr(self, "_appimage_update_progress", None)
+        if progress is not None:
+            progress.close()
+        if hasattr(self, "btn_check_app_updates"):
+            self.btn_check_app_updates.setEnabled(True)
+        if not result.ok:
+            self._set_app_update_status("Update failed — see message", "err")
+            QMessageBox.warning(self, "Update Failed", result.message)
+            return
+        self._set_app_update_status("Update complete", "ok")
+        if not result.relaunch_command:
+            QMessageBox.information(
+                self, "Update Complete", "The AppImage was updated."
+            )
+            return
+        answer = QMessageBox.question(
+            self,
+            "Update Complete",
+            f"{result.message}\n\nRestart now to use the new version?",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+        )
+        if answer == QMessageBox.StandardButton.Yes:
+            subprocess.Popen(
+                result.relaunch_command,
+                start_new_session=True,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+            )
+            from PySide6.QtWidgets import QApplication
+
+            QApplication.instance().quit()
+
     def app_update_status_state(self) -> str:
         if not hasattr(self, "lbl_app_update_status"):
             return "default"
         text = self.lbl_app_update_status.text()
-        if text.startswith("Up to date"):
+        if text.startswith("Up to date") or text == "Update complete":
             return "ok"
-        if text.startswith("Update available"):
+        if text.startswith("Update available") or text.startswith("Updating"):
             return "warn"
-        if text == "Could not check for updates.":
+        if text in ("Could not check for updates.", "Update failed — see message"):
             return "err"
         return "default"
 

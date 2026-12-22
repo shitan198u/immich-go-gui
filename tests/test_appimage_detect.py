@@ -1,0 +1,163 @@
+"""Unit tests for core.appimage_detect (Qt-free)."""
+
+import os
+
+import pytest
+
+from core.appimage_detect import (
+    appimage_update_capable,
+    get_appimage_info,
+    is_appimage,
+    read_appimage_update_info,
+)
+
+
+def _write_file(path, content=b"fake appimage"):
+    path.write_bytes(content)
+    return path
+
+
+def test_env_detection_resolves_symlink(tmp_path, monkeypatch):
+    real = _write_file(tmp_path / "real.AppImage")
+    link = tmp_path / "link.AppImage"
+    link.symlink_to(real)
+    monkeypatch.setenv("APPIMAGE", str(link))
+    monkeypatch.setenv("APPDIR", str(tmp_path))
+
+    info = get_appimage_info()
+    assert info is not None
+    assert info.path == real.resolve()
+    assert info.appdir == tmp_path
+    assert info.method == "env"
+    assert is_appimage() is True
+
+
+def test_env_detection_without_appdir(tmp_path, monkeypatch):
+    real = _write_file(tmp_path / "app.AppImage")
+    monkeypatch.setenv("APPIMAGE", str(real))
+    monkeypatch.delenv("APPDIR", raising=False)
+
+    info = get_appimage_info()
+    assert info is not None
+    assert info.appdir is None
+
+
+def test_stale_appimage_env_returns_none(tmp_path, monkeypatch):
+    monkeypatch.setenv("APPIMAGE", str(tmp_path / "does-not-exist.AppImage"))
+    assert get_appimage_info() is None
+    assert is_appimage() is False
+
+
+def test_empty_appimage_env_returns_none(monkeypatch):
+    monkeypatch.setenv("APPIMAGE", "  ")
+    assert get_appimage_info(environ={}) is None
+
+
+def test_no_env_normal_exe_returns_none():
+    assert get_appimage_info(environ={}, exe_path="/usr/bin/python3") is None
+    assert is_appimage(environ={}, exe_path="/usr/bin/python3") is False
+
+
+def test_proc_exe_mount_returns_none_no_fabrication():
+    mounted = "/tmp/.mount_ImmichXXXXxx/usr/bin/Immich-Go-GUI"
+    assert get_appimage_info(environ={}, proc_exe=mounted) is None
+    assert is_appimage(environ={}, proc_exe=mounted) is False
+
+
+def test_extracted_squashfs_root_returns_none():
+    exe = "/home/user/AppImages/squashfs-root/AppRun"
+    assert get_appimage_info(environ={}, exe_path=exe) is None
+    assert is_appimage(environ={}, exe_path=exe) is False
+
+
+def test_appimage_update_capable_writable(tmp_path, monkeypatch):
+    real = _write_file(tmp_path / "app.AppImage")
+    monkeypatch.setenv("APPIMAGE", str(real))
+    assert appimage_update_capable() is True
+
+
+@pytest.mark.skipif(os.name != "posix", reason="POSIX permission semantics")
+def test_appimage_update_capable_read_only_parent(tmp_path, monkeypatch):
+    real = _write_file(tmp_path / "app.AppImage")
+    monkeypatch.setenv("APPIMAGE", str(real))
+    os.chmod(tmp_path, 0o555)
+    try:
+        assert appimage_update_capable() is False
+    finally:
+        os.chmod(tmp_path, 0o755)
+
+
+def test_appimage_update_capable_not_appimage():
+    assert appimage_update_capable(environ={}, exe_path="/usr/bin/python3") is False
+
+
+def _make_minimal_appimage(path, update_info: str | None):
+    """Build a fake ELF64 AppImage with a .upd_info section (or without)."""
+    import struct
+
+    shstrtab = b"\x00.upd_info\x00.shstrtab\x00"
+    upd_name_off = 1
+    shstr_name_off = len(b"\x00.upd_info\x00")
+    # Layout: 64-byte ELF header, then .upd_info data, then .shstrtab data,
+    # then section headers (null, .upd_info, .shstrtab).
+    upd_off = 64
+    upd_data = b""
+    if update_info is not None:
+        upd_data = update_info.encode("ascii") + b"\x00" * 16
+    shstrtab_off = upd_off + len(upd_data)
+    shoff = shstrtab_off + len(shstrtab)
+    shentsize = 64
+
+    def _sh(name_off, sh_type, offset, size, link=0):
+        return struct.pack(
+            "<IIQQQQIIQQ", name_off, sh_type, 0, 0, offset, size, link, 0, 1, 0
+        )
+
+    data = bytearray(shoff + 3 * shentsize)
+    data[0:4] = b"\x7fELF"
+    data[4] = 2  # ELFCLASS64
+    data[5] = 1  # little-endian
+    struct.pack_into("<H", data, 0x10, 2)  # e_type
+    struct.pack_into("<H", data, 0x12, 62)  # e_machine
+    struct.pack_into("<Q", data, 0x20, 0)  # e_phoff
+    struct.pack_into("<Q", data, 0x28, shoff)  # e_shoff
+    struct.pack_into("<H", data, 0x34, 64)  # e_ehsize
+    struct.pack_into("<H", data, 0x3A, 64)  # e_shentsize
+    struct.pack_into("<H", data, 0x3C, 3)  # e_shnum
+    struct.pack_into("<H", data, 0x3E, 2)  # e_shstrndx
+    if update_info is not None:
+        data[upd_off : upd_off + len(upd_data)] = upd_data
+    data[shstrtab_off : shstrtab_off + len(shstrtab)] = shstrtab
+    sections = [
+        b"\x00" * shentsize,
+        _sh(upd_name_off, 1, upd_off, len(upd_data), link=2),
+        _sh(shstr_name_off, 3, shstrtab_off, len(shstrtab)),
+    ]
+    for i, section in enumerate(sections):
+        data[shoff + i * shentsize : shoff + (i + 1) * shentsize] = section
+    path.write_bytes(bytes(data))
+    return path
+
+
+def test_read_appimage_update_info_parses_zsync(tmp_path):
+    path = _make_minimal_appimage(
+        tmp_path / "app.AppImage",
+        "zsync|https://example.invalid/releases/download/v1.2.3/app.AppImage.zsync",
+    )
+    assert read_appimage_update_info(path) == (
+        "zsync|https://example.invalid/releases/download/v1.2.3/app.AppImage.zsync"
+    )
+
+
+def test_read_appimage_update_info_absent(tmp_path):
+    path = _make_minimal_appimage(tmp_path / "app.AppImage", None)
+    assert read_appimage_update_info(path) is None
+
+
+def test_read_appimage_update_info_non_appimage(tmp_path):
+    path = _write_file(tmp_path / "plain.bin", b"not an elf at all")
+    assert read_appimage_update_info(path) is None
+
+
+def test_read_appimage_update_info_missing_file(tmp_path):
+    assert read_appimage_update_info(tmp_path / "nope.AppImage") is None
