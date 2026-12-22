@@ -17,6 +17,7 @@ from core.app_update import (
     verify_sha256_file,
 )
 from core.appimage_update import _fresh_update_dir, update_appimage
+from tests.conftest import _norm_argv
 
 APPIMAGE_NAME = "Immich-Go-GUI-1.2.0-x86_64.AppImage"
 
@@ -274,7 +275,7 @@ def test_update_appimage_delta_success(tmp_path):
         assert stat.S_IMODE(target.stat().st_mode) == 0o755
     assert sorted(p.name for p in tmp_path.iterdir()) == [target.name]
     args = run.call_args.args[0]
-    assert args[0] == "/tmp/appimageupdatetool.AppImage"
+    assert _norm_argv(args)[0] == "/tmp/appimageupdatetool.AppImage"
     assert "--overwrite" not in args
     assert args[1] == "--update-info"
     assert args[2].startswith("gh-releases-zsync|shitan198u|immich-go-gui|v1.2.0|")
