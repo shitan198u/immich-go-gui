@@ -1171,3 +1171,49 @@ def test_update_appimage_failed_full_download_cleans_staging(tmp_path, failure):
         replace.assert_not_called()
     else:
         replace.assert_called_once()
+
+
+def test_update_appimage_delta_cancel_after_exit_blocks_commit(tmp_path, monkeypatch):
+    """A cancel that lands only after the tool has exited must still veto.
+
+    The fake tool finishes on construction, so the poll loop breaks on its
+    first ``poll()`` without ever consulting ``cancel_check``; the post-exit
+    re-check is the only thing standing between a staged file and commit.
+    """
+    target = tmp_path / "Immich-Go-GUI-1.1.0-x86_64.AppImage"
+    target.write_bytes(b"old")
+    target.chmod(0o755)
+    release = _release([_asset(APPIMAGE_NAME)])
+    _use_fake_delta_tool(monkeypatch, staged_bytes=b"new-bytes")
+    # Pre-run check (call 1) passes; the post-exit re-check (call 2) sees
+    # the cancellation. No poll-loop iteration runs, so this pins the
+    # re-check itself, not the terminate path.
+    calls = {"n": 0}
+
+    def _cancel():
+        calls["n"] += 1
+        return calls["n"] > 1
+
+    with (
+        _appimage_info_patch(target),
+        patch("core.appimage_update.appimage_update_capable", return_value=True),
+        patch(
+            "core.appimage_update.read_appimage_update_info",
+            return_value="gh-releases-zsync|shitan198u|immich-go-gui|latest|Immich-Go-GUI-*-x86_64.AppImage.zsync",
+        ),
+        patch(
+            "core.appimage_update._ensure_updatetool",
+            return_value=Path("/tmp/appimageupdatetool.AppImage"),
+        ),
+        patch(
+            "core.appimage_update.fetch_linux_checksum_manifest",
+            return_value={APPIMAGE_NAME: hashlib.sha256(b"new-bytes").hexdigest()},
+        ) as manifest,
+        patch("core.appimage_update.download_file") as dl,
+    ):
+        result = update_appimage(release, environ={}, cancel_check=_cancel)
+    assert result.ok is False
+    assert target.read_bytes() == b"old"
+    manifest.assert_not_called()
+    dl.assert_not_called()
+    assert sorted(p.name for p in tmp_path.iterdir()) == [target.name]

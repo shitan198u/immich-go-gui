@@ -229,3 +229,54 @@ def test_read_appimage_update_info_rejects_malformed_elf(tmp_path, damage):
     path.write_bytes(data)
 
     assert read_appimage_update_info(path) is None
+
+
+def test_read_appimage_update_info_parses_elf32(tmp_path):
+    """ELFCLASS32 headers (52-byte header, 40-byte entries) must parse too."""
+    import struct
+
+    shstrtab = b"\x00.upd_info\x00.shstrtab\x00"
+    upd_off = 52
+    info = "zsync|https://example.invalid/app.AppImage.zsync"
+    upd_data = info.encode("ascii") + b"\x00" * 16
+    shstrtab_off = upd_off + len(upd_data)
+    shoff = shstrtab_off + len(shstrtab)
+
+    def _sh(name_off, sh_type, offset, size, link=0):
+        return struct.pack(
+            "<IIIIIIIIII", name_off, sh_type, 0, 0, offset, size, link, 0, 1, 0
+        )
+
+    data = bytearray(shoff + 3 * 40)
+    data[0:4] = b"\x7fELF"
+    data[4] = 1  # ELFCLASS32
+    data[5] = 1  # little-endian
+    struct.pack_into("<I", data, 0x20, shoff)
+    struct.pack_into("<H", data, 0x2E, 40)  # e_shentsize
+    struct.pack_into("<H", data, 0x30, 3)  # e_shnum
+    struct.pack_into("<H", data, 0x32, 2)  # e_shstrndx
+    data[upd_off : upd_off + len(upd_data)] = upd_data
+    data[shstrtab_off : shstrtab_off + len(shstrtab)] = shstrtab
+    sections = [
+        b"\x00" * 40,
+        _sh(1, 1, upd_off, len(upd_data), link=2),
+        _sh(11, 3, shstrtab_off, len(shstrtab)),
+    ]
+    for i, section in enumerate(sections):
+        data[shoff + i * 40 : shoff + (i + 1) * 40] = section
+    path = tmp_path / "elf32.AppImage"
+    path.write_bytes(bytes(data))
+
+    assert read_appimage_update_info(path) == info
+
+
+def test_read_appimage_update_info_truncated_never_raises(tmp_path):
+    """Every truncation of a valid fixture must return None, not raise."""
+    path = _make_minimal_appimage(
+        tmp_path / "app.AppImage",
+        "zsync|https://example.invalid/app.AppImage.zsync",
+    )
+    raw = path.read_bytes()
+    for n in range(len(raw)):
+        path.write_bytes(raw[:n])
+        assert read_appimage_update_info(path) is None
