@@ -69,7 +69,7 @@ def test_profile_switch_save_discard_cancel(gui, monkeypatch):
     monkeypatch.setattr(
         gui,
         "_save_pending_configuration",
-        lambda show_popup=False: actions.append("saved_pending"),
+        lambda show_popup=False: (actions.append("saved_pending"), True)[1],
     )
     monkeypatch.setattr(
         "gui.mixins.profiles_ui.set_active_profile_name",
@@ -131,7 +131,7 @@ def test_profile_switch_both_tracks_dirty_single_prompt(gui, monkeypatch):
     monkeypatch.setattr(
         gui,
         "_save_pending_configuration",
-        lambda show_popup=False: saved.__setitem__("n", saved["n"] + 1),
+        lambda show_popup=False: (saved.__setitem__("n", saved["n"] + 1), True)[1],
     )
     monkeypatch.setattr(
         "gui.mixins.profiles_ui.set_active_profile_name", lambda _: None

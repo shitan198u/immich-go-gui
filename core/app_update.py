@@ -8,7 +8,7 @@ import re
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any
+from typing import Any, BinaryIO
 
 from core.binary_manager import clean_version
 
@@ -233,16 +233,19 @@ def fetch_linux_checksum_manifest(release: GuiReleaseInfo) -> dict[str, str]:
 
 def download_file(
     url: str,
-    dest: Path,
+    dest: Path | None = None,
     *,
     progress_cb: Callable[[int], None] | None = None,
     cancel_check: Callable[[], bool] | None = None,
     timeout: int = 60,
+    file_obj: BinaryIO | None = None,
 ) -> bool:
-    """Stream *url* to *dest* in 1 MiB chunks. False on any error/cancel.
+    """Stream *url* to *dest* (or *file_obj*) in 1 MiB chunks.
 
-    Callers pass a ``*.part`` path and delete it on failure. Progress is
-    reported as percent (0-100) when a content-length is available.
+    False on any error/cancel. Callers pass a ``*.part`` path and delete
+    it on failure. Progress is reported as percent (0-100) when a
+    content-length is available. When *file_obj* is given, chunks are
+    written into it and ownership (open/close) stays with the caller.
     """
     try:
         req = globals().get("requests")
@@ -254,7 +257,8 @@ def download_file(
             res.raise_for_status()
             total = int(res.headers.get("content-length", 0) or 0)
             downloaded = 0
-            with open(dest, "wb") as f:
+            if file_obj is not None:
+                f = file_obj
                 for chunk in res.iter_content(chunk_size=1024 * 1024):
                     if cancel_check and cancel_check():
                         return False
@@ -264,6 +268,18 @@ def download_file(
                     f.write(chunk)
                     if total > 0 and progress_cb:
                         progress_cb(min(100, int(downloaded * 100 / total)))
+            else:
+                assert dest is not None
+                with open(dest, "wb") as f:
+                    for chunk in res.iter_content(chunk_size=1024 * 1024):
+                        if cancel_check and cancel_check():
+                            return False
+                        if not chunk:
+                            continue
+                        downloaded += len(chunk)
+                        f.write(chunk)
+                        if total > 0 and progress_cb:
+                            progress_cb(min(100, int(downloaded * 100 / total)))
         return True
     except Exception as exc:
         _log.warning("Download of %s failed: %s", url, exc)

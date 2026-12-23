@@ -29,7 +29,7 @@ class ProfilesUIMixin:
         if reply == QMessageBox.StandardButton.Cancel:
             return False
         if reply == QMessageBox.StandardButton.Save:
-            self._save_pending_configuration(show_popup=False)
+            return self._save_pending_configuration(show_popup=False)
         return True
 
     def _block_if_active_run(self, action_desc: str) -> bool:

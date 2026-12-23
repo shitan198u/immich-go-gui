@@ -20,25 +20,26 @@ The upstream tool publishes per-asset SHA-256 digests via the GitHub API
 ``2.0.0-alpha-1-20251018``); the pinned digest below is verified before
 the tool runs, so a tampered tool download fails closed too.
 
-All downloads go through a private, exclusively-created directory under
-``$TMPDIR`` (see ``_fresh_update_dir``) so a pre-created shared
-directory cannot redirect a ``.part`` write at another user's file.
+All downloads go through a private, exclusively-created directory directly
+under ``$TMPDIR`` (see ``_fresh_update_dir``), so no shared, pre-creatable
+parent directory exists for another local user to own.
 """
 
-from __future__ import annotations
-
+import hashlib
 import logging
 import os
+import stat
 import subprocess
 import tempfile
+import time
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 
 from core.app_update import (
     GITHUB_REPO,
+    GuiReleaseAsset,
     GuiReleaseInfo,
-    appimage_zsync_update_info,
     download_file,
     fetch_linux_checksum_manifest,
     find_appimage_asset,
@@ -65,7 +66,7 @@ APPIMAGEUPDATETOOL_SHA256 = (
     "d976cdac667b03dee8cb23fb95ef74b042c406c5cbab3ff294d2b16efeaff84f"
 )
 APPIMAGEUPDATETOOL_TIMEOUT = 300
-UPDATE_CACHE_DIR = "immich-go-gui-update"
+_DELTA_POLL_INTERVAL = 0.1
 
 
 @dataclass
@@ -78,25 +79,28 @@ class AppImageUpdateResult:
 def _fresh_update_dir(version: str) -> Path:
     """Create a private, exclusively-owned update directory for *version*.
 
-    ``tempfile.mkdtemp`` uses ``O_CREAT|O_EXCL`` with mode 0700, so a
-    pre-created ``$TMPDIR/immich-go-gui-update/<version>`` owned by another
-    local user is never reused (that would let its owner plant a ``.part``
-    symlink that ``download_file`` truncates before checksum verification).
+    ``tempfile.mkdtemp`` uses ``O_CREAT|O_EXCL`` with mode 0700 directly
+    under the sticky temp root, so no shared, pre-creatable parent
+    directory exists for another local user to own or rename entries in.
     The directory is fresh on every call; callers clean it up.
     """
-    base = Path(tempfile.gettempdir()) / UPDATE_CACHE_DIR
-    try:
-        base.mkdir(parents=True, exist_ok=True)
-        # A pre-existing base owned by someone else is harmless: mkdtemp
-        # still creates an exclusive 0700 leaf inside it.
-        return Path(tempfile.mkdtemp(prefix=f"{version}-", dir=base, suffix=".update"))
-    except OSError:
-        return Path(tempfile.mkdtemp(prefix=f"immich-go-gui-update-{version}-"))
+    return Path(tempfile.mkdtemp(prefix=f"immich-go-gui-update-{version}-"))
 
 
 def _remove_tree(path: Path) -> None:
-    """Best-effort removal of a fresh update dir (files + dir)."""
+    """Best-effort removal of a fresh update dir (files + dir).
+
+    Never follow a symlinked root: unlink it instead of iterating into
+    whatever it points at.
+    """
     try:
+        try:
+            st = os.lstat(path)
+        except OSError:
+            return
+        if not stat.S_ISDIR(st.st_mode):
+            path.unlink(missing_ok=True)
+            return
         for child in path.iterdir():
             if child.is_symlink() or not child.is_dir():
                 child.unlink(missing_ok=True)
@@ -126,6 +130,7 @@ def _ensure_updatetool(
         tool_url, tool, progress_cb=progress_cb, cancel_check=cancel_check
     ):
         _log.warning("appimageupdatetool download failed")
+        tool.unlink(missing_ok=True)
         return None
     if not verify_sha256_file(tool, tool_sha256):
         _log.warning("appimageupdatetool checksum mismatch — discarding")
@@ -135,19 +140,50 @@ def _ensure_updatetool(
     return tool
 
 
-def _delta_update_info(release: GuiReleaseInfo) -> str:
-    """Update info targeting *release* for ``--update-info``.
+def _delta_update_info(release: GuiReleaseInfo, asset: GuiReleaseAsset) -> str:
+    """Update info pinning *release* and its exact ``.zsync`` asset.
 
-    Pins the selected tag (and exact ``.zsync`` asset) when the release
-    lists the AppImage asset, so the delta targets the release the user
-    chose instead of whatever the embedded info resolves to. Falls back
-    to the latest-release discovery info.
+    The delta targets the release the user chose instead of whatever the
+    embedded info resolves to. Callers must resolve the asset first and
+    skip the delta path entirely when it is absent (fail-closed).
     """
-    asset = find_appimage_asset(release, release.version)
-    if asset is not None:
-        owner, repo = GITHUB_REPO.split("/", 1)
-        return f"gh-releases-zsync|{owner}|{repo}|{release.tag}|{asset.name}.zsync"
-    return appimage_zsync_update_info()
+    owner, repo = GITHUB_REPO.split("/", 1)
+    return f"gh-releases-zsync|{owner}|{repo}|{release.tag}|{asset.name}.zsync"
+
+
+def _snapshot_dir(parent: Path) -> dict[str, tuple[int, int, int]]:
+    """Map entry name to (st_ino, st_size, st_mtime_ns) via ``os.lstat``.
+
+    Entries that vanish mid-scan are skipped. Used to detect exactly what
+    a delta run created or replaced, independent of file mtimes.
+    """
+    snapshot: dict[str, tuple[int, int, int]] = {}
+    try:
+        with os.scandir(parent) as entries:
+            for entry in entries:
+                try:
+                    st = os.lstat(entry.path)
+                except OSError:
+                    continue
+                snapshot[entry.name] = (st.st_ino, st.st_size, st.st_mtime_ns)
+    except OSError:
+        _log.debug("directory snapshot failed for %s", parent, exc_info=True)
+    return snapshot
+
+
+def _remove_created(parent: Path, names: set[str]) -> None:
+    """Unlink only files/symlinks in *names*; leave directories untouched."""
+    for name in names:
+        try:
+            st = os.lstat(parent / name)
+        except OSError:
+            continue
+        if stat.S_ISDIR(st.st_mode):
+            continue
+        try:
+            (parent / name).unlink()
+        except OSError:
+            _log.debug("created-entry cleanup failed for %s", name, exc_info=True)
 
 
 def _run_delta_update(
@@ -157,58 +193,95 @@ def _run_delta_update(
     cancel_check: Callable[[], bool] | None,
     update_info: str | None,
     expected_name: str | None,
-) -> Path | None:
-    """Run appimageupdatetool; return the staged new file, else None.
+) -> tuple[Path | None, set[str]]:
+    """Run appimageupdatetool; return (staged new file, created names).
 
     Without ``--overwrite`` the tool leaves the input untouched and
     writes the new AppImage beside it (named after the filename in the
     ``.zsync`` header). The caller verifies that staged file before
-    replacing the input.
+    replacing the input. The returned set names every entry the run
+    created or changed in the AppImage's directory, so cleanup can be
+    scoped to exactly those entries. Cleanup of any created entries
+    happens inside before returning ``(None, set())`` on failure, so
+    callers never delete anything except a successfully returned
+    staged path.
     """
+    if expected_name is None:
+        return None, set()
     if cancel_check and cancel_check():
-        return None
+        return None, set()
     args = [str(tool)]
     if update_info:
         args += ["--update-info", update_info]
     args.append(str(info_path))
+    before = _snapshot_dir(info_path.parent)
     try:
-        completed = subprocess.run(
-            args,
-            check=False,
-            capture_output=True,
-            text=True,
-            timeout=APPIMAGEUPDATETOOL_TIMEOUT,
+        proc = subprocess.Popen(
+            args, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True
         )
-    except (OSError, subprocess.TimeoutExpired) as exc:
+    except OSError as exc:
         _log.warning("appimageupdatetool run failed: %s", exc)
-        return None
-    if completed.returncode != 0:
+        return None, set()
+    deadline = time.monotonic() + APPIMAGEUPDATETOOL_TIMEOUT
+    while True:
+        rc = proc.poll()
+        if rc is not None:
+            break
+        if cancel_check and cancel_check():
+            proc.terminate()
+            try:
+                proc.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+                proc.wait()
+            _log.warning("appimageupdatetool cancelled by user")
+            _remove_created(
+                info_path.parent, set(_snapshot_dir(info_path.parent)) - set(before)
+            )
+            return None, set()
+        if time.monotonic() >= deadline:
+            proc.kill()
+            proc.wait()
+            _log.warning("appimageupdatetool timed out")
+            _remove_created(
+                info_path.parent, set(_snapshot_dir(info_path.parent)) - set(before)
+            )
+            return None, set()
+        time.sleep(_DELTA_POLL_INTERVAL)
+    if rc != 0:
+        stdout, stderr = proc.communicate()
         _log.warning(
             "appimageupdatetool exited %d: %s",
-            completed.returncode,
-            (completed.stderr or completed.stdout or "").strip()[:500],
+            rc,
+            ((stderr or "") or (stdout or "")).strip()[:500],
         )
-        return None
+        _remove_created(
+            info_path.parent, set(_snapshot_dir(info_path.parent)) - set(before)
+        )
+        return None, set()
     if cancel_check and cancel_check():
-        return None
-    try:
-        before = info_path.stat().st_mtime_ns
-        candidates = [
-            p
-            for p in info_path.parent.iterdir()
-            if p.is_file()
-            and p.name != info_path.name
-            and not p.name.endswith((".part", ".zs-old", ".zsync"))
-            and p.stat().st_mtime_ns > before
-            and (expected_name is None or p.name == expected_name)
-        ]
-    except OSError:
-        return None
-    if not candidates:
+        _remove_created(
+            info_path.parent, set(_snapshot_dir(info_path.parent)) - set(before)
+        )
+        return None, set()
+    after = _snapshot_dir(info_path.parent)
+    created = {
+        name
+        for name, signature in after.items()
+        if name not in before or before[name] != signature
+    }
+    candidate = None
+    if expected_name in created:
+        try:
+            if stat.S_ISREG(os.lstat(info_path.parent / expected_name).st_mode):
+                candidate = info_path.parent / expected_name
+        except OSError:
+            candidate = None
+    if candidate is None:
         _log.warning("appimageupdatetool produced no staged output")
-        return None
-    candidates.sort(key=lambda p: p.stat().st_mtime_ns, reverse=True)
-    return candidates[0]
+        _remove_created(info_path.parent, created)
+        return None, set()
+    return candidate, created
 
 
 def _commit_delta(
@@ -217,8 +290,19 @@ def _commit_delta(
     staged: Path,
     *,
     cancel_check: Callable[[], bool] | None,
+    created_names: set[str],
 ) -> AppImageUpdateResult:
-    """Verify a delta-staged file, then atomically replace the input."""
+    """Verify a delta-staged file, then atomically replace the input.
+
+    Only a staged file the delta run itself created (``staged.name`` in
+    *created_names*) may be unlinked on rejection; a pre-existing file
+    with a colliding name is never touched.
+    """
+
+    def _discard() -> None:
+        if staged.name in created_names:
+            staged.unlink(missing_ok=True)
+
     asset = find_appimage_asset(release, release.version)
     if asset is None or staged.name != asset.name:
         _log.warning(
@@ -226,38 +310,55 @@ def _commit_delta(
             staged.name,
             asset.name if asset else None,
         )
-        staged.unlink(missing_ok=True)
+        _discard()
         return AppImageUpdateResult(
             False, "Delta update produced an unexpected file — update aborted."
         )
     checksums = fetch_linux_checksum_manifest(release)
     expected = checksums.get(asset.name)
     if not expected:
-        staged.unlink(missing_ok=True)
+        _discard()
         return AppImageUpdateResult(
             False,
             f"Checksum manifest has no entry for {asset.name} — update aborted.",
         )
     if not verify_sha256_file(staged, expected):
-        staged.unlink(missing_ok=True)
+        _discard()
         return AppImageUpdateResult(
             False, "Delta checksum verification failed — update aborted."
         )
     if cancel_check and cancel_check():
-        staged.unlink(missing_ok=True)
+        _discard()
         return AppImageUpdateResult(False, "Update cancelled.")
     staged.chmod(0o755)
     try:
         os.replace(staged, info_path)
     except OSError as exc:
         _log.warning("Delta replacement failed: %s", exc)
-        staged.unlink(missing_ok=True)
+        _discard()
         return AppImageUpdateResult(False, f"Update failed: {exc}")
     return AppImageUpdateResult(
         True,
         f"AppImage updated to v{release.version}.",
         relaunch_command=[str(info_path)],
     )
+
+
+def _verify_fd(fd: int, expected: str) -> bool:
+    """Streamed SHA-256 check of an open fd; empty expected is False."""
+    if not expected:
+        return False
+    try:
+        os.lseek(fd, 0, os.SEEK_SET)
+        digest = hashlib.sha256()
+        while True:
+            chunk = os.read(fd, 1024 * 1024)
+            if not chunk:
+                break
+            digest.update(chunk)
+    except OSError:
+        return False
+    return digest.hexdigest().lower() == expected.lower()
 
 
 def _full_download_update(
@@ -273,6 +374,8 @@ def _full_download_update(
         return AppImageUpdateResult(
             False, f"No AppImage asset found for v{release.version}."
         )
+    if cancel_check and cancel_check():
+        return AppImageUpdateResult(False, "Update cancelled.")
     checksums = fetch_linux_checksum_manifest(release)
     expected = checksums.get(asset.name)
     if not expected:
@@ -280,16 +383,14 @@ def _full_download_update(
             False,
             f"Checksum manifest has no entry for {asset.name} — update aborted.",
         )
-    if cancel_check and cancel_check():
-        return AppImageUpdateResult(False, "Update cancelled.")
     # Stage beside the target so os.replace stays on one filesystem
     # (a $TMPDIR on another mount would raise EXDEV). Exclusive creation
-    # via O_EXCL blocks a pre-planted symlink at the staging path; the
-    # placeholder is then truncated by download_file's open("wb").
+    # via O_EXCL blocks a pre-planted symlink at the staging path, and
+    # the fd stays open through download and verification so no path
+    # lookup can be redirected by a swap at the staging name.
     tmp = info_path.parent / f".{info_path.name}.update-{os.getpid()}.part"
     try:
-        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o755)
-        os.close(fd)
+        fd = os.open(tmp, os.O_RDWR | os.O_CREAT | os.O_EXCL, 0o755)
     except FileExistsError:
         return AppImageUpdateResult(
             False, "Update staging file already exists — update aborted."
@@ -297,32 +398,54 @@ def _full_download_update(
     except OSError as exc:
         _log.warning("Update staging failed: %s", exc)
         return AppImageUpdateResult(False, "Update failed: could not stage download.")
+    result: AppImageUpdateResult | None = None
     try:
-        if not download_file(
-            asset.browser_download_url,
-            tmp,
-            progress_cb=progress_cb,
-            cancel_check=cancel_check,
-        ):
-            return AppImageUpdateResult(False, "Download failed or was cancelled.")
-        if not verify_sha256_file(tmp, expected):
-            return AppImageUpdateResult(
-                False, "Checksum verification failed — update aborted."
-            )
-        if cancel_check and cancel_check():
-            return AppImageUpdateResult(False, "Update cancelled.")
-        tmp.chmod(0o755)
-        os.replace(tmp, info_path)
+        with os.fdopen(fd, "wb") as wf:
+            fd = -1  # ownership moved to the file object
+            if not download_file(
+                asset.browser_download_url,
+                file_obj=wf,
+                progress_cb=progress_cb,
+                cancel_check=cancel_check,
+            ):
+                result = AppImageUpdateResult(
+                    False, "Download failed or was cancelled."
+                )
+            else:
+                wf.flush()
+                dup = os.dup(wf.fileno())
+                try:
+                    verified = _verify_fd(dup, expected)
+                finally:
+                    os.close(dup)
+                if not verified:
+                    result = AppImageUpdateResult(
+                        False, "Checksum verification failed — update aborted."
+                    )
+                elif cancel_check and cancel_check():
+                    result = AppImageUpdateResult(False, "Update cancelled.")
+                else:
+                    if hasattr(os, "fchmod"):
+                        os.fchmod(wf.fileno(), 0o755)
+                    os.replace(tmp, info_path)
+                    result = AppImageUpdateResult(
+                        True,
+                        f"AppImage updated to v{release.version}.",
+                        relaunch_command=[str(info_path)],
+                    )
     except OSError as exc:
         _log.warning("Update replacement failed: %s", exc)
-        return AppImageUpdateResult(False, f"Update failed: {exc}")
+        result = AppImageUpdateResult(False, f"Update failed: {exc}")
     finally:
+        if fd >= 0:
+            try:
+                os.close(fd)
+            except OSError:
+                pass
         tmp.unlink(missing_ok=True)
-    return AppImageUpdateResult(
-        True,
-        f"AppImage updated to v{release.version}.",
-        relaunch_command=[str(info_path)],
-    )
+    if result is None:
+        return AppImageUpdateResult(False, "Update failed: could not stage download.")
+    return result
 
 
 def update_appimage(
@@ -355,40 +478,50 @@ def update_appimage(
         # (AppImages built after this change). Pre-existing AppImages go
         # straight to the full-download fallback.
         if read_appimage_update_info(info.path):
-            update_dir = _fresh_update_dir(release.version)
-            try:
-                tool = _ensure_updatetool(
-                    update_dir,
-                    progress_cb=progress_cb,
-                    cancel_check=cancel_check,
-                    tool_url=tool_url,
-                    tool_sha256=tool_sha256,
-                )
-                if tool is not None:
-                    asset = find_appimage_asset(release, release.version)
-                    staged = _run_delta_update(
-                        info.path,
-                        tool,
+            # Resolve the asset before any delta work: a missing asset is
+            # fail-closed in _full_download_update, never an open-ended
+            # candidate scan.
+            asset = find_appimage_asset(release, release.version)
+            if asset is not None:
+                update_dir = _fresh_update_dir(release.version)
+                try:
+                    tool = _ensure_updatetool(
+                        update_dir,
+                        progress_cb=progress_cb,
                         cancel_check=cancel_check,
-                        update_info=_delta_update_info(release),
-                        expected_name=asset.name if asset is not None else None,
+                        tool_url=tool_url,
+                        tool_sha256=tool_sha256,
                     )
-                    if staged is not None:
-                        result = _commit_delta(
-                            release,
+                    if tool is not None:
+                        staged, created_names = _run_delta_update(
                             info.path,
-                            staged,
+                            tool,
                             cancel_check=cancel_check,
+                            update_info=_delta_update_info(release, asset),
+                            expected_name=asset.name,
                         )
-                        if result.ok:
-                            return result
-                        if cancel_check and cancel_check():
-                            return result
-                        _log.info(
-                            "Delta staged file rejected; falling back to full download"
-                        )
-            finally:
-                _remove_tree(update_dir)
+                        if staged is not None:
+                            result = _commit_delta(
+                                release,
+                                info.path,
+                                staged,
+                                cancel_check=cancel_check,
+                                created_names=created_names,
+                            )
+                            if result.ok:
+                                return result
+                            if cancel_check and cancel_check():
+                                return result
+                            _log.info(
+                                "Delta staged file rejected; "
+                                "falling back to full download"
+                            )
+                finally:
+                    _remove_tree(update_dir)
+            else:
+                _log.info("No AppImage asset; skipping delta update")
+            if cancel_check and cancel_check():
+                return AppImageUpdateResult(False, "Update cancelled.")
             _log.info("Delta update unavailable; falling back to full download")
 
         return _full_download_update(

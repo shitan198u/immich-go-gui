@@ -16,7 +16,12 @@ from core.app_update import (
     parse_sha256_manifest,
     verify_sha256_file,
 )
-from core.appimage_update import _fresh_update_dir, update_appimage
+from core.appimage_update import (
+    _ensure_updatetool,
+    _fresh_update_dir,
+    _remove_tree,
+    update_appimage,
+)
 from tests.conftest import _norm_argv
 
 APPIMAGE_NAME = "Immich-Go-GUI-1.2.0-x86_64.AppImage"
@@ -117,12 +122,12 @@ def test_update_appimage_non_appimage_no_network(tmp_path, monkeypatch):
     with (
         patch("core.appimage_update.get_appimage_info", return_value=None),
         patch("core.appimage_update.download_file") as dl,
-        patch("core.appimage_update.subprocess.run") as run,
+        patch("core.appimage_update.subprocess.Popen") as popen,
     ):
         result = update_appimage(release, environ={})
     assert result.ok is False
     dl.assert_not_called()
-    run.assert_not_called()
+    popen.assert_not_called()
 
 
 def test_update_appimage_not_capable_no_network(tmp_path, monkeypatch):
@@ -133,12 +138,12 @@ def test_update_appimage_not_capable_no_network(tmp_path, monkeypatch):
         patch("core.appimage_update.get_appimage_info", return_value=info),
         patch("core.appimage_update.appimage_update_capable", return_value=False),
         patch("core.appimage_update.download_file") as dl,
-        patch("core.appimage_update.subprocess.run") as run,
+        patch("core.appimage_update.subprocess.Popen") as popen,
     ):
         result = update_appimage(release, environ={})
     assert result.ok is False
     dl.assert_not_called()
-    run.assert_not_called()
+    popen.assert_not_called()
 
 
 def test_update_appimage_no_embedded_info_uses_full_download(tmp_path):
@@ -149,8 +154,11 @@ def test_update_appimage_no_embedded_info_uses_full_download(tmp_path):
     release = _release([_asset(APPIMAGE_NAME)])
     expected = hashlib.sha256(b"new-bytes").hexdigest()
 
-    def _fake_download(url, dest, **kwargs):
-        Path(dest).write_bytes(b"new-bytes")
+    def _fake_download(url, dest=None, **kwargs):
+        if kwargs.get("file_obj") is not None:
+            kwargs["file_obj"].write(b"new-bytes")
+        else:
+            Path(dest).write_bytes(b"new-bytes")
         return True
 
     with (
@@ -165,14 +173,14 @@ def test_update_appimage_no_embedded_info_uses_full_download(tmp_path):
             return_value={APPIMAGE_NAME: expected},
         ),
         patch("core.appimage_update.download_file", side_effect=_fake_download) as dl,
-        patch("core.appimage_update.verify_sha256_file", return_value=True),
-        patch("core.appimage_update.subprocess.run") as run,
+        patch("core.appimage_update.subprocess.Popen") as popen,
     ):
         result = update_appimage(release, environ={})
     assert result.ok is True
     assert result.relaunch_command == [str(target)]
     dl.assert_called_once()
-    run.assert_not_called()
+    popen.assert_not_called()
+    assert target.read_bytes() == b"new-bytes"
 
 
 def test_update_appimage_checksum_mismatch_aborts(tmp_path):
@@ -223,32 +231,95 @@ def test_update_appimage_missing_manifest_entry_fails_closed(tmp_path):
     assert target.read_bytes() == b"old"
 
 
-def _fake_delta_tool(staged_bytes: bytes):
-    """Return a subprocess.run stand-in that writes the staged new AppImage."""
+class _FakeDeltaTool:
+    """Fake ``subprocess.Popen`` writing the staged file on construction.
 
-    def _run(argv, **kwargs):
-        info_path = Path(argv[-1])
-        staged = info_path.parent / APPIMAGE_NAME
-        staged.write_bytes(staged_bytes)
-        # Ensure the staged file is strictly newer than the input.
-        ns = info_path.stat().st_mtime_ns + 1_000_000
-        os.utime(staged, ns=(ns, ns))
-        return MagicMock(returncode=0, stdout="", stderr="")
+    Records every instance so tests can inspect ``argv``/``kwargs`` and
+    which lifecycle methods (``terminate``/``kill``/``wait``) were called.
+    The staged file is given an *older* mtime than the target so detection
+    cannot rely on recency.
+    """
 
-    return _run
+    instances: list["_FakeDeltaTool"] = []
+    _staged_bytes: bytes = b""
+    _returncode: int | None = 0  # None means it never finishes on its own
+
+    def __init__(self, argv, **kwargs):
+        self.argv = argv
+        self.kwargs = kwargs
+        self.returncode = None
+        self.terminated = False
+        self.killed = False
+        self.terminated_at = None
+        _FakeDeltaTool.instances.append(self)
+        if _FakeDeltaTool._returncode is not None:
+            if _FakeDeltaTool._staged_bytes:
+                info_path = Path(argv[-1])
+                staged = info_path.parent / APPIMAGE_NAME
+                staged.write_bytes(_FakeDeltaTool._staged_bytes)
+                ns = info_path.stat().st_mtime_ns - 10**9
+                os.utime(staged, ns=(ns, ns))
+            self.returncode = _FakeDeltaTool._returncode
+
+    def poll(self):
+        return self.returncode
+
+    def communicate(self, timeout=None):
+        return "", ""
+
+    def terminate(self):
+        self.terminated = True
+        if self.returncode is None:
+            self.returncode = -15
+
+    def kill(self):
+        self.killed = True
+        if self.returncode is None:
+            self.returncode = -9
+
+    def wait(self, timeout=None):
+        if self.returncode is None:
+            self.returncode = 0
+        return self.returncode
 
 
-def test_update_appimage_delta_success(tmp_path):
+def _use_fake_delta_tool(monkeypatch, *, staged_bytes: bytes = b"", returncode=0):
+    """Install _FakeDeltaTool as subprocess.Popen for the current test."""
+    _FakeDeltaTool.instances = []
+    _FakeDeltaTool._staged_bytes = staged_bytes
+    _FakeDeltaTool._returncode = returncode
+    return monkeypatch.setattr("core.appimage_update.subprocess.Popen", _FakeDeltaTool)
+
+
+def _fake_download_bytes(data: bytes):
+    """download_file stand-in writing *data* into file_obj or dest."""
+
+    def _fake_download(url, dest=None, **kwargs):
+        if kwargs.get("file_obj") is not None:
+            kwargs["file_obj"].write(data)
+        else:
+            Path(dest).write_bytes(data)
+        return True
+
+    return _fake_download
+
+
+def _appimage_info_patch(target):
+    return patch(
+        "core.appimage_update.get_appimage_info",
+        return_value=MagicMock(path=target, appdir=None, method="env"),
+    )
+
+
+def test_update_appimage_delta_success(tmp_path, monkeypatch):
     target = tmp_path / "Immich-Go-GUI-1.1.0-x86_64.AppImage"
     target.write_bytes(b"old")
     target.chmod(0o755)
     release = _release([_asset(APPIMAGE_NAME)])
     expected = hashlib.sha256(b"new-bytes").hexdigest()
+    _use_fake_delta_tool(monkeypatch, staged_bytes=b"new-bytes")
     with (
-        patch(
-            "core.appimage_update.get_appimage_info",
-            return_value=MagicMock(path=target, appdir=None, method="env"),
-        ),
+        _appimage_info_patch(target),
         patch("core.appimage_update.appimage_update_capable", return_value=True),
         patch(
             "core.appimage_update.read_appimage_update_info",
@@ -258,10 +329,6 @@ def test_update_appimage_delta_success(tmp_path):
             "core.appimage_update._ensure_updatetool",
             return_value=Path("/tmp/appimageupdatetool.AppImage"),
         ),
-        patch(
-            "core.appimage_update.subprocess.run",
-            side_effect=_fake_delta_tool(b"new-bytes"),
-        ) as run,
         patch(
             "core.appimage_update.fetch_linux_checksum_manifest",
             return_value={APPIMAGE_NAME: expected},
@@ -274,7 +341,7 @@ def test_update_appimage_delta_success(tmp_path):
     if os.name != "nt":  # chmod modes are not enforced on Windows
         assert stat.S_IMODE(target.stat().st_mode) == 0o755
     assert sorted(p.name for p in tmp_path.iterdir()) == [target.name]
-    args = run.call_args.args[0]
+    args = _FakeDeltaTool.instances[-1].argv
     assert _norm_argv(args)[0] == "/tmp/appimageupdatetool.AppImage"
     assert "--overwrite" not in args
     assert args[1] == "--update-info"
@@ -282,21 +349,14 @@ def test_update_appimage_delta_success(tmp_path):
     assert args[-1] == str(target)
 
 
-def test_update_appimage_delta_checksum_mismatch_falls_back(tmp_path):
+def test_update_appimage_delta_checksum_mismatch_falls_back(tmp_path, monkeypatch):
     target = tmp_path / "Immich-Go-GUI-1.1.0-x86_64.AppImage"
     target.write_bytes(b"old")
     target.chmod(0o755)
     release = _release([_asset(APPIMAGE_NAME)])
-
-    def _fake_download(url, dest, **kwargs):
-        Path(dest).write_bytes(b"fallback-bytes")
-        return True
-
+    _use_fake_delta_tool(monkeypatch, staged_bytes=b"tampered")
     with (
-        patch(
-            "core.appimage_update.get_appimage_info",
-            return_value=MagicMock(path=target, appdir=None, method="env"),
-        ),
+        _appimage_info_patch(target),
         patch("core.appimage_update.appimage_update_capable", return_value=True),
         patch(
             "core.appimage_update.read_appimage_update_info",
@@ -307,13 +367,12 @@ def test_update_appimage_delta_checksum_mismatch_falls_back(tmp_path):
             return_value=Path("/tmp/appimageupdatetool.AppImage"),
         ),
         patch(
-            "core.appimage_update.subprocess.run",
-            side_effect=_fake_delta_tool(b"tampered"),
-        ),
-        patch(
             "core.appimage_update.fetch_linux_checksum_manifest",
         ) as manifest,
-        patch("core.appimage_update.download_file", side_effect=_fake_download),
+        patch(
+            "core.appimage_update.download_file",
+            side_effect=_fake_download_bytes(b"fallback-bytes"),
+        ),
     ):
         # First fetch (delta commit) expects the good bytes, so the tampered
         # staged file fails real verification; fallback expects its bytes.
@@ -324,23 +383,17 @@ def test_update_appimage_delta_checksum_mismatch_falls_back(tmp_path):
         result = update_appimage(release, environ={})
     assert result.ok is True
     assert target.read_bytes() == b"fallback-bytes"
+    assert sorted(p.name for p in tmp_path.iterdir()) == [target.name]
 
 
-def test_update_appimage_delta_failure_falls_back(tmp_path):
+def test_update_appimage_delta_failure_falls_back(tmp_path, monkeypatch):
     target = tmp_path / "app.AppImage"
     target.write_bytes(b"old")
     target.chmod(0o755)
     release = _release([_asset(APPIMAGE_NAME)])
-
-    def _fake_download(url, dest, **kwargs):
-        Path(dest).write_bytes(b"new-bytes")
-        return True
-
+    _use_fake_delta_tool(monkeypatch, staged_bytes=b"new-bytes")
     with (
-        patch(
-            "core.appimage_update.get_appimage_info",
-            return_value=MagicMock(path=target, appdir=None, method="env"),
-        ),
+        _appimage_info_patch(target),
         patch("core.appimage_update.appimage_update_capable", return_value=True),
         patch(
             "core.appimage_update.read_appimage_update_info",
@@ -349,14 +402,17 @@ def test_update_appimage_delta_failure_falls_back(tmp_path):
         patch("core.appimage_update._ensure_updatetool", return_value=None),
         patch(
             "core.appimage_update.fetch_linux_checksum_manifest",
-            return_value={APPIMAGE_NAME: "e" * 64},
+            return_value={APPIMAGE_NAME: hashlib.sha256(b"new-bytes").hexdigest()},
         ),
-        patch("core.appimage_update.download_file", side_effect=_fake_download),
-        patch("core.appimage_update.verify_sha256_file", return_value=True),
+        patch(
+            "core.appimage_update.download_file",
+            side_effect=_fake_download_bytes(b"new-bytes"),
+        ),
     ):
         result = update_appimage(release, environ={})
     assert result.ok is True
     assert result.relaunch_command == [str(target)]
+    assert _FakeDeltaTool.instances == []
 
 
 def test_update_appimage_cancel_before_replace(tmp_path):
@@ -366,8 +422,11 @@ def test_update_appimage_cancel_before_replace(tmp_path):
     target.chmod(0o755)
     release = _release([_asset(APPIMAGE_NAME)])
 
-    def _fake_download(url, dest, **kwargs):
-        Path(dest).write_bytes(b"new-bytes")
+    def _fake_download(url, dest=None, **kwargs):
+        if kwargs.get("file_obj") is not None:
+            kwargs["file_obj"].write(b"new-bytes")
+        else:
+            Path(dest).write_bytes(b"new-bytes")
         return True
 
     with (
@@ -405,9 +464,19 @@ def test_update_appimage_full_download_stages_beside_target(tmp_path):
     release = _release([_asset(APPIMAGE_NAME)])
     seen = {}
 
-    def _fake_download(url, dest, **kwargs):
-        seen["dest"] = Path(dest)
-        Path(dest).write_bytes(b"new-bytes")
+    def _fake_download(url, dest=None, **kwargs):
+        if kwargs.get("file_obj") is not None:
+            wf = kwargs["file_obj"]
+            # fd-held staging: name is the raw fd; resolve via /proc on Linux.
+            seen["dest"] = (
+                Path(os.readlink(f"/proc/self/fd/{wf.fileno()}"))
+                if os.name != "nt"
+                else Path(wf.name)
+            )
+            wf.write(b"new-bytes")
+        else:
+            seen["dest"] = Path(dest)
+            Path(dest).write_bytes(b"new-bytes")
         return True
 
     with (
@@ -466,9 +535,200 @@ def test_fresh_update_dir_is_private_and_exclusive(tmp_path, monkeypatch):
     assert first != second
     assert first != preexisting
     assert first.is_dir() and second.is_dir()
+    assert first.parent == tmp_path
+    assert second.parent == tmp_path
+    assert not (tmp_path / "immich-go-gui-update" / "1.2.0" / first.name).exists()
     if os.name != "nt":  # mkdtemp mode bits are not enforced on Windows
         assert stat.S_IMODE(first.stat().st_mode) == 0o700
-    assert first.parent == tmp_path / "immich-go-gui-update"
+    first.rmdir()
+    second.rmdir()
+
+
+def test_remove_tree_does_not_follow_symlinked_root(tmp_path):
+    real = tmp_path / "real"
+    real.mkdir()
+    (real / "keep.txt").write_text("keep")
+    link = tmp_path / "link"
+    link.symlink_to(real, target_is_directory=True)
+    _remove_tree(link)
+    assert not link.exists() and not link.is_symlink()
+    assert (real / "keep.txt").read_text() == "keep"
+
+
+def test_update_appimage_missing_appimage_asset_skips_delta(tmp_path, monkeypatch):
+    target = tmp_path / "Immich-Go-GUI-1.1.0-x86_64.AppImage"
+    target.write_bytes(b"old")
+    target.chmod(0o755)
+    release = _release([])
+    with (
+        _appimage_info_patch(target),
+        patch("core.appimage_update.appimage_update_capable", return_value=True),
+        patch(
+            "core.appimage_update.read_appimage_update_info",
+            return_value="gh-releases-zsync|shitan198u|immich-go-gui|latest|Immich-Go-GUI-*-x86_64.AppImage.zsync",
+        ),
+        patch("core.appimage_update._ensure_updatetool") as ensure,
+        patch("core.appimage_update.subprocess.Popen") as popen,
+    ):
+        result = update_appimage(release, environ={})
+    assert result.ok is False
+    assert "No AppImage asset" in result.message
+    ensure.assert_not_called()
+    popen.assert_not_called()
+    assert target.read_bytes() == b"old"
+
+
+def test_update_appimage_delta_ignores_preexisting_expected_name(tmp_path, monkeypatch):
+    target = tmp_path / "Immich-Go-GUI-1.1.0-x86_64.AppImage"
+    target.write_bytes(b"old")
+    target.chmod(0o755)
+    preexisting = tmp_path / APPIMAGE_NAME
+    preexisting.write_bytes(b"pre-existing")
+    old_ns = target.stat().st_mtime_ns - 10**9
+    os.utime(preexisting, ns=(old_ns, old_ns))
+    release = _release([_asset(APPIMAGE_NAME)])
+    _use_fake_delta_tool(monkeypatch, staged_bytes=b"")
+    with (
+        _appimage_info_patch(target),
+        patch("core.appimage_update.appimage_update_capable", return_value=True),
+        patch(
+            "core.appimage_update.read_appimage_update_info",
+            return_value="gh-releases-zsync|shitan198u|immich-go-gui|latest|Immich-Go-GUI-*-x86_64.AppImage.zsync",
+        ),
+        patch(
+            "core.appimage_update._ensure_updatetool",
+            return_value=Path("/tmp/appimageupdatetool.AppImage"),
+        ),
+        patch(
+            "core.appimage_update.fetch_linux_checksum_manifest",
+            return_value={APPIMAGE_NAME: hashlib.sha256(b"fallback-bytes").hexdigest()},
+        ),
+        patch(
+            "core.appimage_update.download_file",
+            side_effect=_fake_download_bytes(b"fallback-bytes"),
+        ),
+    ):
+        result = update_appimage(release, environ={})
+    assert result.ok is True
+    assert target.read_bytes() == b"fallback-bytes"
+    assert preexisting.read_bytes() == b"pre-existing"
+    assert preexisting.stat().st_mtime_ns == old_ns
+
+
+def test_update_appimage_delta_cancel_terminates_tool(tmp_path, monkeypatch):
+    target = tmp_path / "Immich-Go-GUI-1.1.0-x86_64.AppImage"
+    target.write_bytes(b"old")
+    target.chmod(0o755)
+    release = _release([_asset(APPIMAGE_NAME)])
+    _use_fake_delta_tool(monkeypatch, returncode=None)
+    monkeypatch.setattr("core.appimage_update._DELTA_POLL_INTERVAL", 0.01)
+    monkeypatch.setattr("core.appimage_update.APPIMAGEUPDATETOOL_TIMEOUT", 5)
+    with (
+        _appimage_info_patch(target),
+        patch("core.appimage_update.appimage_update_capable", return_value=True),
+        patch(
+            "core.appimage_update.read_appimage_update_info",
+            return_value="gh-releases-zsync|shitan198u|immich-go-gui|latest|Immich-Go-GUI-*-x86_64.AppImage.zsync",
+        ),
+        patch(
+            "core.appimage_update._ensure_updatetool",
+            return_value=Path("/tmp/appimageupdatetool.AppImage"),
+        ),
+        patch("core.appimage_update.fetch_linux_checksum_manifest") as manifest,
+        patch("core.appimage_update.download_file") as dl,
+    ):
+        # Pre-run check passes; cancel arrives during the poll loop.
+        calls = {"n": 0}
+
+        def _cancel():
+            calls["n"] += 1
+            return calls["n"] > 1
+
+        result = update_appimage(release, environ={}, cancel_check=_cancel)
+    assert result.ok is False
+    assert _FakeDeltaTool.instances[-1].terminated is True
+    assert target.read_bytes() == b"old"
+    assert sorted(p.name for p in tmp_path.iterdir()) == [target.name]
+    manifest.assert_not_called()
+    dl.assert_not_called()
+
+
+def test_update_appimage_delta_timeout_kills_tool(tmp_path, monkeypatch):
+    target = tmp_path / "Immich-Go-GUI-1.1.0-x86_64.AppImage"
+    target.write_bytes(b"old")
+    target.chmod(0o755)
+    release = _release([_asset(APPIMAGE_NAME)])
+    _use_fake_delta_tool(monkeypatch, returncode=None)
+    monkeypatch.setattr("core.appimage_update._DELTA_POLL_INTERVAL", 0.01)
+    monkeypatch.setattr("core.appimage_update.APPIMAGEUPDATETOOL_TIMEOUT", 0.05)
+    with (
+        _appimage_info_patch(target),
+        patch("core.appimage_update.appimage_update_capable", return_value=True),
+        patch(
+            "core.appimage_update.read_appimage_update_info",
+            return_value="gh-releases-zsync|shitan198u|immich-go-gui|latest|Immich-Go-GUI-*-x86_64.AppImage.zsync",
+        ),
+        patch(
+            "core.appimage_update._ensure_updatetool",
+            return_value=Path("/tmp/appimageupdatetool.AppImage"),
+        ),
+    ):
+        result = update_appimage(release, environ={})
+    assert result.ok is False
+    assert _FakeDeltaTool.instances[-1].killed is True
+    assert target.read_bytes() == b"old"
+
+
+def test_update_appimage_delta_cancel_before_manifest_in_fallback(
+    tmp_path, monkeypatch
+):
+    target = tmp_path / "app.AppImage"
+    target.write_bytes(b"old")
+    target.chmod(0o755)
+    release = _release([_asset(APPIMAGE_NAME)])
+    with (
+        _appimage_info_patch(target),
+        patch("core.appimage_update.appimage_update_capable", return_value=True),
+        patch("core.appimage_update.read_appimage_update_info", return_value=None),
+        patch("core.appimage_update.fetch_linux_checksum_manifest") as manifest,
+    ):
+        result = update_appimage(release, environ={}, cancel_check=lambda: True)
+    assert result.ok is False
+    manifest.assert_not_called()
+    assert target.read_bytes() == b"old"
+
+
+def test_ensure_updatetool_download_failure(tmp_path):
+    with patch("core.appimage_update.download_file", return_value=False):
+        result = _ensure_updatetool(
+            tmp_path,
+            progress_cb=None,
+            cancel_check=None,
+            tool_url="https://example.invalid/tool",
+            tool_sha256="0" * 64,
+        )
+    assert result is None
+    assert not (tmp_path / "appimageupdatetool-x86_64.AppImage").exists()
+
+
+def test_ensure_updatetool_checksum_mismatch_discards(tmp_path):
+    def _write_tool(url, dest, **kwargs):
+        Path(dest).write_bytes(b"bad-tool")
+        return True
+
+    with (
+        patch("core.appimage_update.download_file", side_effect=_write_tool),
+        patch("core.appimage_update.verify_sha256_file", return_value=False),
+    ):
+        result = _ensure_updatetool(
+            tmp_path,
+            progress_cb=None,
+            cancel_check=None,
+            tool_url="https://example.invalid/tool",
+            tool_sha256="0" * 64,
+        )
+    assert result is None
+    assert not (tmp_path / "appimageupdatetool-x86_64.AppImage").exists()
 
 
 def test_appimage_zsync_update_info_targets_latest_release():

@@ -433,14 +433,19 @@ class PersistenceMixin:
         if restored_api and hasattr(self, "update_status"):
             self.update_status()
 
-    def _save_pending_configuration(self, show_popup: bool = False) -> None:
-        """Persist whichever configuration tracks are dirty."""
+    def _save_pending_configuration(self, show_popup: bool = False) -> bool:
+        """Persist whichever configuration tracks are dirty.
+
+        Returns True only when no track remains dirty afterwards, so a
+        caller that is about to close must re-check the result.
+        """
         if self.has_unsaved_server_details():
             self.save_server_details(show_popup=show_popup)
             if self.has_unsaved_server_details():
-                return  # server-details save failed; avoid a redundant error dialog
+                return False
         if self.has_unsaved_changes():
             self.save_configuration(show_popup=show_popup)
+        return not (self.has_unsaved_changes() or self.has_unsaved_server_details())
 
     def _save_from_menu(self) -> None:
         """File → Save Configuration: persist server details when dirty, then app settings."""

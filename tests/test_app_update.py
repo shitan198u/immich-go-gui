@@ -357,7 +357,9 @@ def test_handle_appimage_update_result_clears_active_flag(qapp, monkeypatch):
     assert host._appimage_update_progress is None
 
 
-def test_relaunch_and_quit_rejected_close_keeps_pending(qapp, monkeypatch):
+def test_relaunch_and_quit_close_rejected_keeps_pending_for_deferred_close(
+    qapp, monkeypatch
+):
     host = _UpdateHost()
     host.close = MagicMock(return_value=False)
     popen = MagicMock()
@@ -367,6 +369,24 @@ def test_relaunch_and_quit_rejected_close_keeps_pending(qapp, monkeypatch):
     host.close.assert_called_once()
     assert host._pending_restart_command == ["/tmp/new.AppImage"]
     assert host._restart_intent is False
+
+
+def test_launch_pending_restart_popen_failure_reports_and_quits(qapp, monkeypatch):
+    host = _UpdateHost()
+    host._pending_restart_command = ["/tmp/new.AppImage"]
+    monkeypatch.setattr(
+        "gui.mixins.app_update.subprocess.Popen",
+        MagicMock(side_effect=OSError("boom")),
+    )
+    critical = MagicMock()
+    monkeypatch.setattr("gui.mixins.app_update.QMessageBox.critical", critical)
+    app = MagicMock()
+    monkeypatch.setattr("PySide6.QtWidgets.QApplication.instance", lambda: app)
+    host._launch_pending_restart()
+    critical.assert_called_once()
+    assert "Update Restart Failed" in critical.call_args.args[1]
+    app.quit.assert_called_once()
+    assert host._pending_restart_command is None
 
 
 def test_relaunch_and_quit_launches_only_after_close_accepted(qapp, monkeypatch):

@@ -426,6 +426,36 @@ runs:
         ./appimagetool --appimage-extract-and-run AppDir "Immich-Go-GUI-$BUILD_VERSION-x86_64.AppImage" \
           -u "gh-releases-zsync|shitan198u|immich-go-gui|latest|Immich-Go-GUI-*-x86_64.AppImage.zsync"
         test -s "Immich-Go-GUI-$BUILD_VERSION-x86_64.AppImage.zsync" || { echo "::error::appimagetool did not emit a .zsync file"; exit 1; }
+        # Fail closed if the embedded .upd_info does not match what the
+        # updater expects for the latest-release discovery.
+        uv run python -c "
+        import os
+        from pathlib import Path
+
+        from core.appimage_detect import read_appimage_update_info
+        from core.app_update import appimage_zsync_update_info
+
+        name = f'Immich-Go-GUI-{os.environ[\"BUILD_VERSION\"]}-x86_64.AppImage'
+        actual = read_appimage_update_info(Path(name))
+        expected = appimage_zsync_update_info()
+        assert actual == expected, f'.upd_info mismatch: {actual!r} != {expected!r}'
+        print(f'.upd_info OK: {actual}')
+        "
+        # The .zsync header must name the AppImage the updater looks for.
+        python3 -c "
+        import os
+        import re
+        import sys
+
+        name = f'Immich-Go-GUI-{os.environ[\"BUILD_VERSION\"]}-x86_64.AppImage'
+        header = open(f'{name}.zsync', 'rb').read(8192).decode('utf-8', 'replace')
+        match = re.search(r'(?m)^filename\s+(\S+)', header)
+        if match is None:
+            print(f'::error::no filename line in .zsync header:\n{header}', file=sys.stderr)
+            sys.exit(1)
+        assert match.group(1) == name, f'.zsync filename {match.group(1)!r} != {name!r}'
+        print(f'.zsync filename OK: {match.group(1)}')
+        "
 
     - name: Build Linux Flatpak
       if: inputs.os-name == 'linux'

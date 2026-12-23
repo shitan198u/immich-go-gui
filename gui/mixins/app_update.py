@@ -271,7 +271,8 @@ class AppUpdateMixin:
         actually close, not hide). A rejected close caused by a deferred
         run cancellation keeps the command pending; it is launched from
         ``_on_manual_run_finished`` once shutdown completes, and cleared
-        if the user cancels shutdown instead.
+        if the user declines the close (Don't Quit, Keep in Tray, or a
+        failed save).
         """
         self._pending_restart_command = list(relaunch_command)
         self._restart_intent = True
@@ -288,17 +289,26 @@ class AppUpdateMixin:
         self._pending_restart_command = None
         if not command:
             return
-        subprocess.Popen(
-            command,
-            start_new_session=True,
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
-        )
-        from PySide6.QtWidgets import QApplication
+        try:
+            subprocess.Popen(
+                command,
+                start_new_session=True,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+            )
+        except OSError as exc:
+            QMessageBox.critical(
+                self,
+                "Update Restart Failed",
+                f"The updated AppImage could not be launched ({exc}).\n\n"
+                "Start the updated AppImage manually from its folder.",
+            )
+        finally:
+            from PySide6.QtWidgets import QApplication
 
-        app = QApplication.instance()
-        if app is not None:
-            app.quit()
+            app = QApplication.instance()
+            if app is not None:
+                app.quit()
 
     def app_update_status_state(self) -> str:
         if not hasattr(self, "lbl_app_update_status"):

@@ -131,6 +131,102 @@ def test_close_event_prompts_on_active_manual_run(gui, monkeypatch) -> None:
     assert cancelled_calls == [True]
 
 
+def test_close_event_declined_restart_clears_pending(gui, monkeypatch) -> None:
+    monkeypatch.setattr(gui, "has_active_manual_run", lambda: True)
+    monkeypatch.setattr(gui, "_cancel_active_manual_run", lambda: True)
+    monkeypatch.setattr(gui, "has_unsaved_changes", lambda: False)
+    monkeypatch.setattr(gui, "has_unsaved_server_details", lambda: False)
+    monkeypatch.setattr(gui.tray_manager, "tray_available", True)
+    monkeypatch.setattr(gui, "_pending_restart_command", ["/tmp/new.AppImage"])
+
+    def fake_exec_stay(box):
+        for btn in box.buttons():
+            if "Don't Quit" in btn.text():
+                box._clicked = btn
+        return 0
+
+    monkeypatch.setattr(QMessageBox, "exec", fake_exec_stay)
+    monkeypatch.setattr(
+        QMessageBox, "clickedButton", lambda box: getattr(box, "_clicked", None)
+    )
+    ev1 = QCloseEvent()
+    gui.closeEvent(ev1)
+    assert not ev1.isAccepted()
+    assert gui._pending_restart_command is None
+
+    monkeypatch.setattr(gui, "_pending_restart_command", ["/tmp/new.AppImage"])
+
+    def fake_exec_tray(box):
+        for btn in box.buttons():
+            if "Keep in Tray" in btn.text():
+                box._clicked = btn
+        return 0
+
+    monkeypatch.setattr(QMessageBox, "exec", fake_exec_tray)
+    ev2 = QCloseEvent()
+    gui.closeEvent(ev2)
+    assert not ev2.isAccepted()
+    assert gui._pending_restart_command is None
+
+
+def test_close_event_deferred_cancel_preserves_pending_restart(
+    gui, monkeypatch
+) -> None:
+    monkeypatch.setattr(gui, "has_active_manual_run", lambda: True)
+    monkeypatch.setattr(gui, "_cancel_active_manual_run", lambda: False)
+    monkeypatch.setattr(gui, "has_unsaved_changes", lambda: False)
+    monkeypatch.setattr(gui, "has_unsaved_server_details", lambda: False)
+    monkeypatch.setattr(gui.tray_manager, "tray_available", True)
+    monkeypatch.setattr(gui, "_pending_restart_command", ["/tmp/new.AppImage"])
+    monkeypatch.setattr(gui, "_pending_close_after_cancel", False)
+    monkeypatch.setattr(gui, "_quit_on_deferred_close", False)
+
+    # "Cancel Run & Quit", then "Wait & Close When Saved" on the pending box.
+    def fake_exec(box):
+        for btn in box.buttons():
+            if "Cancel Run" in btn.text() or "Wait" in btn.text():
+                box._clicked = btn
+        return 0
+
+    monkeypatch.setattr(QMessageBox, "exec", fake_exec)
+    monkeypatch.setattr(
+        QMessageBox, "clickedButton", lambda box: getattr(box, "_clicked", None)
+    )
+    event = QCloseEvent()
+    gui.closeEvent(event)
+    assert not event.isAccepted()
+    assert gui._pending_close_after_cancel is True
+    assert gui._pending_restart_command == ["/tmp/new.AppImage"]
+
+    # Simulate the earlier decline: no pending restart remains, so the
+    # deferred finish must not launch anything.
+    monkeypatch.setattr(gui, "_pending_restart_command", None)
+    monkeypatch.setattr(gui, "_pending_close_after_cancel", True)
+    monkeypatch.setattr(gui, "close", lambda: True)
+    sentinel = []
+    monkeypatch.setattr(
+        gui, "_launch_pending_restart", lambda: sentinel.append("launched")
+    )
+    monkeypatch.setattr(gui, "_set_runs_nav_live", lambda *_: None)
+    monkeypatch.setattr(gui, "update_status", lambda: None)
+    rec = RunRecord(
+        run_id="deferred_1",
+        profile_name=gui.app_config.profile_name,
+        tab_key="upload-folder",
+        dry_run=True,
+        status=RunStatus.SUCCEEDED,
+        display_command="immich-go upload from-folder --dry-run /photos",
+        started_at="2026-01-01T12:00:00+00:00",
+        finished_at="2026-01-01T12:00:05+00:00",
+        duration_seconds=5.0,
+        exit_code=0,
+        log_path="",
+    )
+    gui._on_manual_run_finished(rec)
+    assert sentinel == []
+    assert gui._pending_close_after_cancel is False
+
+
 def test_execution_launches_in_runs_page_and_resets_on_finish(
     gui, tmp_path, qapp, monkeypatch
 ) -> None:

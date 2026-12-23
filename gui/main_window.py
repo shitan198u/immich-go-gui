@@ -444,6 +444,7 @@ class ImmichGoGUI(
             if btn_tray is not None and clicked == btn_tray:
                 self._pending_close_after_cancel = False
                 self._quit_on_deferred_close = False
+                self._pending_restart_command = None
                 self.hide()
                 tray.notify(
                     "Immich-Go GUI",
@@ -455,6 +456,7 @@ class ImmichGoGUI(
             if clicked != btn_cancel_quit:
                 self._pending_close_after_cancel = False
                 self._quit_on_deferred_close = False
+                self._pending_restart_command = None
                 event.ignore()
                 return
             cancel_manual_on_close = True
@@ -463,6 +465,7 @@ class ImmichGoGUI(
             and not getattr(self, "_restart_intent", False)
             and self.tray_manager.handle_close(event)
         ):
+            self._pending_restart_command = None
             return
 
         reply = self._prompt_save_pending_configuration("closing")
@@ -473,7 +476,12 @@ class ImmichGoGUI(
             event.ignore()
             return
         if reply == QMessageBox.StandardButton.Save:
-            self._save_pending_configuration(show_popup=False)
+            if not self._save_pending_configuration(show_popup=False):
+                self._pending_restart_command = None
+                self._pending_close_after_cancel = False
+                self._quit_on_deferred_close = False
+                event.ignore()
+                return
 
         if cancel_manual_on_close:
             self._pending_close_after_cancel = False
