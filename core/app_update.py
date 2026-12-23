@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import logging
 import re
@@ -248,16 +249,16 @@ def download_file(
             import requests as req
 
             globals()["requests"] = req
-        if file_obj is not None:
-            sink = file_obj
-        else:
-            assert dest is not None
-            sink = open(dest, "wb")  # noqa: SIM115 - ownership handled below
-        try:
-            with req.get(url, stream=True, timeout=timeout) as res:
-                res.raise_for_status()
-                total = int(res.headers.get("content-length", 0) or 0)
-                downloaded = 0
+        with req.get(url, stream=True, timeout=timeout) as res:
+            res.raise_for_status()
+            total = int(res.headers.get("content-length", 0) or 0)
+            downloaded = 0
+            with contextlib.ExitStack() as stack:
+                if file_obj is not None:
+                    sink = file_obj
+                else:
+                    assert dest is not None
+                    sink = stack.enter_context(dest.open("wb"))
                 for chunk in res.iter_content(chunk_size=1024 * 1024):
                     if cancel_check and cancel_check():
                         return False
@@ -267,9 +268,6 @@ def download_file(
                     sink.write(chunk)
                     if total > 0 and progress_cb:
                         progress_cb(min(100, int(downloaded * 100 / total)))
-        finally:
-            if file_obj is None:
-                sink.close()
         return True
     except Exception as exc:
         _log.warning("Download of %s failed: %s", url, exc)

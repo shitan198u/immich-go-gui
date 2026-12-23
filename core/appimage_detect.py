@@ -162,6 +162,13 @@ def appimage_update_capable(
         return False
 
 
+def _range_in_bounds(offset: int, size: int, file_size: int) -> bool:
+    """True when ``[offset, offset + size)`` fits inside ``file_size``."""
+    return (
+        offset >= 0 and size >= 0 and offset <= file_size and size <= file_size - offset
+    )
+
+
 def _elf_section_headers(f) -> tuple[list[_SectionHeader], int]:
     """Parse ELF64/32 section headers; return ``(headers, shstrndx)``.
 
@@ -169,6 +176,8 @@ def _elf_section_headers(f) -> tuple[list[_SectionHeader], int]:
     resolved from ``SHN_XINDEX`` when needed). Returns ``([], -1)`` when
     the file is not a parseable ELF image.
     """
+    f.seek(0, 2)
+    file_size = f.tell()
     f.seek(0)
     ident = f.read(16)
     if len(ident) < 16 or ident[:4] != _ELF_MAGIC or ident[5] != 1:
@@ -202,7 +211,11 @@ def _elf_section_headers(f) -> tuple[list[_SectionHeader], int]:
         size_off, link_off = 20, 24
     else:
         return [], -1
-    if shoff == 0 or shentsize == 0:
+    if (
+        shoff == 0
+        or shentsize == 0
+        or not _range_in_bounds(shoff, shentsize, file_size)
+    ):
         return [], -1
     if shnum == _SHN_UNDEF:
         # Real count is stored in sh_size of section header 0.
@@ -221,9 +234,14 @@ def _elf_section_headers(f) -> tuple[list[_SectionHeader], int]:
         if len(first) < shentsize:
             return [], -1
         shstrndx = struct.unpack("<I", first[link_off : link_off + 4])[0]
+    # Check count with integer division so a crafted 64-bit shnum cannot
+    # overflow or trigger a giant allocation before EOF is detected.
+    if shnum == 0 or shnum > (file_size - shoff) // shentsize:
+        return [], -1
+    table_size = shnum * shentsize
     f.seek(shoff)
-    raw_table = f.read(shnum * shentsize)
-    if len(raw_table) < shnum * shentsize:
+    raw_table = f.read(table_size)
+    if len(raw_table) < table_size:
         return [], -1
     headers: list[_SectionHeader] = []
     for index in range(shnum):
@@ -242,7 +260,7 @@ def _elf_section_headers(f) -> tuple[list[_SectionHeader], int]:
 
 
 def _find_upd_info_section(
-    f, headers: list[_SectionHeader], shstrndx: int
+    f, headers: list[_SectionHeader], shstrndx: int, file_size: int | None = None
 ) -> _SectionHeader | None:
     """Locate the ``.upd_info`` section via the ELF section-name table."""
     if not headers or headers[0].sh_type != 0:
@@ -251,6 +269,11 @@ def _find_upd_info_section(
         return None
     strtab_header = headers[shstrndx]
     if strtab_header.sh_type != _SHT_STRTAB:
+        return None
+    if file_size is None:
+        f.seek(0, 2)
+        file_size = f.tell()
+    if not _range_in_bounds(strtab_header.offset, strtab_header.size, file_size):
         return None
     f.seek(strtab_header.offset)
     strtab = f.read(strtab_header.size)
@@ -283,9 +306,13 @@ def read_appimage_update_info(path: Path) -> str | None:
     """
     try:
         with open(path, "rb") as f:
+            f.seek(0, 2)
+            file_size = f.tell()
             headers, shstrndx = _elf_section_headers(f)
-            section = _find_upd_info_section(f, headers, shstrndx)
+            section = _find_upd_info_section(f, headers, shstrndx, file_size)
             if section is None:
+                return None
+            if not _range_in_bounds(section.offset, section.size, file_size):
                 return None
             f.seek(section.offset)
             raw = f.read(section.size)

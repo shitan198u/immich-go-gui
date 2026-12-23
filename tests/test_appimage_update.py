@@ -1173,6 +1173,17 @@ def test_update_appimage_failed_full_download_cleans_staging(tmp_path, failure):
         replace.assert_called_once()
 
 
+def test_download_file_does_not_create_dest_on_http_error(tmp_path):
+    dest = tmp_path / "download.part"
+    with patch("core.app_update.requests.get") as get:
+        response = get.return_value.__enter__.return_value
+        response.raise_for_status.side_effect = ConnectionError("404 Not Found")
+
+        assert not download_file("https://example.invalid/missing", dest)
+
+    assert not dest.exists()
+
+
 def test_update_appimage_delta_cancel_after_exit_blocks_commit(tmp_path, monkeypatch):
     """A cancel that lands only after the tool has exited must still veto.
 

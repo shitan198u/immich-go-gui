@@ -280,3 +280,30 @@ def test_read_appimage_update_info_truncated_never_raises(tmp_path):
     for n in range(len(raw)):
         path.write_bytes(raw[:n])
         assert read_appimage_update_info(path) is None
+
+
+@pytest.mark.parametrize("field", ["extended-shnum", "strtab-size", "upd-info-size"])
+def test_read_appimage_update_info_rejects_oversized_elf_ranges(tmp_path, field):
+    """Out-of-bounds ELF sizes must return None without allocating."""
+    import struct
+
+    path = _make_minimal_appimage(
+        tmp_path / "huge.AppImage",
+        "zsync|https://example.invalid/app.AppImage.zsync",
+    )
+    data = bytearray(path.read_bytes())
+    shoff = struct.unpack_from("<Q", data, 0x28)[0]
+    huge = 1 << 60
+    if field == "extended-shnum":
+        # e_shnum = SHN_UNDEF (0) with huge section-0 sh_size.
+        struct.pack_into("<H", data, 0x3C, 0)
+        struct.pack_into("<Q", data, shoff + 32, huge)
+    elif field == "strtab-size":
+        shstrndx = struct.unpack_from("<H", data, 0x3E)[0]
+        struct.pack_into("<Q", data, shoff + shstrndx * 64 + 32, huge)
+    else:
+        # Section 1 is .upd_info in _make_minimal_appimage.
+        struct.pack_into("<Q", data, shoff + 64 + 32, huge)
+    path.write_bytes(bytes(data))
+
+    assert read_appimage_update_info(path) is None
