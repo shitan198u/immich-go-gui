@@ -442,19 +442,21 @@ runs:
         print(f'.upd_info OK: {actual}')
         "
         # The .zsync header must name the AppImage the updater looks for.
-        python3 -c "
+        # Heredoc (quoted delimiter) so bash never touches the Python.
+        python3 <<'PYEOF'
         import os
         import re
         import sys
-        name = f'Immich-Go-GUI-{os.environ["BUILD_VERSION"]}-x86_64.AppImage'
-        header = open(f'{name}.zsync', 'rb').read(8192).decode('utf-8', 'replace')
-        match = re.search(r'(?im)^filename:\s*(\S+)', header)
+
+        name = f"Immich-Go-GUI-{os.environ['BUILD_VERSION']}-x86_64.AppImage"
+        header = open(f"{name}.zsync", "rb").read(8192).decode("utf-8", "replace")
+        match = re.search(r"(?im)^filename:\s*(\S+)", header)
         if match is None:
-            print(f'::error::no filename line in .zsync header:\n{header}', file=sys.stderr)
+            print(f"::error::no filename line in .zsync header:\n{header}", file=sys.stderr)
             sys.exit(1)
-        assert match.group(1) == name, f'.zsync filename {match.group(1)!r} != {name!r}'
-        print(f'.zsync filename OK: {match.group(1)}')
-        "
+        assert match.group(1) == name, f".zsync filename {match.group(1)!r} != {name!r}"
+        print(f".zsync filename OK: {match.group(1)}")
+        PYEOF
 
     - name: Build Linux Flatpak
       if: inputs.os-name == 'linux'
