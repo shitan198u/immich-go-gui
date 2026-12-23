@@ -131,7 +131,7 @@ flatpak override --user --filesystem=/mnt/your-drive:ro io.github.shitan198u.imm
 flatpak override --user --filesystem=/mnt/your-drive io.github.shitan198u.immich-go-gui
 ```
 
-Inside Flatpak, the sandbox has no `nmcli` or `iwconfig`, so the Monitor's **Only specific Wi-Fi** policy cannot read the SSID and uploads stay paused. Process-list activity detection also only sees processes inside the sandbox, not host applications.
+Inside Flatpak, the sandbox has no `nmcli` or `iwconfig`, so the Monitor's **Only specific Wi-Fi** policy cannot read the SSID. The periodic network check (every 60 seconds) then reports the SSID as unknown and pauses uploads, but this is not continuous: a scheduled run can start before the first check, and starting a run (including **Run Now**) clears the pause until the next network check. Process-list activity detection also only sees processes inside the sandbox, not host applications.
 
 ### Portable tarball
 

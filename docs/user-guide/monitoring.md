@@ -83,7 +83,7 @@ The GUI checks network state every 60 seconds and auto-pauses/resumes uploads ac
     Reliable metered-connection detection depends on platform APIs and is not fully implemented yet. On systems where it cannot be determined, the **No metered connections** policy may not block uploads. SSID matching and offline detection are functional.
 
 !!! note "Flatpak"
-    The Flatpak sandbox has no `nmcli` or `iwconfig`, so **Only specific Wi-Fi** cannot determine the current SSID and uploads stay paused under that policy.
+    The Flatpak sandbox has no `nmcli` or `iwconfig`, so **Only specific Wi-Fi** cannot determine the current SSID. The periodic network check (every 60 seconds) then reports the SSID as unknown and pauses uploads, but this is not continuous: a scheduled run can start before the first check, and starting a run (including **Run Now**) clears the pause until the next network check. Do not rely on this policy alone to keep a Flatpak install off an unintended network.
 
 ## Activity-Based Auto-Pause
 
