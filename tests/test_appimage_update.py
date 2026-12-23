@@ -466,18 +466,17 @@ def test_update_appimage_full_download_stages_beside_target(tmp_path):
 
     def _fake_download(url, dest=None, **kwargs):
         if kwargs.get("file_obj") is not None:
-            wf = kwargs["file_obj"]
-            # fd-held staging: name is the raw fd; resolve via /proc on Linux.
-            seen["dest"] = (
-                Path(os.readlink(f"/proc/self/fd/{wf.fileno()}"))
-                if os.name != "nt"
-                else Path(wf.name)
-            )
-            wf.write(b"new-bytes")
+            kwargs["file_obj"].write(b"new-bytes")
         else:
-            seen["dest"] = Path(dest)
             Path(dest).write_bytes(b"new-bytes")
         return True
+
+    real_os_open = os.open
+
+    def _recording_open(path, *args, **kwargs):
+        if isinstance(path, (str, os.PathLike)) and str(path).endswith(".part"):
+            seen["dest"] = Path(path)
+        return real_os_open(path, *args, **kwargs)
 
     with (
         patch(
@@ -491,6 +490,7 @@ def test_update_appimage_full_download_stages_beside_target(tmp_path):
             return_value={APPIMAGE_NAME: hashlib.sha256(b"new-bytes").hexdigest()},
         ),
         patch("core.appimage_update.download_file", side_effect=_fake_download),
+        patch("core.appimage_update.os.open", side_effect=_recording_open),
     ):
         result = update_appimage(release, environ={})
     assert result.ok is True

@@ -446,10 +446,9 @@ runs:
         import os
         import re
         import sys
-
-        name = f'Immich-Go-GUI-{os.environ[\"BUILD_VERSION\"]}-x86_64.AppImage'
+        name = f'Immich-Go-GUI-{os.environ["BUILD_VERSION"]}-x86_64.AppImage'
         header = open(f'{name}.zsync', 'rb').read(8192).decode('utf-8', 'replace')
-        match = re.search(r'(?m)^filename\s+(\S+)', header)
+        match = re.search(r'(?im)^filename:\s*(\S+)', header)
         if match is None:
             print(f'::error::no filename line in .zsync header:\n{header}', file=sys.stderr)
             sys.exit(1)

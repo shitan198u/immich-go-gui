@@ -399,6 +399,7 @@ def _full_download_update(
         _log.warning("Update staging failed: %s", exc)
         return AppImageUpdateResult(False, "Update failed: could not stage download.")
     result: AppImageUpdateResult | None = None
+    ready_to_replace = False
     try:
         with os.fdopen(fd, "wb") as wf:
             fd = -1  # ownership moved to the file object
@@ -427,12 +428,16 @@ def _full_download_update(
                 else:
                     if hasattr(os, "fchmod"):
                         os.fchmod(wf.fileno(), 0o755)
-                    os.replace(tmp, info_path)
-                    result = AppImageUpdateResult(
-                        True,
-                        f"AppImage updated to v{release.version}.",
-                        relaunch_command=[str(info_path)],
-                    )
+                    ready_to_replace = True
+        if ready_to_replace:
+            # The staging fd is closed now (with-block exited), so the
+            # rename is legal on Windows too.
+            os.replace(tmp, info_path)
+            result = AppImageUpdateResult(
+                True,
+                f"AppImage updated to v{release.version}.",
+                relaunch_command=[str(info_path)],
+            )
     except OSError as exc:
         _log.warning("Update replacement failed: %s", exc)
         result = AppImageUpdateResult(False, f"Update failed: {exc}")
