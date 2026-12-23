@@ -7,6 +7,6 @@ Icon=immich-go-gui
 Type=Application
 Terminal=false
 Categories=Utility;
-Keywords=photo;backup;immich;uploader;sync;
+Keywords=photo;backup;immich;uploader;sync;Takeout;iCloud;Archive;
 StartupNotify=true
 StartupWMClass=Immich-Go-GUI

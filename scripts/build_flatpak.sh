@@ -67,11 +67,16 @@ if desc is not None:
     )
     p2 = ET.SubElement(desc, "p")
     p2.text = (
-        "Permissions: grants network access, Wayland with fallback-x11 display "
-        "access, DRI GPU rendering, Secret Service keyring access (falling back "
-        "to secrets.toml if disabled), and read/write access to your home directory "
-        "for user files. External and NAS drives (/mnt, /media, /run/media) work "
-        "through the Browse portal dialog, or via Flatseal / "
+        "Flatpak permissions: grants network access, Wayland with fallback-x11 display "
+        "access, DRI GPU rendering, system tray access (org.kde.StatusNotifierWatcher), "
+        "desktop notifications (org.freedesktop.Notifications), Secret Service keyring "
+        "access (falling back to secrets.toml if disabled), and read/write access to "
+        "your home directory for user files. Inside Flatpak, nmcli and iwconfig are "
+        "unavailable, so the Monitor's Only specific Wi-Fi policy cannot read the "
+        "current SSID and uploads stay paused; process-list activity detection also "
+        "only sees processes inside the sandbox, not host applications. External and "
+        "NAS drives (/mnt, /media, /run/media) work through the Browse portal dialog, "
+        "or via Flatseal / "
         "`flatpak override --user --filesystem=/mnt/your-drive:ro "
         "io.github.shitan198u.immich-go-gui` for upload sources (omit `:ro` for "
         "writable Archive destinations)."
