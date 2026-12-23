@@ -90,24 +90,18 @@ def _fresh_update_dir(version: str) -> Path:
 
 
 def _remove_tree(path: Path) -> None:
-    """Best-effort removal of a fresh update dir (files + dir).
+    """Best-effort recursive removal of a fresh update directory.
 
-    Never follow a symlinked root: unlink it instead of iterating into
-    whatever it points at.
+    Uses ``lstat`` for every entry so symlinks (including a symlinked root
+    or child) are unlinked, never followed. Errors are logged and ignored.
     """
     try:
-        try:
-            st = os.lstat(path)
-        except OSError:
-            return
+        st = os.lstat(path)
         if not stat.S_ISDIR(st.st_mode):
             path.unlink(missing_ok=True)
             return
         for child in path.iterdir():
-            if child.is_symlink() or not child.is_dir():
-                child.unlink(missing_ok=True)
-            else:
-                _remove_tree(child)
+            _remove_tree(child)
         path.rmdir()
     except OSError:
         _log.debug("update dir cleanup failed for %s", path, exc_info=True)
@@ -153,26 +147,6 @@ def _delta_update_info(release: GuiReleaseInfo, asset: GuiReleaseAsset) -> str:
     return f"gh-releases-zsync|{owner}|{repo}|{release.tag}|{asset.name}.zsync"
 
 
-def _cleanup_staging(staging: Path) -> None:
-    """Best-effort removal of a delta staging directory we created.
-
-    Only real directories we made are recursed into; a symlinked root is
-    unlinked, never followed.
-    """
-    try:
-        if os.path.islink(staging):
-            staging.unlink(missing_ok=True)
-            return
-        for child in staging.iterdir():
-            if child.is_symlink() or not child.is_dir():
-                child.unlink(missing_ok=True)
-            else:
-                _cleanup_staging(child)
-        staging.rmdir()
-    except OSError:
-        _log.debug("delta staging cleanup failed for %s", staging, exc_info=True)
-
-
 def _run_delta_update(
     info_path: Path,
     tool: Path,
@@ -187,9 +161,9 @@ def _run_delta_update(
     staging directory beside it (same filesystem, so the commit
     ``os.replace`` is atomic). Every file the run creates lives in that
     directory, so cleanup never infers ownership from directory
-    differences in the AppImage's folder. On any failure the staging
-    directory is removed before returning ``(None, None)``; on success the
-    caller owns both the staged file and the staging directory.
+    differences in the AppImage's folder. On any failure or exception the
+    staging directory is removed before returning; on success the caller
+    owns both the staged file and the staging directory.
     """
     if expected_name is None:
         return None, None
@@ -198,91 +172,112 @@ def _run_delta_update(
     args = [str(tool)]
     if update_info:
         args += ["--update-info", update_info]
+    staging: Path | None = None
+    proc = None
+    readers: list[threading.Thread] = []
+    success = False
     try:
-        staging = Path(
-            tempfile.mkdtemp(prefix=f".{info_path.name}.update-", dir=info_path.parent)
-        )
-        seed = staging / info_path.name
-        shutil.copyfile(info_path, seed)
-        args.append(str(seed))
         try:
+            staging = Path(
+                tempfile.mkdtemp(
+                    prefix=f".{info_path.name}.update-", dir=info_path.parent
+                )
+            )
+            seed = staging / info_path.name
+            shutil.copyfile(info_path, seed)
+            args.append(str(seed))
+            # Binary mode: TextIOWrapper has no read1(), and the reader
+            # threads below must drain both pipes without blocking.
             proc = subprocess.Popen(
-                args, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True
+                args, stdout=subprocess.PIPE, stderr=subprocess.PIPE
             )
         except OSError as exc:
-            _log.warning("appimageupdatetool run failed: %s", exc)
+            _log.warning("appimageupdatetool staging/run failed: %s", exc)
             return None, None
-    except OSError as exc:
-        _log.warning("appimageupdatetool staging failed: %s", exc)
-        return None, None
-    # Drain both pipes concurrently: the pinned tool flushes progress every
-    # 100 ms, so a blocked pipe would stall it while the poll loop waits.
-    # stderr is retained (bounded) for the non-zero-exit log.
-    stderr_tail: list[str] = []
+        # Drain both pipes concurrently: the pinned tool flushes progress
+        # every 100 ms, so a blocked pipe would stall it while the poll
+        # loop waits. stderr is retained (bounded) for the error log.
+        stderr_tail: list[bytes] = []
 
-    def _drain(stream, capture: list[str] | None) -> None:
-        try:
-            while True:
-                chunk = stream.read1(4096)
-                if not chunk:
-                    break
-                if capture is not None:
-                    capture.append(chunk)
-                    if len(capture) > 4:
-                        del capture[0]
-        except (OSError, ValueError):
-            pass
-
-    readers = [
-        threading.Thread(target=_drain, args=(proc.stdout, None), daemon=True),
-        threading.Thread(target=_drain, args=(proc.stderr, stderr_tail), daemon=True),
-    ]
-    for reader in readers:
-        reader.start()
-    deadline = time.monotonic() + APPIMAGEUPDATETOOL_TIMEOUT
-    while True:
-        rc = proc.poll()
-        if rc is not None:
-            break
-        if cancel_check and cancel_check():
-            proc.terminate()
+        def _drain(stream, capture: list[bytes] | None) -> None:
             try:
-                proc.wait(timeout=5)
-            except subprocess.TimeoutExpired:
+                while True:
+                    chunk = stream.read1(4096)
+                    if not chunk:
+                        break
+                    if capture is not None:
+                        capture.append(chunk)
+                        if len(capture) > 4:
+                            del capture[0]
+            except (OSError, ValueError):
+                pass
+
+        readers = [
+            threading.Thread(target=_drain, args=(proc.stdout, None), daemon=True),
+            threading.Thread(
+                target=_drain, args=(proc.stderr, stderr_tail), daemon=True
+            ),
+        ]
+        for reader in readers:
+            reader.start()
+        deadline = time.monotonic() + APPIMAGEUPDATETOOL_TIMEOUT
+        while True:
+            rc = proc.poll()
+            if rc is not None:
+                break
+            if cancel_check and cancel_check():
+                proc.terminate()
+                try:
+                    proc.wait(timeout=5)
+                except subprocess.TimeoutExpired:
+                    proc.kill()
+                    proc.wait()
+                _log.warning("appimageupdatetool cancelled by user")
+                return None, None
+            if time.monotonic() >= deadline:
                 proc.kill()
                 proc.wait()
-            _log.warning("appimageupdatetool cancelled by user")
-            _cleanup_staging(staging)
+                _log.warning("appimageupdatetool timed out")
+                return None, None
+            time.sleep(_DELTA_POLL_INTERVAL)
+        for reader in readers:
+            reader.join(timeout=1)
+        if rc != 0:
+            _log.warning(
+                "appimageupdatetool exited %d: %s",
+                rc,
+                b"".join(stderr_tail).decode("utf-8", "replace").strip()[:500],
+            )
             return None, None
-        if time.monotonic() >= deadline:
-            proc.kill()
-            proc.wait()
-            _log.warning("appimageupdatetool timed out")
-            _cleanup_staging(staging)
+        if cancel_check and cancel_check():
             return None, None
-        time.sleep(_DELTA_POLL_INTERVAL)
-    for reader in readers:
-        reader.join(timeout=1)
-    if rc != 0:
-        _log.warning(
-            "appimageupdatetool exited %d: %s",
-            rc,
-            "".join(stderr_tail).strip()[:500],
-        )
-        _cleanup_staging(staging)
-        return None, None
-    if cancel_check and cancel_check():
-        _cleanup_staging(staging)
-        return None, None
-    candidate = staging / expected_name
-    try:
-        if not stat.S_ISREG(os.lstat(candidate).st_mode):
-            raise OSError("staged output is not a regular file")
-    except OSError:
-        _log.warning("appimageupdatetool produced no staged output")
-        _cleanup_staging(staging)
-        return None, None
-    return candidate, staging
+        candidate = staging / expected_name
+        try:
+            if not stat.S_ISREG(os.lstat(candidate).st_mode):
+                raise OSError("staged output is not a regular file")
+        except OSError:
+            _log.warning("appimageupdatetool produced no staged output")
+            return None, None
+        success = True
+        return candidate, staging
+    finally:
+        if proc is not None and proc.poll() is None:
+            try:
+                proc.kill()
+                proc.wait()
+            except OSError:
+                pass
+        for reader in readers:
+            reader.join(timeout=1)
+        if proc is not None:
+            for stream in (proc.stdout, proc.stderr):
+                if stream is not None:
+                    try:
+                        stream.close()
+                    except (OSError, ValueError):
+                        pass
+        if not success and staging is not None:
+            _remove_tree(staging)
 
 
 def _commit_delta(
@@ -513,7 +508,7 @@ def update_appimage(
                                 )
                         finally:
                             if staging is not None:
-                                _cleanup_staging(staging)
+                                _remove_tree(staging)
                 finally:
                     _remove_tree(update_dir)
             else:

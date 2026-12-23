@@ -152,7 +152,12 @@ class ExecutionMixin:
             # by a successor launch against stale settings.
             if self.has_unsaved_changes() or self.has_unsaved_server_details():
                 if not self._save_pending_configuration(show_popup=False):
-                    self._pending_close_after_cancel = True
+                    # Save failed (the save helper already showed the error):
+                    # abort the deferred close so stale flags cannot fire
+                    # after some later unrelated run finishes.
+                    self._pending_close_after_cancel = False
+                    self._pending_restart_command = None
+                    self._quit_on_deferred_close = False
                     return
             self._pending_close_after_cancel = False
             quit_app = bool(getattr(self, "_quit_on_deferred_close", False))

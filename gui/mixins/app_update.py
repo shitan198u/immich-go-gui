@@ -239,6 +239,10 @@ class AppUpdateMixin:
         # handler sets the cancel event and re-shows the dialog with a
         # "Cancelling…" label instead of letting cancel() hide it.
         self._appimage_update_progress = progress
+        # Keep both cancellation paths wired: the Cancel button/Escape emit
+        # ``canceled`` (and hide the dialog), while a title-bar close is
+        # intercepted below so it cannot bypass cancellation entirely.
+        progress.canceled.connect(self._on_appimage_update_cancel_requested)
         progress.closeEvent = self._on_appimage_update_progress_close
         progress.setValue(0)
         QThreadPool.globalInstance().start(

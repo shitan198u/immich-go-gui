@@ -1052,7 +1052,7 @@ def test_tray_quit_clears_pending_restart_when_deferred(gui, monkeypatch) -> Non
 def test_deferred_close_revalidates_configuration(gui, monkeypatch) -> None:
     """Edits made while finalization is pending must not be silently dropped."""
     monkeypatch.setattr(gui, "_pending_close_after_cancel", True)
-    monkeypatch.setattr(gui, "_quit_on_deferred_close", False)
+    monkeypatch.setattr(gui, "_quit_on_deferred_close", True)
     monkeypatch.setattr(gui, "_pending_restart_command", ["/tmp/new.AppImage"])
     monkeypatch.setattr(gui, "has_unsaved_changes", lambda: True)
     monkeypatch.setattr(gui, "has_unsaved_server_details", lambda: False)
@@ -1062,7 +1062,8 @@ def test_deferred_close_revalidates_configuration(gui, monkeypatch) -> None:
         "_save_pending_configuration",
         lambda show_popup=False: (saved.append(True), False)[1],
     )
-    monkeypatch.setattr(gui, "close", lambda: True)
+    close_calls = []
+    monkeypatch.setattr(gui, "close", lambda: close_calls.append(True) or True)
     launched = []
     monkeypatch.setattr(gui, "_launch_pending_restart", lambda: launched.append(True))
     rec = RunRecord(
@@ -1081,7 +1082,14 @@ def test_deferred_close_revalidates_configuration(gui, monkeypatch) -> None:
     gui._on_manual_run_finished(rec)
     assert saved == [True]
     assert launched == []
-    assert gui._pending_close_after_cancel is True
+    assert close_calls == []
+    assert gui._pending_close_after_cancel is False
+    assert gui._pending_restart_command is None
+    assert gui._quit_on_deferred_close is False
+    # The aborted close must not fire when a later unrelated run finishes.
+    gui._on_manual_run_finished(rec)
+    assert close_calls == []
+    assert launched == []
 
 
 def test_close_wait_dialog_accepts_when_run_finished_during_exec(

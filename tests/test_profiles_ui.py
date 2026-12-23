@@ -119,6 +119,32 @@ def test_profile_switch_save_discard_cancel(gui, monkeypatch):
     assert "active:office" in actions
 
 
+def test_profile_switch_save_failure_keeps_current_profile(gui, monkeypatch):
+    actions = []
+
+    monkeypatch.setattr(
+        gui,
+        "_prompt_save_pending_configuration",
+        lambda _context: QMessageBox.StandardButton.Save,
+    )
+    monkeypatch.setattr(
+        gui,
+        "_save_pending_configuration",
+        lambda show_popup=False: actions.append("saved") or False,
+    )
+    monkeypatch.setattr(
+        "gui.mixins.profiles_ui.set_active_profile_name",
+        lambda name: actions.append(f"active:{name}"),
+    )
+    monkeypatch.setattr(gui, "load_configuration", lambda: actions.append("loaded"))
+    monkeypatch.setattr(gui, "update_profiles_menu", lambda: None)
+    monkeypatch.setattr(gui, "update_window_title", lambda: None)
+    monkeypatch.setattr("gui.mixins.profiles_ui.active_profile_name", lambda: "default")
+
+    gui.switch_profile("work")
+    assert actions == ["saved"]
+
+
 def test_profile_switch_both_tracks_dirty_single_prompt(gui, monkeypatch):
     prompts = []
 

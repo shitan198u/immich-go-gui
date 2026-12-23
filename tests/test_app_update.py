@@ -423,3 +423,67 @@ def test_cancel_requested_keeps_dialog_visible(qapp):
     assert host._appimage_update_cancel.is_set()
     host._appimage_update_progress.setLabelText.assert_called_once_with("Cancelling…")
     host._appimage_update_progress.show.assert_called_once()
+
+
+def test_start_appimage_update_cancel_button_sets_cancel_event(qapp, monkeypatch):
+    from PySide6.QtWidgets import QPushButton, QWidget
+
+    class _WidgetUpdateHost(QWidget, AppUpdateMixin):
+        def __init__(self):
+            QWidget.__init__(self)
+            self.lbl_app_update_status = _StatusLabel()
+
+    host = _WidgetUpdateHost()
+    pool = MagicMock()
+    monkeypatch.setattr(
+        "gui.mixins.app_update.QThreadPool.globalInstance", lambda: pool
+    )
+    host._start_appimage_update(
+        GuiReleaseInfo(
+            tag="v1.2.0", version="1.2.0", html_url="https://example.invalid"
+        )
+    )
+    progress = host._appimage_update_progress
+    assert progress is not None
+    cancel_btn = next(
+        button
+        for button in progress.findChildren(QPushButton)
+        if button.text() == "Cancel"
+    )
+    cancel_btn.click()
+    qapp.processEvents()
+    assert host._appimage_update_cancel.is_set()
+    assert progress.labelText() == "Cancelling…"
+    assert progress.isVisible()
+    host._appimage_update_active = False
+    progress.close()
+    host.close()
+
+
+def test_start_appimage_update_close_event_requests_cancel(qapp, monkeypatch):
+    from PySide6.QtWidgets import QWidget
+
+    class _WidgetUpdateHost(QWidget, AppUpdateMixin):
+        def __init__(self):
+            QWidget.__init__(self)
+            self.lbl_app_update_status = _StatusLabel()
+
+    host = _WidgetUpdateHost()
+    pool = MagicMock()
+    monkeypatch.setattr(
+        "gui.mixins.app_update.QThreadPool.globalInstance", lambda: pool
+    )
+    host._start_appimage_update(
+        GuiReleaseInfo(
+            tag="v1.2.0", version="1.2.0", html_url="https://example.invalid"
+        )
+    )
+    progress = host._appimage_update_progress
+    progress.close()
+    qapp.processEvents()
+    assert host._appimage_update_cancel.is_set()
+    assert progress.labelText() == "Cancelling…"
+    assert progress.isVisible()
+    host._appimage_update_active = False
+    progress.close()
+    host.close()

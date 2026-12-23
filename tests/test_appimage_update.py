@@ -3,6 +3,8 @@
 import hashlib
 import os
 import stat
+import subprocess
+import sys
 import tempfile
 from pathlib import Path
 from unittest.mock import MagicMock, patch
@@ -20,6 +22,7 @@ from core.appimage_update import (
     _ensure_updatetool,
     _fresh_update_dir,
     _remove_tree,
+    _run_delta_update,
     update_appimage,
 )
 from tests.conftest import _norm_argv
@@ -236,6 +239,9 @@ class _EmptyStream:
 
     def read1(self, size=-1):
         return b""
+
+    def close(self):
+        pass
 
 
 class _FakeDeltaTool:
@@ -761,6 +767,9 @@ def test_update_appimage_delta_drains_pipes_while_polling(tmp_path, monkeypatch)
         def release(self):
             self._exited.set()
 
+        def close(self):
+            self.release()
+
     class _ChattyTool:
         instances = []
 
@@ -812,6 +821,110 @@ def test_update_appimage_delta_drains_pipes_while_polling(tmp_path, monkeypatch)
         result = update_appimage(release, environ={})
     assert result.ok is False  # timed out, not blocked on the pipe
     assert _ChattyTool.instances[-1].returncode == -9
+
+
+def test_update_appimage_delta_drains_real_subprocess_pipes(tmp_path, monkeypatch):
+    """Real TextIOWrapper streams must be drained in binary mode."""
+    target = tmp_path / "Immich-Go-GUI-1.1.0-x86_64.AppImage"
+    target.write_bytes(b"old")
+    target.chmod(0o755)
+    release = _release([_asset(APPIMAGE_NAME)])
+    expected = hashlib.sha256(b"new-bytes").hexdigest()
+    real_popen = subprocess.Popen
+    popen_kwargs: dict = {}
+
+    def _flooding_popen(argv, **kwargs):
+        popen_kwargs.update(kwargs)
+        seed = Path(argv[-1])
+        script = (
+            "import pathlib, sys\n"
+            "seed = pathlib.Path(sys.argv[1])\n"
+            f"(seed.parent / {APPIMAGE_NAME!r}).write_bytes(b'new-bytes')\n"
+            "chunk = b'x' * 4096\n"
+            "for _ in range(64):\n"
+            "    sys.stdout.buffer.write(chunk)\n"
+            "    sys.stdout.buffer.flush()\n"
+            "    sys.stderr.buffer.write(chunk)\n"
+            "    sys.stderr.buffer.flush()\n"
+        )
+        return real_popen([sys.executable, "-c", script, str(seed)], **kwargs)
+
+    monkeypatch.setattr("core.appimage_update.subprocess.Popen", _flooding_popen)
+    monkeypatch.setattr("core.appimage_update._DELTA_POLL_INTERVAL", 0.01)
+    monkeypatch.setattr("core.appimage_update.APPIMAGEUPDATETOOL_TIMEOUT", 10)
+    with (
+        _appimage_info_patch(target),
+        patch("core.appimage_update.appimage_update_capable", return_value=True),
+        patch(
+            "core.appimage_update.read_appimage_update_info",
+            return_value="gh-releases-zsync|shitan198u|immich-go-gui|latest|Immich-Go-GUI-*-x86_64.AppImage.zsync",
+        ),
+        patch(
+            "core.appimage_update._ensure_updatetool",
+            return_value=Path("/tmp/appimageupdatetool.AppImage"),
+        ),
+        patch(
+            "core.appimage_update.fetch_linux_checksum_manifest",
+            return_value={APPIMAGE_NAME: expected},
+        ),
+        patch("core.appimage_update.download_file") as fallback,
+    ):
+        result = update_appimage(release, environ={})
+    assert result.ok is True
+    assert result.relaunch_command == [str(target)]
+    assert target.read_bytes() == b"new-bytes"
+    assert not popen_kwargs.get("text")
+    assert sorted(p.name for p in tmp_path.iterdir()) == [target.name]
+    fallback.assert_not_called()
+
+
+def test_run_delta_update_cleans_staging_on_copy_failure(tmp_path, monkeypatch):
+    target = tmp_path / "Immich-Go-GUI-1.1.0-x86_64.AppImage"
+    target.write_bytes(b"old")
+    monkeypatch.setattr(
+        "core.appimage_update.shutil.copyfile",
+        MagicMock(side_effect=OSError("disk full")),
+    )
+    staged, staging = _run_delta_update(
+        target,
+        Path("/tmp/appimageupdatetool.AppImage"),
+        cancel_check=None,
+        update_info="gh-releases-zsync|shitan198u|immich-go-gui|latest|x.zsync",
+        expected_name=APPIMAGE_NAME,
+    )
+    assert staged is None and staging is None
+    assert sorted(p.name for p in tmp_path.iterdir()) == [target.name]
+
+
+def test_run_delta_update_cleans_staging_on_popen_failure(tmp_path, monkeypatch):
+    target = tmp_path / "Immich-Go-GUI-1.1.0-x86_64.AppImage"
+    target.write_bytes(b"old")
+    monkeypatch.setattr(
+        "core.appimage_update.subprocess.Popen",
+        MagicMock(side_effect=OSError("exec format error")),
+    )
+    staged, staging = _run_delta_update(
+        target,
+        Path("/tmp/appimageupdatetool.AppImage"),
+        cancel_check=None,
+        update_info="gh-releases-zsync|shitan198u|immich-go-gui|latest|x.zsync",
+        expected_name=APPIMAGE_NAME,
+    )
+    assert staged is None and staging is None
+    assert sorted(p.name for p in tmp_path.iterdir()) == [target.name]
+
+
+def test_remove_tree_unlinks_symlinked_children(tmp_path):
+    root = tmp_path / "staging"
+    root.mkdir()
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (outside / "keep.txt").write_text("keep")
+    (root / "link-dir").symlink_to(outside, target_is_directory=True)
+    (root / "link-file").symlink_to(outside / "keep.txt")
+    _remove_tree(root)
+    assert not root.exists()
+    assert (outside / "keep.txt").read_text() == "keep"
 
 
 def test_appimage_zsync_update_info_targets_latest_release():
