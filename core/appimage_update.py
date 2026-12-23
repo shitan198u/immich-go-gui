@@ -28,6 +28,7 @@ parent directory exists for another local user to own.
 import hashlib
 import logging
 import os
+import secrets
 import shutil
 import stat
 import subprocess
@@ -374,17 +375,28 @@ def _full_download_update(
     # (a $TMPDIR on another mount would raise EXDEV). Exclusive creation
     # via O_EXCL blocks a pre-planted symlink at the staging path, and
     # the fd stays open through download and verification so no path
-    # lookup can be redirected by a swap at the staging name.
-    tmp = info_path.parent / f".immich-go-gui-update-{os.getpid()}.part"
-    try:
-        fd = os.open(tmp, os.O_RDWR | os.O_CREAT | os.O_EXCL, 0o755)
-    except FileExistsError:
+    # lookup can be redirected by a swap at the staging name. A random
+    # suffix keeps concurrent updates in separate processes from
+    # colliding on one staging file; the fixed prefix keeps the basename
+    # well under 255-byte filesystem component limits.
+    fd = -1
+    tmp = info_path.parent / ".immich-go-gui-update.part"
+    for _ in range(10):
+        tmp = info_path.parent / f".immich-go-gui-update-{secrets.token_hex(8)}.part"
+        try:
+            fd = os.open(tmp, os.O_RDWR | os.O_CREAT | os.O_EXCL, 0o755)
+            break
+        except FileExistsError:
+            continue
+        except OSError as exc:
+            _log.warning("Update staging failed: %s", exc)
+            return AppImageUpdateResult(
+                False, "Update failed: could not stage download."
+            )
+    if fd < 0:
         return AppImageUpdateResult(
             False, "Update staging file already exists — update aborted."
         )
-    except OSError as exc:
-        _log.warning("Update staging failed: %s", exc)
-        return AppImageUpdateResult(False, "Update failed: could not stage download.")
     result: AppImageUpdateResult | None = None
     ready_to_replace = False
     try:
@@ -459,7 +471,7 @@ def update_appimage(
                 "This build is not running as an AppImage; "
                 "download the new AppImage manually.",
             )
-        if not appimage_update_capable(environ, proc_exe=proc_exe):
+        if not appimage_update_capable(info=info):
             return AppImageUpdateResult(
                 False,
                 "The AppImage file or its folder is not writable; "

@@ -2,9 +2,11 @@
 
 from unittest.mock import MagicMock, patch
 
+import pytest
 from PySide6.QtWidgets import QMessageBox
 
 from core.app_update import (
+    GuiReleaseAsset,
     GuiReleaseInfo,
     clean_gui_release_version,
     extract_base_semver,
@@ -512,3 +514,59 @@ def test_launch_pending_restart_restores_ld_library_path(qapp, monkeypatch):
     assert seen["env"] is not None
     assert "LD_LIBRARY_PATH" not in seen["env"]
     assert "IMMICH_GO_GUI_UNSET_LD_LIBRARY_PATH" not in seen["env"]
+
+
+@patch("core.app_update.requests.get")
+def test_get_latest_gui_release_retains_usable_assets_from_mixed_metadata(mock_get):
+    url = "https://example.invalid/download"
+    mock_get.return_value.json.return_value = {
+        "tag_name": "v1.2.0",
+        "assets": [
+            None,
+            {"name": "no-url.AppImage"},
+            {"browser_download_url": url},
+            {
+                "name": " app.AppImage ",
+                "browser_download_url": f" {url} ",
+                "size": "42",
+            },
+            {"name": "checksums.txt", "browser_download_url": url, "size": "unknown"},
+        ],
+    }
+
+    release = get_latest_gui_release()
+
+    assert release is not None
+    assert release.assets == [
+        GuiReleaseAsset("app.AppImage", url),
+        GuiReleaseAsset("checksums.txt", url),
+    ]
+
+
+@pytest.mark.parametrize(
+    "answer",
+    [QMessageBox.StandardButton.Yes, QMessageBox.StandardButton.No],
+    ids=["restart", "stay-open"],
+)
+def test_successful_appimage_update_restarts_only_with_consent(
+    qapp, monkeypatch, answer
+):
+    host = _UpdateHost()
+    host._appimage_update_active = True
+    host._appimage_update_progress = progress = MagicMock()
+    host.btn_check_app_updates = MagicMock()
+    host._relaunch_and_quit = MagicMock()
+    question = MagicMock(return_value=answer)
+    monkeypatch.setattr(QMessageBox, "question", question)
+    command = ["/tmp/new.AppImage"]
+
+    host._handle_appimage_update_result(AppImageUpdateResult(True, "Updated", command))
+
+    progress.close.assert_called_once()
+    host.btn_check_app_updates.setEnabled.assert_called_once_with(True)
+    assert host.app_update_status_state() == "ok"
+    question.assert_called_once()
+    if answer == QMessageBox.StandardButton.Yes:
+        host._relaunch_and_quit.assert_called_once_with(command)
+    else:
+        host._relaunch_and_quit.assert_not_called()

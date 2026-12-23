@@ -7,7 +7,6 @@ import pytest
 from core.appimage_detect import (
     appimage_update_capable,
     get_appimage_info,
-    is_appimage,
     read_appimage_update_info,
 )
 
@@ -22,30 +21,14 @@ def test_env_detection_resolves_symlink(tmp_path, monkeypatch):
     link = tmp_path / "link.AppImage"
     link.symlink_to(real)
     monkeypatch.setenv("APPIMAGE", str(link))
-    monkeypatch.setenv("APPDIR", str(tmp_path))
-
     info = get_appimage_info()
     assert info is not None
     assert info.path == real.resolve()
-    assert info.appdir == tmp_path
-    assert info.method == "env"
-    assert is_appimage() is True
-
-
-def test_env_detection_without_appdir(tmp_path, monkeypatch):
-    real = _write_file(tmp_path / "app.AppImage")
-    monkeypatch.setenv("APPIMAGE", str(real))
-    monkeypatch.delenv("APPDIR", raising=False)
-
-    info = get_appimage_info()
-    assert info is not None
-    assert info.appdir is None
 
 
 def test_stale_appimage_env_returns_none(tmp_path, monkeypatch):
     monkeypatch.setenv("APPIMAGE", str(tmp_path / "does-not-exist.AppImage"))
     assert get_appimage_info() is None
-    assert is_appimage() is False
 
 
 def test_empty_appimage_env_returns_none(monkeypatch):
@@ -55,19 +38,16 @@ def test_empty_appimage_env_returns_none(monkeypatch):
 
 def test_no_env_normal_exe_returns_none():
     assert get_appimage_info(environ={}, exe_path="/usr/bin/python3") is None
-    assert is_appimage(environ={}, exe_path="/usr/bin/python3") is False
 
 
 def test_proc_exe_mount_returns_none_no_fabrication():
     mounted = "/tmp/.mount_ImmichXXXXxx/usr/bin/Immich-Go-GUI"
     assert get_appimage_info(environ={}, proc_exe=mounted) is None
-    assert is_appimage(environ={}, proc_exe=mounted) is False
 
 
 def test_extracted_squashfs_root_returns_none():
     exe = "/home/user/AppImages/squashfs-root/AppRun"
     assert get_appimage_info(environ={}, exe_path=exe) is None
-    assert is_appimage(environ={}, exe_path=exe) is False
 
 
 def test_appimage_update_capable_writable(tmp_path, monkeypatch):

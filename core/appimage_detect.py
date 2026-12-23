@@ -36,8 +36,6 @@ class AppImageInfo:
     """Where the running AppImage lives on the host filesystem."""
 
     path: Path  # resolved absolute path to the .AppImage file
-    appdir: Path | None  # $APPDIR mountpoint, when set and a directory
-    method: str  # detection method; currently always "env"
 
 
 _ELF_MAGIC = b"\x7fELF"
@@ -91,15 +89,7 @@ def get_appimage_info(
         if raw:
             candidate = Path(raw)
             if candidate.is_file():
-                appdir_raw = (env.get("APPDIR") or "").strip()
-                appdir: Path | None = None
-                if appdir_raw and Path(appdir_raw).is_dir():
-                    appdir = Path(appdir_raw)
-                return AppImageInfo(
-                    path=candidate.resolve(),
-                    appdir=appdir,
-                    method="env",
-                )
+                return AppImageInfo(path=candidate.resolve())
             _log.debug("APPIMAGE=%r ignored: not an existing file", raw)
 
         if proc_exe is None and os.path.exists("/proc/self/exe"):
@@ -119,16 +109,6 @@ def get_appimage_info(
     except Exception as exc:  # detection must never break startup
         _log.debug("AppImage detection failed: %s", exc)
         return None
-
-
-def is_appimage(
-    environ: Mapping[str, str] | None = None,
-    *,
-    exe_path: str | None = None,
-    proc_exe: str | None = None,
-) -> bool:
-    """Return True when the process is running inside an AppImage."""
-    return get_appimage_info(environ, exe_path=exe_path, proc_exe=proc_exe) is not None
 
 
 _APPIMAGE_LD_MARKERS = frozenset(
@@ -158,14 +138,19 @@ def appimage_update_capable(
     *,
     exe_path: str | None = None,
     proc_exe: str | None = None,
+    info: AppImageInfo | None = None,
 ) -> bool:
     """True when in-place update is possible: AppImage + writable target.
 
     Requires both the directory (where ``os.replace`` writes) and the file
     itself to be writable; a read-only location (e.g. a distro package
     of an AppImage) gets the browser handoff instead of a doomed replace.
+
+    Pass *info* when the caller already detected the AppImage to avoid
+    re-running detection; it is trusted as-is.
     """
-    info = get_appimage_info(environ, exe_path=exe_path, proc_exe=proc_exe)
+    if info is None:
+        info = get_appimage_info(environ, exe_path=exe_path, proc_exe=proc_exe)
     if info is None:
         return False
     try:
@@ -177,66 +162,74 @@ def appimage_update_capable(
         return False
 
 
-def _elf_section_headers(f) -> list[_SectionHeader]:
-    """Parse ELF64/32 section headers; return [] when not an ELF file."""
+def _elf_section_headers(f) -> tuple[list[_SectionHeader], int]:
+    """Parse ELF64/32 section headers; return ``(headers, shstrndx)``.
+
+    ``shstrndx`` is the index of the section-name string table (already
+    resolved from ``SHN_XINDEX`` when needed). Returns ``([], -1)`` when
+    the file is not a parseable ELF image.
+    """
     f.seek(0)
     ident = f.read(16)
     if len(ident) < 16 or ident[:4] != _ELF_MAGIC or ident[5] != 1:
-        return []
+        return [], -1
     ei_class = ident[4]  # 1 = ELFCLASS32, 2 = ELFCLASS64
     if ei_class == 2:
         f.seek(0x28)
         raw = f.read(24)
         if len(raw) < 24:
-            return []
+            return [], -1
         shoff = struct.unpack("<Q", raw[:8])[0]
         # raw[8:12]=flags, [12:14]=ehsize, [14:16]=phentsize, [16:18]=phnum,
         # [18:20]=shentsize, [20:22]=shnum, [22:24]=shstrndx
         shentsize, shnum, shstrndx = struct.unpack("<HHH", raw[18:24])
         if shentsize != 64:
-            return []
+            return [], -1
         fmt = "<IIQQQQIIQQ"
         size_off, link_off = 32, 40
     elif ei_class == 1:
         f.seek(0x20)
         raw = f.read(20)
         if len(raw) < 20:
-            return []
+            return [], -1
         shoff = struct.unpack("<I", raw[:4])[0]
         # raw[0:4]=shoff, [4:8]=flags, [8:10]=ehsize, [10:12]=phentsize,
         # [12:14]=phnum, [14:16]=shentsize, [16:18]=shnum, [18:20]=shstrndx
         shentsize, shnum, shstrndx = struct.unpack("<HHH", raw[14:20])
         if shentsize != 40:
-            return []
+            return [], -1
         fmt = "<IIIIIIIIII"
         size_off, link_off = 20, 24
     else:
-        return []
+        return [], -1
     if shoff == 0 or shentsize == 0:
-        return []
+        return [], -1
     if shnum == _SHN_UNDEF:
         # Real count is stored in sh_size of section header 0.
         f.seek(shoff)
         first = f.read(shentsize)
         if len(first) < shentsize:
-            return []
+            return [], -1
         shnum = struct.unpack(
             "<Q" if ei_class == 2 else "<I",
             first[size_off : size_off + (8 if ei_class == 2 else 4)],
         )[0]
     if shstrndx == _SHN_XINDEX:
+        # Real index is stored in sh_link of section header 0.
         f.seek(shoff)
         first = f.read(shentsize)
         if len(first) < shentsize:
-            return []
+            return [], -1
         shstrndx = struct.unpack("<I", first[link_off : link_off + 4])[0]
+    f.seek(shoff)
+    raw_table = f.read(shnum * shentsize)
+    if len(raw_table) < shnum * shentsize:
+        return [], -1
     headers: list[_SectionHeader] = []
     for index in range(shnum):
-        f.seek(shoff + index * shentsize)
-        raw = f.read(shentsize)
-        if len(raw) < shentsize:
-            return []
-        values = struct.unpack(fmt, raw)
+        values = struct.unpack(
+            fmt, raw_table[index * shentsize : (index + 1) * shentsize]
+        )
         headers.append(
             _SectionHeader(
                 name_off=values[0],
@@ -245,26 +238,23 @@ def _elf_section_headers(f) -> list[_SectionHeader]:
                 size=values[5],
             )
         )
-    return headers
+    return headers, shstrndx
 
 
-def _find_upd_info_section(f, headers: list[_SectionHeader]) -> _SectionHeader | None:
-    """Locate the ``.upd_info`` section via the section-name string table."""
+def _find_upd_info_section(
+    f, headers: list[_SectionHeader], shstrndx: int
+) -> _SectionHeader | None:
+    """Locate the ``.upd_info`` section via the ELF section-name table."""
     if not headers or headers[0].sh_type != 0:
         return None
-    # Section 0 is the null section; the name table index is the last
-    # header whose name is ".shstrtab" — recover it from the header that
-    # follows the ELF header convention used by appimagetool: it is the
-    # final header. Fall back to scanning for a STRTAB named .shstrtab.
-    strtab = None
-    for header in headers:
-        if header.sh_type == _SHT_STRTAB:
-            f.seek(header.offset)
-            candidate = f.read(header.size)
-            if b".shstrtab\x00" in candidate:
-                strtab = candidate
-                break
-    if strtab is None:
+    if shstrndx < 0 or shstrndx >= len(headers):
+        return None
+    strtab_header = headers[shstrndx]
+    if strtab_header.sh_type != _SHT_STRTAB:
+        return None
+    f.seek(strtab_header.offset)
+    strtab = f.read(strtab_header.size)
+    if not strtab:
         return None
     for header in headers:
         if header.sh_type != _SHT_PROGBITS:
@@ -293,8 +283,8 @@ def read_appimage_update_info(path: Path) -> str | None:
     """
     try:
         with open(path, "rb") as f:
-            headers = _elf_section_headers(f)
-            section = _find_upd_info_section(f, headers)
+            headers, shstrndx = _elf_section_headers(f)
+            section = _find_upd_info_section(f, headers, shstrndx)
             if section is None:
                 return None
             f.seek(section.offset)

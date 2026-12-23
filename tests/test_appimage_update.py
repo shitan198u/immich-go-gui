@@ -43,7 +43,6 @@ def _asset(name, url=None):
     return GuiReleaseAsset(
         name=name,
         browser_download_url=url or f"https://example.invalid/{name}",
-        size=1234,
     )
 
 
@@ -167,7 +166,7 @@ def test_update_appimage_no_embedded_info_uses_full_download(tmp_path):
     with (
         patch(
             "core.appimage_update.get_appimage_info",
-            return_value=MagicMock(path=target, appdir=None, method="env"),
+            return_value=MagicMock(path=target),
         ),
         patch("core.appimage_update.appimage_update_capable", return_value=True),
         patch("core.appimage_update.read_appimage_update_info", return_value=None),
@@ -199,7 +198,7 @@ def test_update_appimage_checksum_mismatch_aborts(tmp_path):
     with (
         patch(
             "core.appimage_update.get_appimage_info",
-            return_value=MagicMock(path=target, appdir=None, method="env"),
+            return_value=MagicMock(path=target),
         ),
         patch("core.appimage_update.appimage_update_capable", return_value=True),
         patch("core.appimage_update.read_appimage_update_info", return_value=None),
@@ -225,7 +224,7 @@ def test_update_appimage_missing_manifest_entry_fails_closed(tmp_path):
     with (
         patch(
             "core.appimage_update.get_appimage_info",
-            return_value=MagicMock(path=target, appdir=None, method="env"),
+            return_value=MagicMock(path=target),
         ),
         patch("core.appimage_update.appimage_update_capable", return_value=True),
         patch("core.appimage_update.read_appimage_update_info", return_value=None),
@@ -326,7 +325,7 @@ def _fake_download_bytes(data: bytes):
 def _appimage_info_patch(target):
     return patch(
         "core.appimage_update.get_appimage_info",
-        return_value=MagicMock(path=target, appdir=None, method="env"),
+        return_value=MagicMock(path=target),
     )
 
 
@@ -452,7 +451,7 @@ def test_update_appimage_cancel_before_replace(tmp_path):
     with (
         patch(
             "core.appimage_update.get_appimage_info",
-            return_value=MagicMock(path=target, appdir=None, method="env"),
+            return_value=MagicMock(path=target),
         ),
         patch("core.appimage_update.appimage_update_capable", return_value=True),
         patch("core.appimage_update.read_appimage_update_info", return_value=None),
@@ -501,7 +500,7 @@ def test_update_appimage_full_download_stages_beside_target(tmp_path):
     with (
         patch(
             "core.appimage_update.get_appimage_info",
-            return_value=MagicMock(path=target, appdir=None, method="env"),
+            return_value=MagicMock(path=target),
         ),
         patch("core.appimage_update.appimage_update_capable", return_value=True),
         patch("core.appimage_update.read_appimage_update_info", return_value=None),
@@ -520,18 +519,28 @@ def test_update_appimage_full_download_stages_beside_target(tmp_path):
     assert target.read_bytes() == b"new-bytes"
 
 
-def test_update_appimage_full_download_staging_exists_fails_closed(tmp_path):
+def test_update_appimage_full_download_staging_exhausted_fails_closed(tmp_path):
+    """When every random staging name is taken, fail closed without downloading.
+
+    Pins the O_EXCL retry bound: a pre-planted symlink at a predictable
+    name can no longer block the update, but exhausting all attempts must
+    still abort before any download.
+    """
     target = tmp_path / "app.AppImage"
     target.write_bytes(b"old")
     target.chmod(0o755)
-    blocker = tmp_path / f".immich-go-gui-update-{os.getpid()}.part"
-    blocker.symlink_to(target)
     release = _release([_asset(APPIMAGE_NAME)])
+    real_open = os.open
+    attempts = {"n": 0}
+
+    def _always_exists(path, *args, **kwargs):
+        if isinstance(path, (str, os.PathLike)) and str(path).endswith(".part"):
+            attempts["n"] += 1
+            raise FileExistsError("taken")
+        return real_open(path, *args, **kwargs)
+
     with (
-        patch(
-            "core.appimage_update.get_appimage_info",
-            return_value=MagicMock(path=target, appdir=None, method="env"),
-        ),
+        _appimage_info_patch(target),
         patch("core.appimage_update.appimage_update_capable", return_value=True),
         patch("core.appimage_update.read_appimage_update_info", return_value=None),
         patch(
@@ -539,9 +548,12 @@ def test_update_appimage_full_download_staging_exists_fails_closed(tmp_path):
             return_value={APPIMAGE_NAME: "a" * 64},
         ),
         patch("core.appimage_update.download_file") as dl,
+        patch("core.appimage_update.os.open", side_effect=_always_exists),
     ):
         result = update_appimage(release, environ={})
     assert result.ok is False
+    assert "already exists" in result.message
+    assert attempts["n"] == 10
     dl.assert_not_called()
     assert target.read_bytes() == b"old"
 
