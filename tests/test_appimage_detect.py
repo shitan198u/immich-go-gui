@@ -193,3 +193,39 @@ def test_restore_appimage_ld_library_path():
     )
     assert orig_env["LD_LIBRARY_PATH"] == "/opt/lib"
     assert "IMMICH_GO_GUI_ORIG_LD_LIBRARY_PATH" not in orig_env
+
+
+def test_appimage_update_capable_rejects_read_only_file(tmp_path, monkeypatch):
+    target = _write_file(tmp_path / "app.AppImage").resolve()
+    monkeypatch.setattr(
+        "core.appimage_detect.os.access", lambda path, _mode: path != target
+    )
+
+    assert not appimage_update_capable(environ={"APPIMAGE": str(target)})
+
+
+def test_appimage_env_rejects_directory_even_with_mount_hint(tmp_path):
+    directory = tmp_path / "looks-like.AppImage"
+    directory.mkdir()
+
+    assert (
+        get_appimage_info(
+            environ={"APPIMAGE": str(directory)}, proc_exe="/tmp/.mount_immich/AppRun"
+        )
+        is None
+    )
+
+
+@pytest.mark.parametrize("damage", ["truncated-section-table", "non-ascii-update-info"])
+def test_read_appimage_update_info_rejects_malformed_elf(tmp_path, damage):
+    path = _make_minimal_appimage(
+        tmp_path / "app.AppImage", "zsync|https://example.invalid/app.AppImage.zsync"
+    )
+    data = path.read_bytes()
+    if damage == "truncated-section-table":
+        data = data[:-1]
+    else:
+        data = data.replace(b"zsync|h", b"zsync|\xff", 1)
+    path.write_bytes(data)
+
+    assert read_appimage_update_info(path) is None

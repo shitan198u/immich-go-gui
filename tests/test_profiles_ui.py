@@ -122,6 +122,8 @@ def test_profile_switch_save_discard_cancel(gui, monkeypatch):
 def test_profile_switch_save_failure_keeps_current_profile(gui, monkeypatch):
     actions = []
 
+    monkeypatch.setattr(gui, "has_unsaved_server_details", lambda: False)
+    monkeypatch.setattr(gui, "has_unsaved_changes", lambda: True)
     monkeypatch.setattr(
         gui,
         "_prompt_save_pending_configuration",

@@ -1,6 +1,7 @@
 """Unit tests for core.appimage_update and core.app_update helpers (Qt-free)."""
 
 import hashlib
+import io
 import os
 import stat
 import subprocess
@@ -9,10 +10,14 @@ import tempfile
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
+import pytest
+from requests.exceptions import ConnectionError
+
 from core.app_update import (
     GuiReleaseAsset,
     GuiReleaseInfo,
     appimage_zsync_update_info,
+    download_file,
     fetch_linux_checksum_manifest,
     find_appimage_asset,
     parse_sha256_manifest,
@@ -1077,3 +1082,92 @@ def test_run_delta_update_restores_ld_library_path(tmp_path, monkeypatch):
     assert seen["env"] is not None
     assert seen["env"]["LD_LIBRARY_PATH"] == "/opt/lib"
     assert "IMMICH_GO_GUI_ORIG_LD_LIBRARY_PATH" not in seen["env"]
+
+
+@pytest.mark.parametrize(
+    ("headers", "expected_progress"),
+    [({"content-length": "4"}, [25, 100]), ({}, [])],
+    ids=["known-size", "unknown-size"],
+)
+def test_download_file_streams_to_path(tmp_path, headers, expected_progress):
+    dest = tmp_path / "download.part"
+    progress = []
+    with patch("core.app_update.requests.get") as get:
+        response = get.return_value.__enter__.return_value
+        response.headers = headers
+        response.iter_content.return_value = iter([b"a", b"", b"bcd"])
+
+        assert download_file(
+            "https://example.invalid/file", dest, progress_cb=progress.append
+        )
+
+    assert dest.read_bytes() == b"abcd"
+    assert progress == expected_progress
+    get.return_value.__exit__.assert_called_once()
+
+
+@pytest.mark.parametrize("failure", ["cancelled", "disconnected"])
+def test_download_file_stops_on_failure_and_leaves_stream_open(failure):
+    cancelled = False
+
+    def cancel_after_first_chunk(_percent):
+        nonlocal cancelled
+        cancelled = failure == "cancelled"
+
+    def chunks():
+        yield b"first"
+        if failure == "disconnected":
+            raise ConnectionError("transfer interrupted")
+        yield b"second"
+        pytest.fail("download kept consuming the response after cancellation")
+
+    with io.BytesIO() as dest, patch("core.app_update.requests.get") as get:
+        response = get.return_value.__enter__.return_value
+        response.headers = {"content-length": "11"}
+        response.iter_content.return_value = chunks()
+
+        assert not download_file(
+            "https://example.invalid/file",
+            file_obj=dest,
+            progress_cb=cancel_after_first_chunk,
+            cancel_check=lambda: cancelled,
+        )
+        assert dest.getvalue() == b"first"
+
+    get.return_value.__exit__.assert_called_once()
+
+
+@pytest.mark.parametrize("failure", ["partial-download", "replace-error"])
+def test_update_appimage_failed_full_download_cleans_staging(tmp_path, failure):
+    target = tmp_path / "installed.AppImage"
+    target.write_bytes(b"installed version")
+    candidate = b"replacement version"
+    release = _release([_asset(APPIMAGE_NAME)])
+
+    def download(_url, *, file_obj, **_kwargs):
+        if failure == "partial-download":
+            file_obj.write(candidate[:4])
+            return False
+        file_obj.write(candidate)
+        return True
+
+    with (
+        patch("core.appimage_update.download_file", side_effect=download),
+        patch(
+            "core.appimage_update.fetch_linux_checksum_manifest",
+            return_value={APPIMAGE_NAME: hashlib.sha256(candidate).hexdigest()},
+        ),
+        patch(
+            "core.appimage_update.os.replace", side_effect=PermissionError("denied")
+        ) as replace,
+    ):
+        result = update_appimage(release, environ={"APPIMAGE": str(target)})
+
+    assert not result.ok
+    assert not result.relaunch_command
+    assert target.read_bytes() == b"installed version"
+    assert list(tmp_path.iterdir()) == [target]
+    if failure == "partial-download":
+        replace.assert_not_called()
+    else:
+        replace.assert_called_once()

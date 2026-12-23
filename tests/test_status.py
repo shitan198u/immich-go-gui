@@ -1,3 +1,6 @@
+from unittest.mock import MagicMock
+
+from PySide6.QtGui import QCloseEvent
 from PySide6.QtWidgets import QMessageBox
 
 from core.command_builder import validate_state_light
@@ -351,3 +354,34 @@ def test_sync_target_server_labels_normalizes_url(gui):
     finally:
         srv_edit.setText(orig_srv)
         gui._sync_target_server_labels()
+
+
+def test_close_event_save_failure_vetoes_appimage_restart(gui, monkeypatch):
+    monkeypatch.setattr(gui, "_force_close", False, raising=False)
+    monkeypatch.setattr(gui, "_restart_intent", True, raising=False)
+    monkeypatch.setattr(gui, "_pending_restart_command", ["/tmp/new.AppImage"])
+    monkeypatch.setattr(gui, "_pending_close_after_cancel", True)
+    monkeypatch.setattr(gui, "_quit_on_deferred_close", True)
+    monkeypatch.setattr(gui, "has_active_manual_run", lambda: False)
+    monkeypatch.setattr(
+        gui,
+        "_prompt_save_pending_configuration",
+        lambda _: QMessageBox.StandardButton.Save,
+    )
+    save = MagicMock(return_value=False)
+    monkeypatch.setattr(gui, "_save_pending_configuration", save)
+    shutdown = MagicMock()
+    monkeypatch.setattr(gui, "_shutdown_monitor_safely", shutdown)
+    handle_tray = MagicMock(return_value=True)
+    monkeypatch.setattr(gui.tray_manager, "handle_close", handle_tray)
+
+    event = QCloseEvent()
+    gui.closeEvent(event)
+
+    handle_tray.assert_not_called()
+    save.assert_called_once_with(show_popup=False)
+    shutdown.assert_not_called()
+    assert not event.isAccepted()
+    assert gui._pending_restart_command is None
+    assert not gui._pending_close_after_cancel
+    assert not gui._quit_on_deferred_close

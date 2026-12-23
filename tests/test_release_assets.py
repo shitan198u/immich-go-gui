@@ -176,3 +176,38 @@ def test_verify_release_completeness_rejects_duplicate_macos_dmg() -> None:
     )
     errors = verify_release_completeness("1.6.0", assets, checksum_texts)
     assert any("multiple macos deliverables" in err.lower() for err in errors)
+
+
+@pytest.mark.parametrize(
+    ("defect", "message"),
+    [
+        ("missing", "Missing linux deliverable"),
+        ("empty", "Zero-byte deliverable"),
+        ("unlisted", "missing from"),
+        ("digest-mismatch", "SHA256 mismatch"),
+    ],
+)
+def test_verify_release_completeness_rejects_invalid_zsync(defect, message):
+    version = "1.6.0"
+    zsync_name = f"Immich-Go-GUI-{version}-x86_64.AppImage.zsync"
+    assets, checksum_texts = _sample_release_data(version)
+    zsync = next(asset for asset in assets if asset["name"] == zsync_name)
+    if defect == "missing":
+        assets.remove(zsync)
+    elif defect == "empty":
+        zsync["size"] = 0
+    elif defect == "unlisted":
+        manifest = f"Immich-Go-GUI-{version}-linux-SHA256SUMS.txt"
+        checksum_texts[manifest] = "\n".join(
+            line
+            for line in checksum_texts[manifest].splitlines()
+            if not line.endswith(zsync_name)
+        )
+    else:
+        zsync["digest"] = "sha256:" + "f" * 64
+
+    errors = verify_release_completeness(version, assets, checksum_texts)
+
+    assert len(errors) == 1
+    assert message in errors[0]
+    assert "zsync" in errors[0]
