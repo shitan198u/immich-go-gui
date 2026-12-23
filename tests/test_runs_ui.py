@@ -1030,6 +1030,60 @@ def test_close_event_vetoes_clear_deferred_close(gui, monkeypatch) -> None:
         gui._quit_on_deferred_close = False
 
 
+def test_tray_quit_clears_pending_restart_when_deferred(gui, monkeypatch) -> None:
+    """A later tray Quit supersedes an earlier pending restart.
+
+    When the forced close defers (run finalization pending), the pending
+    restart command must not survive: completion must quit, not relaunch.
+    """
+    gui.show()
+    monkeypatch.setattr(gui, "_pending_restart_command", ["/tmp/new.AppImage"])
+    monkeypatch.setattr(gui, "_pending_close_after_cancel", False)
+    monkeypatch.setattr(gui, "_quit_on_deferred_close", False)
+    monkeypatch.setattr(gui, "_cancel_active_manual_run", lambda: False)
+    monkeypatch.setattr(gui, "_force_close", False, raising=False)
+
+    gui.tray_manager._quit_app()
+    assert gui._pending_close_after_cancel is True
+    assert gui._pending_restart_command is None
+    assert gui._quit_on_deferred_close is True
+
+
+def test_deferred_close_revalidates_configuration(gui, monkeypatch) -> None:
+    """Edits made while finalization is pending must not be silently dropped."""
+    monkeypatch.setattr(gui, "_pending_close_after_cancel", True)
+    monkeypatch.setattr(gui, "_quit_on_deferred_close", False)
+    monkeypatch.setattr(gui, "_pending_restart_command", ["/tmp/new.AppImage"])
+    monkeypatch.setattr(gui, "has_unsaved_changes", lambda: True)
+    monkeypatch.setattr(gui, "has_unsaved_server_details", lambda: False)
+    saved = []
+    monkeypatch.setattr(
+        gui,
+        "_save_pending_configuration",
+        lambda show_popup=False: (saved.append(True), False)[1],
+    )
+    monkeypatch.setattr(gui, "close", lambda: True)
+    launched = []
+    monkeypatch.setattr(gui, "_launch_pending_restart", lambda: launched.append(True))
+    rec = RunRecord(
+        run_id="deferred_save_1",
+        profile_name=gui.app_config.profile_name,
+        tab_key="upload-folder",
+        dry_run=True,
+        status=RunStatus.SUCCEEDED,
+        display_command="immich-go upload from-folder --dry-run /photos",
+        started_at="2026-01-01T12:00:00+00:00",
+        finished_at="2026-01-01T12:00:05+00:00",
+        duration_seconds=5.0,
+        exit_code=0,
+        log_path="",
+    )
+    gui._on_manual_run_finished(rec)
+    assert saved == [True]
+    assert launched == []
+    assert gui._pending_close_after_cancel is True
+
+
 def test_close_wait_dialog_accepts_when_run_finished_during_exec(
     gui, monkeypatch
 ) -> None:

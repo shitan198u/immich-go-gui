@@ -406,6 +406,10 @@ class ImmichGoGUI(
         if getattr(self, "_force_close", False):
             self._pending_close_after_cancel = False
             if self._cancel_active_manual_run() is False:
+                # A forced close (tray Quit) defers until the run finishes;
+                # the later quit intent supersedes any earlier restart, so
+                # the pending restart must not survive the deferral.
+                self._pending_restart_command = None
                 self._pending_close_after_cancel = True
                 event.ignore()
                 return

@@ -186,6 +186,21 @@ class AppUpdateMixin:
         if progress is not None:
             progress.setValue(percent)
 
+    def _on_appimage_update_progress_close(self, event) -> None:
+        """Title-bar close during an update requests cancellation.
+
+        ``QProgressDialog.closeEvent`` emits ``canceled`` and hides the
+        dialog, so a title-bar X would otherwise bypass the cancel path
+        and leave the worker running with no visible dialog. Keep the
+        dialog open (the cancel handler re-shows it) until the worker
+        reports back; once inactive, close normally.
+        """
+        if getattr(self, "_appimage_update_active", False):
+            self._on_appimage_update_cancel_requested()
+            event.ignore()
+        else:
+            event.accept()
+
     def _on_appimage_update_cancel_requested(self) -> None:
         """Mark cancellation without hiding the dialog until the worker ends.
 
@@ -224,7 +239,7 @@ class AppUpdateMixin:
         # handler sets the cancel event and re-shows the dialog with a
         # "Cancelling…" label instead of letting cancel() hide it.
         self._appimage_update_progress = progress
-        progress.canceled.connect(self._on_appimage_update_cancel_requested)
+        progress.closeEvent = self._on_appimage_update_progress_close
         progress.setValue(0)
         QThreadPool.globalInstance().start(
             _AppImageUpdateTask(self._appimage_update_signals, release, cancel_event)

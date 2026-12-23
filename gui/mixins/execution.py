@@ -147,6 +147,13 @@ class ExecutionMixin:
         self.update_status()
 
         if getattr(self, "_pending_close_after_cancel", False):
+            # Finalization done: re-validate configuration before any forced
+            # close, so edits made during the wait are not silently dropped
+            # by a successor launch against stale settings.
+            if self.has_unsaved_changes() or self.has_unsaved_server_details():
+                if not self._save_pending_configuration(show_popup=False):
+                    self._pending_close_after_cancel = True
+                    return
             self._pending_close_after_cancel = False
             quit_app = bool(getattr(self, "_quit_on_deferred_close", False))
             self._quit_on_deferred_close = False

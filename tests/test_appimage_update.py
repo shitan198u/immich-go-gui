@@ -231,6 +231,13 @@ def test_update_appimage_missing_manifest_entry_fails_closed(tmp_path):
     assert target.read_bytes() == b"old"
 
 
+class _EmptyStream:
+    """Stand-in for a Popen pipe: immediately at EOF."""
+
+    def read1(self, size=-1):
+        return b""
+
+
 class _FakeDeltaTool:
     """Fake ``subprocess.Popen`` writing the staged file on construction.
 
@@ -251,14 +258,16 @@ class _FakeDeltaTool:
         self.terminated = False
         self.killed = False
         self.terminated_at = None
+        # Drain threads call read1() until EOF; empty streams finish at once.
+        self.stdout = _EmptyStream()
+        self.stderr = _EmptyStream()
         _FakeDeltaTool.instances.append(self)
         if _FakeDeltaTool._returncode is not None:
             if _FakeDeltaTool._staged_bytes:
-                info_path = Path(argv[-1])
-                staged = info_path.parent / APPIMAGE_NAME
+                # Write beside the seed copy (argv[-1]), inside staging.
+                seed = Path(argv[-1])
+                staged = seed.parent / APPIMAGE_NAME
                 staged.write_bytes(_FakeDeltaTool._staged_bytes)
-                ns = info_path.stat().st_mtime_ns - 10**9
-                os.utime(staged, ns=(ns, ns))
             self.returncode = _FakeDeltaTool._returncode
 
     def poll(self):
@@ -346,7 +355,8 @@ def test_update_appimage_delta_success(tmp_path, monkeypatch):
     assert "--overwrite" not in args
     assert args[1] == "--update-info"
     assert args[2].startswith("gh-releases-zsync|shitan198u|immich-go-gui|v1.2.0|")
-    assert args[-1] == str(target)
+    assert Path(args[-1]).name == target.name  # seed copy inside staging
+    assert Path(args[-1]).parent != tmp_path
 
 
 def test_update_appimage_delta_checksum_mismatch_falls_back(tmp_path, monkeypatch):
@@ -729,6 +739,79 @@ def test_ensure_updatetool_checksum_mismatch_discards(tmp_path):
         )
     assert result is None
     assert not (tmp_path / "appimageupdatetool-x86_64.AppImage").exists()
+
+
+def test_update_appimage_delta_drains_pipes_while_polling(tmp_path, monkeypatch):
+    """A chatty delta tool must not block on a full pipe while we poll."""
+    import threading
+
+    target = tmp_path / "Immich-Go-GUI-1.1.0-x86_64.AppImage"
+    target.write_bytes(b"old")
+    target.chmod(0o755)
+    release = _release([_asset(APPIMAGE_NAME)])
+
+    class _BlockingStream:
+        def __init__(self):
+            self._exited = threading.Event()
+
+        def read1(self, size=-1):
+            self._exited.wait(timeout=5)
+            return b""
+
+        def release(self):
+            self._exited.set()
+
+    class _ChattyTool:
+        instances = []
+
+        def __init__(self, argv, **kwargs):
+            self.argv = argv
+            self.stdout = _BlockingStream()
+            self.stderr = _BlockingStream()
+            self.returncode = None
+            _ChattyTool.instances.append(self)
+            seed = Path(argv[-1])
+            (seed.parent / APPIMAGE_NAME).write_bytes(b"new-bytes")
+
+        def poll(self):
+            return self.returncode
+
+        def communicate(self, timeout=None):
+            return "", ""
+
+        def terminate(self):
+            pass
+
+        def kill(self):
+            self.returncode = -9
+            self.stdout.release()
+            self.stderr.release()
+
+        def wait(self, timeout=None):
+            if self.returncode is None:
+                self.returncode = 0
+            self.stdout.release()
+            self.stderr.release()
+            return self.returncode
+
+    monkeypatch.setattr("core.appimage_update.subprocess.Popen", _ChattyTool)
+    monkeypatch.setattr("core.appimage_update._DELTA_POLL_INTERVAL", 0.01)
+    monkeypatch.setattr("core.appimage_update.APPIMAGEUPDATETOOL_TIMEOUT", 0.05)
+    with (
+        _appimage_info_patch(target),
+        patch("core.appimage_update.appimage_update_capable", return_value=True),
+        patch(
+            "core.appimage_update.read_appimage_update_info",
+            return_value="gh-releases-zsync|shitan198u|immich-go-gui|latest|Immich-Go-GUI-*-x86_64.AppImage.zsync",
+        ),
+        patch(
+            "core.appimage_update._ensure_updatetool",
+            return_value=Path("/tmp/appimageupdatetool.AppImage"),
+        ),
+    ):
+        result = update_appimage(release, environ={})
+    assert result.ok is False  # timed out, not blocked on the pipe
+    assert _ChattyTool.instances[-1].returncode == -9
 
 
 def test_appimage_zsync_update_info_targets_latest_release():

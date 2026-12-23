@@ -28,9 +28,11 @@ parent directory exists for another local user to own.
 import hashlib
 import logging
 import os
+import shutil
 import stat
 import subprocess
 import tempfile
+import threading
 import time
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
@@ -151,39 +153,24 @@ def _delta_update_info(release: GuiReleaseInfo, asset: GuiReleaseAsset) -> str:
     return f"gh-releases-zsync|{owner}|{repo}|{release.tag}|{asset.name}.zsync"
 
 
-def _snapshot_dir(parent: Path) -> dict[str, tuple[int, int, int]]:
-    """Map entry name to (st_ino, st_size, st_mtime_ns) via ``os.lstat``.
+def _cleanup_staging(staging: Path) -> None:
+    """Best-effort removal of a delta staging directory we created.
 
-    Entries that vanish mid-scan are skipped. Used to detect exactly what
-    a delta run created or replaced, independent of file mtimes.
+    Only real directories we made are recursed into; a symlinked root is
+    unlinked, never followed.
     """
-    snapshot: dict[str, tuple[int, int, int]] = {}
     try:
-        with os.scandir(parent) as entries:
-            for entry in entries:
-                try:
-                    st = os.lstat(entry.path)
-                except OSError:
-                    continue
-                snapshot[entry.name] = (st.st_ino, st.st_size, st.st_mtime_ns)
+        if os.path.islink(staging):
+            staging.unlink(missing_ok=True)
+            return
+        for child in staging.iterdir():
+            if child.is_symlink() or not child.is_dir():
+                child.unlink(missing_ok=True)
+            else:
+                _cleanup_staging(child)
+        staging.rmdir()
     except OSError:
-        _log.debug("directory snapshot failed for %s", parent, exc_info=True)
-    return snapshot
-
-
-def _remove_created(parent: Path, names: set[str]) -> None:
-    """Unlink only files/symlinks in *names*; leave directories untouched."""
-    for name in names:
-        try:
-            st = os.lstat(parent / name)
-        except OSError:
-            continue
-        if stat.S_ISDIR(st.st_mode):
-            continue
-        try:
-            (parent / name).unlink()
-        except OSError:
-            _log.debug("created-entry cleanup failed for %s", name, exc_info=True)
+        _log.debug("delta staging cleanup failed for %s", staging, exc_info=True)
 
 
 def _run_delta_update(
@@ -193,35 +180,65 @@ def _run_delta_update(
     cancel_check: Callable[[], bool] | None,
     update_info: str | None,
     expected_name: str | None,
-) -> tuple[Path | None, set[str]]:
-    """Run appimageupdatetool; return (staged new file, created names).
+) -> tuple[Path | None, Path | None]:
+    """Run appimageupdatetool on a seed copy; return (staged, staging_dir).
 
-    Without ``--overwrite`` the tool leaves the input untouched and
-    writes the new AppImage beside it (named after the filename in the
-    ``.zsync`` header). The caller verifies that staged file before
-    replacing the input. The returned set names every entry the run
-    created or changed in the AppImage's directory, so cleanup can be
-    scoped to exactly those entries. Cleanup of any created entries
-    happens inside before returning ``(None, set())`` on failure, so
-    callers never delete anything except a successfully returned
-    staged path.
+    The tool runs against a copy of the input inside an exclusively-owned
+    staging directory beside it (same filesystem, so the commit
+    ``os.replace`` is atomic). Every file the run creates lives in that
+    directory, so cleanup never infers ownership from directory
+    differences in the AppImage's folder. On any failure the staging
+    directory is removed before returning ``(None, None)``; on success the
+    caller owns both the staged file and the staging directory.
     """
     if expected_name is None:
-        return None, set()
+        return None, None
     if cancel_check and cancel_check():
-        return None, set()
+        return None, None
     args = [str(tool)]
     if update_info:
         args += ["--update-info", update_info]
-    args.append(str(info_path))
-    before = _snapshot_dir(info_path.parent)
     try:
-        proc = subprocess.Popen(
-            args, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True
+        staging = Path(
+            tempfile.mkdtemp(prefix=f".{info_path.name}.update-", dir=info_path.parent)
         )
+        seed = staging / info_path.name
+        shutil.copyfile(info_path, seed)
+        args.append(str(seed))
+        try:
+            proc = subprocess.Popen(
+                args, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True
+            )
+        except OSError as exc:
+            _log.warning("appimageupdatetool run failed: %s", exc)
+            return None, None
     except OSError as exc:
-        _log.warning("appimageupdatetool run failed: %s", exc)
-        return None, set()
+        _log.warning("appimageupdatetool staging failed: %s", exc)
+        return None, None
+    # Drain both pipes concurrently: the pinned tool flushes progress every
+    # 100 ms, so a blocked pipe would stall it while the poll loop waits.
+    # stderr is retained (bounded) for the non-zero-exit log.
+    stderr_tail: list[str] = []
+
+    def _drain(stream, capture: list[str] | None) -> None:
+        try:
+            while True:
+                chunk = stream.read1(4096)
+                if not chunk:
+                    break
+                if capture is not None:
+                    capture.append(chunk)
+                    if len(capture) > 4:
+                        del capture[0]
+        except (OSError, ValueError):
+            pass
+
+    readers = [
+        threading.Thread(target=_drain, args=(proc.stdout, None), daemon=True),
+        threading.Thread(target=_drain, args=(proc.stderr, stderr_tail), daemon=True),
+    ]
+    for reader in readers:
+        reader.start()
     deadline = time.monotonic() + APPIMAGEUPDATETOOL_TIMEOUT
     while True:
         rc = proc.poll()
@@ -235,53 +252,37 @@ def _run_delta_update(
                 proc.kill()
                 proc.wait()
             _log.warning("appimageupdatetool cancelled by user")
-            _remove_created(
-                info_path.parent, set(_snapshot_dir(info_path.parent)) - set(before)
-            )
-            return None, set()
+            _cleanup_staging(staging)
+            return None, None
         if time.monotonic() >= deadline:
             proc.kill()
             proc.wait()
             _log.warning("appimageupdatetool timed out")
-            _remove_created(
-                info_path.parent, set(_snapshot_dir(info_path.parent)) - set(before)
-            )
-            return None, set()
+            _cleanup_staging(staging)
+            return None, None
         time.sleep(_DELTA_POLL_INTERVAL)
+    for reader in readers:
+        reader.join(timeout=1)
     if rc != 0:
-        stdout, stderr = proc.communicate()
         _log.warning(
             "appimageupdatetool exited %d: %s",
             rc,
-            ((stderr or "") or (stdout or "")).strip()[:500],
+            "".join(stderr_tail).strip()[:500],
         )
-        _remove_created(
-            info_path.parent, set(_snapshot_dir(info_path.parent)) - set(before)
-        )
-        return None, set()
+        _cleanup_staging(staging)
+        return None, None
     if cancel_check and cancel_check():
-        _remove_created(
-            info_path.parent, set(_snapshot_dir(info_path.parent)) - set(before)
-        )
-        return None, set()
-    after = _snapshot_dir(info_path.parent)
-    created = {
-        name
-        for name, signature in after.items()
-        if name not in before or before[name] != signature
-    }
-    candidate = None
-    if expected_name in created:
-        try:
-            if stat.S_ISREG(os.lstat(info_path.parent / expected_name).st_mode):
-                candidate = info_path.parent / expected_name
-        except OSError:
-            candidate = None
-    if candidate is None:
+        _cleanup_staging(staging)
+        return None, None
+    candidate = staging / expected_name
+    try:
+        if not stat.S_ISREG(os.lstat(candidate).st_mode):
+            raise OSError("staged output is not a regular file")
+    except OSError:
         _log.warning("appimageupdatetool produced no staged output")
-        _remove_created(info_path.parent, created)
-        return None, set()
-    return candidate, created
+        _cleanup_staging(staging)
+        return None, None
+    return candidate, staging
 
 
 def _commit_delta(
@@ -290,19 +291,13 @@ def _commit_delta(
     staged: Path,
     *,
     cancel_check: Callable[[], bool] | None,
-    created_names: set[str],
 ) -> AppImageUpdateResult:
     """Verify a delta-staged file, then atomically replace the input.
 
-    Only a staged file the delta run itself created (``staged.name`` in
-    *created_names*) may be unlinked on rejection; a pre-existing file
-    with a colliding name is never touched.
+    *staged* lives inside an exclusively-owned staging directory, so it
+    is safe to unlink on rejection; the caller removes the staging
+    directory afterwards in all cases.
     """
-
-    def _discard() -> None:
-        if staged.name in created_names:
-            staged.unlink(missing_ok=True)
-
     asset = find_appimage_asset(release, release.version)
     if asset is None or staged.name != asset.name:
         _log.warning(
@@ -310,32 +305,27 @@ def _commit_delta(
             staged.name,
             asset.name if asset else None,
         )
-        _discard()
         return AppImageUpdateResult(
             False, "Delta update produced an unexpected file — update aborted."
         )
     checksums = fetch_linux_checksum_manifest(release)
     expected = checksums.get(asset.name)
     if not expected:
-        _discard()
         return AppImageUpdateResult(
             False,
             f"Checksum manifest has no entry for {asset.name} — update aborted.",
         )
     if not verify_sha256_file(staged, expected):
-        _discard()
         return AppImageUpdateResult(
             False, "Delta checksum verification failed — update aborted."
         )
     if cancel_check and cancel_check():
-        _discard()
         return AppImageUpdateResult(False, "Update cancelled.")
     staged.chmod(0o755)
     try:
         os.replace(staged, info_path)
     except OSError as exc:
         _log.warning("Delta replacement failed: %s", exc)
-        _discard()
         return AppImageUpdateResult(False, f"Update failed: {exc}")
     return AppImageUpdateResult(
         True,
@@ -498,29 +488,32 @@ def update_appimage(
                         tool_sha256=tool_sha256,
                     )
                     if tool is not None:
-                        staged, created_names = _run_delta_update(
+                        staged, staging = _run_delta_update(
                             info.path,
                             tool,
                             cancel_check=cancel_check,
                             update_info=_delta_update_info(release, asset),
                             expected_name=asset.name,
                         )
-                        if staged is not None:
-                            result = _commit_delta(
-                                release,
-                                info.path,
-                                staged,
-                                cancel_check=cancel_check,
-                                created_names=created_names,
-                            )
-                            if result.ok:
-                                return result
-                            if cancel_check and cancel_check():
-                                return result
-                            _log.info(
-                                "Delta staged file rejected; "
-                                "falling back to full download"
-                            )
+                        try:
+                            if staged is not None:
+                                result = _commit_delta(
+                                    release,
+                                    info.path,
+                                    staged,
+                                    cancel_check=cancel_check,
+                                )
+                                if result.ok:
+                                    return result
+                                if cancel_check and cancel_check():
+                                    return result
+                                _log.info(
+                                    "Delta staged file rejected; "
+                                    "falling back to full download"
+                                )
+                        finally:
+                            if staging is not None:
+                                _cleanup_staging(staging)
                 finally:
                     _remove_tree(update_dir)
             else:
