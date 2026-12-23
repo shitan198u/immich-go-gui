@@ -147,10 +147,15 @@ class ExecutionMixin:
         self.update_status()
 
         if getattr(self, "_pending_close_after_cancel", False):
+            skip_save = bool(getattr(self, "_discard_config_on_deferred_close", False))
+            self._discard_config_on_deferred_close = False
             # Finalization done: re-validate configuration before any forced
             # close, so edits made during the wait are not silently dropped
-            # by a successor launch against stale settings.
-            if self.has_unsaved_changes() or self.has_unsaved_server_details():
+            # by a successor launch against stale settings — unless the user
+            # explicitly chose Discard in the close prompt.
+            if not skip_save and (
+                self.has_unsaved_changes() or self.has_unsaved_server_details()
+            ):
                 if not self._save_pending_configuration(show_popup=False):
                     # Save failed (the save helper already showed the error):
                     # abort the deferred close so stale flags cannot fire

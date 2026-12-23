@@ -179,9 +179,7 @@ def _run_delta_update(
     try:
         try:
             staging = Path(
-                tempfile.mkdtemp(
-                    prefix=f".{info_path.name}.update-", dir=info_path.parent
-                )
+                tempfile.mkdtemp(prefix=".immich-go-gui-update-", dir=info_path.parent)
             )
             seed = staging / info_path.name
             shutil.copyfile(info_path, seed)
@@ -373,7 +371,7 @@ def _full_download_update(
     # via O_EXCL blocks a pre-planted symlink at the staging path, and
     # the fd stays open through download and verification so no path
     # lookup can be redirected by a swap at the staging name.
-    tmp = info_path.parent / f".{info_path.name}.update-{os.getpid()}.part"
+    tmp = info_path.parent / f".immich-go-gui-update-{os.getpid()}.part"
     try:
         fd = os.open(tmp, os.O_RDWR | os.O_CREAT | os.O_EXCL, 0o755)
     except FileExistsError:

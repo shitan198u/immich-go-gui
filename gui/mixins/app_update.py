@@ -244,6 +244,7 @@ class AppUpdateMixin:
         # intercepted below so it cannot bypass cancellation entirely.
         progress.canceled.connect(self._on_appimage_update_cancel_requested)
         progress.closeEvent = self._on_appimage_update_progress_close
+        progress.setMinimumDuration(0)
         progress.setValue(0)
         QThreadPool.globalInstance().start(
             _AppImageUpdateTask(self._appimage_update_signals, release, cancel_event)

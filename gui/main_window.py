@@ -154,6 +154,7 @@ class ImmichGoGUI(
         self.setMinimumSize(900, 600)
 
         self._pending_close_after_cancel = False
+        self._discard_config_on_deferred_close = False
         self._pending_restart_command = None
         self._quit_on_deferred_close = False
         self.log = setup_logging()
@@ -405,6 +406,7 @@ class ImmichGoGUI(
     def closeEvent(self, event):
         if getattr(self, "_force_close", False):
             self._pending_close_after_cancel = False
+            self._discard_config_on_deferred_close = False
             if self._cancel_active_manual_run() is False:
                 # A forced close (tray Quit) defers until the run finishes;
                 # the later quit intent supersedes any earlier restart, so
@@ -447,6 +449,7 @@ class ImmichGoGUI(
             clicked = box.clickedButton()
             if btn_tray is not None and clicked == btn_tray:
                 self._pending_close_after_cancel = False
+                self._discard_config_on_deferred_close = False
                 self._quit_on_deferred_close = False
                 self._pending_restart_command = None
                 self.hide()
@@ -459,6 +462,7 @@ class ImmichGoGUI(
                 return
             if clicked != btn_cancel_quit:
                 self._pending_close_after_cancel = False
+                self._discard_config_on_deferred_close = False
                 self._quit_on_deferred_close = False
                 self._pending_restart_command = None
                 event.ignore()
@@ -476,6 +480,7 @@ class ImmichGoGUI(
         if reply == QMessageBox.StandardButton.Cancel:
             self._pending_restart_command = None
             self._pending_close_after_cancel = False
+            self._discard_config_on_deferred_close = False
             self._quit_on_deferred_close = False
             event.ignore()
             return
@@ -483,12 +488,14 @@ class ImmichGoGUI(
             if not self._save_pending_configuration(show_popup=False):
                 self._pending_restart_command = None
                 self._pending_close_after_cancel = False
+                self._discard_config_on_deferred_close = False
                 self._quit_on_deferred_close = False
                 event.ignore()
                 return
 
         if cancel_manual_on_close:
             self._pending_close_after_cancel = False
+            self._discard_config_on_deferred_close = False
             if self._cancel_active_manual_run() is False:
                 pending_box = QMessageBox(self)
                 pending_box.setIcon(QMessageBox.Icon.Warning)
@@ -513,12 +520,16 @@ class ImmichGoGUI(
                         and self.has_active_manual_run()
                     ):
                         self._pending_close_after_cancel = True
+                        self._discard_config_on_deferred_close = (
+                            reply == QMessageBox.StandardButton.Discard
+                        )
                         event.ignore()
                         return
 
         if not getattr(self, "_restart_intent", False):
             self._pending_restart_command = None
         self._pending_close_after_cancel = False
+        self._discard_config_on_deferred_close = False
         self._quit_on_deferred_close = False
         self._is_closing = True
         self._shutdown_monitor_safely()

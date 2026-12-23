@@ -520,7 +520,7 @@ def test_update_appimage_full_download_staging_exists_fails_closed(tmp_path):
     target = tmp_path / "app.AppImage"
     target.write_bytes(b"old")
     target.chmod(0o755)
-    blocker = tmp_path / f".{target.name}.update-{os.getpid()}.part"
+    blocker = tmp_path / f".immich-go-gui-update-{os.getpid()}.part"
     blocker.symlink_to(target)
     release = _release([_asset(APPIMAGE_NAME)])
     with (
@@ -933,3 +933,58 @@ def test_appimage_zsync_update_info_targets_latest_release():
         "gh-releases-zsync|shitan198u|immich-go-gui|latest|"
         "Immich-Go-GUI-*-x86_64.AppImage.zsync"
     )
+
+
+def test_update_appimage_long_filename_stages_within_component_limit(
+    tmp_path, monkeypatch
+):
+    """A 230-byte installed basename must not overflow 255-byte staging names."""
+    long_name = ("a" * 221) + ".AppImage"
+    assert len(long_name) == 230
+    target = tmp_path / long_name
+    target.write_bytes(b"old")
+    target.chmod(0o755)
+    new_bytes = b"new-long-filename-bytes"
+    release = _release([_asset(APPIMAGE_NAME)])
+
+    # Full-download path
+    def _dl(_url, *, file_obj, **_kwargs):
+        file_obj.write(new_bytes)
+        return True
+
+    with (
+        patch("core.appimage_update.appimage_update_capable", return_value=True),
+        patch("core.appimage_update.read_appimage_update_info", return_value=None),
+        patch("core.appimage_update.download_file", side_effect=_dl),
+        patch(
+            "core.appimage_update.fetch_linux_checksum_manifest",
+            return_value={APPIMAGE_NAME: hashlib.sha256(new_bytes).hexdigest()},
+        ),
+    ):
+        result = update_appimage(release, environ={"APPIMAGE": str(target)})
+    assert result.ok is True
+    assert target.read_bytes() == new_bytes
+    assert sorted(p.name for p in tmp_path.iterdir()) == [long_name]
+
+    # Delta staging path
+    target.write_bytes(b"old")
+    _use_fake_delta_tool(monkeypatch, staged_bytes=new_bytes)
+    with (
+        patch("core.appimage_update.appimage_update_capable", return_value=True),
+        patch(
+            "core.appimage_update.read_appimage_update_info",
+            return_value="gh-releases-zsync|shitan198u|immich-go-gui|latest|x.zsync",
+        ),
+        patch(
+            "core.appimage_update._ensure_updatetool",
+            return_value=Path("/tmp/appimageupdatetool.AppImage"),
+        ),
+        patch(
+            "core.appimage_update.fetch_linux_checksum_manifest",
+            return_value={APPIMAGE_NAME: hashlib.sha256(new_bytes).hexdigest()},
+        ),
+    ):
+        result = update_appimage(release, environ={"APPIMAGE": str(target)})
+    assert result.ok is True
+    assert target.read_bytes() == new_bytes
+    assert sorted(p.name for p in tmp_path.iterdir()) == [long_name]
