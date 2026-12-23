@@ -23,6 +23,12 @@ finish-args:
   - --device=dri
   # Store Immich API keys in the desktop Secret Service keyring (falls back to secrets.toml).
   - --talk-name=org.freedesktop.secrets
+  # Tray icon: the Backup Monitor keeps running in the tray after the window is
+  # closed. Qt 6 registers the icon through this name.
+  - --talk-name=org.kde.StatusNotifierWatcher
+  # Tray balloon messages ("Minimized to tray", run finished) go through the
+  # desktop notification service; without it the call is filtered.
+  - --talk-name=org.freedesktop.Notifications
   # Allow reading, globbing, monitoring, and Archive writes inside your home directory.
   # App config and managed immich-go binaries remain in Flatpak's XDG app directories.
   - --filesystem=home

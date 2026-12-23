@@ -82,6 +82,9 @@ The GUI checks network state every 60 seconds and auto-pauses/resumes uploads ac
 !!! warning "Metered-connection detection is limited"
     Reliable metered-connection detection depends on platform APIs and is not fully implemented yet. On systems where it cannot be determined, the **No metered connections** policy may not block uploads. SSID matching and offline detection are functional.
 
+!!! note "Flatpak"
+    The Flatpak sandbox has no `nmcli` or `iwconfig`, so **Only specific Wi-Fi** cannot determine the current SSID and uploads stay paused under that policy.
+
 ## Activity-Based Auto-Pause
 
 The monitor can detect high-activity states (gaming, video editing, fullscreen apps) and pause uploads while you use your machine, then resume after a quiet period.
@@ -99,6 +102,9 @@ Two grace periods control responsiveness:
 - **Resume grace** (default 60 s) — how long the system must be quiet before uploads resume.
 
 Detection is best-effort and depends on platform support (for example, GPU/fullscreen detection is Windows-oriented). You can disable activity pausing entirely.
+
+!!! note "Flatpak"
+    The **Process list** method only sees processes inside the app's Flatpak sandbox, not applications running on the host.
 
 ## Retries
 

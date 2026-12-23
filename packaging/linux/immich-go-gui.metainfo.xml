@@ -37,6 +37,9 @@
     <keyword>immich</keyword>
     <keyword>uploader</keyword>
     <keyword>sync</keyword>
+    <keyword>takeout</keyword>
+    <keyword>icloud</keyword>
+    <keyword>archive</keyword>
   </keywords>
   <provides>
     <binary>Immich-Go-GUI</binary>

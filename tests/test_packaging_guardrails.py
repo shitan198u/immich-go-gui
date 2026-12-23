@@ -362,6 +362,8 @@ def test_flatpak_manifest_and_wrappers():
         "--socket=fallback-x11",
         "--device=dri",
         "--talk-name=org.freedesktop.secrets",
+        "--talk-name=org.kde.StatusNotifierWatcher",
+        "--talk-name=org.freedesktop.Notifications",
         "--filesystem=home",
         "--env=QT_QPA_PLATFORMTHEME=xdgdesktopportal",
     }
@@ -399,6 +401,9 @@ def test_flatpak_build_and_verify_wiring():
     assert "Immich-Go-GUI-$VERSION-Linux-x86_64.flatpak" in build_sh
     assert "--default-branch=stable" in build_sh
     assert "flatpak build-bundle" in build_sh
+    assert "system tray access" in build_sh
+    assert "desktop notifications" in build_sh
+    assert "nmcli and iwconfig" in build_sh
     assert 'RELEASE_TAG="${3:-}"' in build_sh
     assert "releases/tag/{release_tag}" in build_sh
 

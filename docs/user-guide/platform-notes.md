@@ -113,7 +113,7 @@ flatpak install --user ./Immich-Go-GUI-*-Linux-x86_64.flatpak
 flatpak run io.github.shitan198u.immich-go-gui
 ```
 
-The Flatpak bundle uses `org.freedesktop.Platform` `26.08`, embeds the Alacritty PTY in the Runs view (no external terminal), and grants network access, Wayland with `fallback-x11` display access, DRI GPU rendering, Secret Service keyring access, and read/write access to your Home folder (`--filesystem=home`) so user uploads/archives in Home work smoothly. Inside Flatpak, all application state stays inside `~/.var/app/io.github.shitan198u.immich-go-gui/`: settings, profiles, and fallback secrets are stored under `~/.var/app/io.github.shitan198u.immich-go-gui/config/immich-go-gui/`, while managed `immich-go` binaries are stored under `~/.var/app/io.github.shitan198u.immich-go-gui/data/immich-go-gui/bin/`.
+The Flatpak bundle uses `org.freedesktop.Platform` `26.08`, embeds the Alacritty PTY in the Runs view (no external terminal), and grants network access, Wayland with `fallback-x11` display access, DRI GPU rendering, Secret Service keyring access, system tray access (`org.kde.StatusNotifierWatcher`), desktop notifications (`org.freedesktop.Notifications`), and read/write access to your Home folder (`--filesystem=home`) so user uploads/archives in Home work smoothly. Inside Flatpak, all application state stays inside `~/.var/app/io.github.shitan198u.immich-go-gui/`: settings, profiles, and fallback secrets are stored under `~/.var/app/io.github.shitan198u.immich-go-gui/config/immich-go-gui/`, while managed `immich-go` binaries are stored under `~/.var/app/io.github.shitan198u.immich-go-gui/data/immich-go-gui/bin/`.
 
 External/NAS drives (`/mnt`, `/media`, `/run/media`) work via the **Browse** portal dialog. For typed, globbed, or monitored external paths, grant access via Flatseal or `flatpak override`:
 
@@ -124,6 +124,8 @@ flatpak override --user --filesystem=/mnt/your-drive:ro io.github.shitan198u.imm
 # Read-write access for writable Archive destination folders:
 flatpak override --user --filesystem=/mnt/your-drive io.github.shitan198u.immich-go-gui
 ```
+
+Inside Flatpak, the sandbox has no `nmcli` or `iwconfig`, so the Monitor's **Only specific Wi-Fi** policy cannot read the SSID and uploads stay paused. Process-list activity detection also only sees processes inside the sandbox, not host applications.
 
 ### Portable tarball
 
