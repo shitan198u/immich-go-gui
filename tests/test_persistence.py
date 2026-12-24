@@ -210,11 +210,12 @@ def test_close_event_server_dirty_calls_save_server_details(gui, monkeypatch):
         "_prompt_save_pending_configuration",
         lambda context: QMessageBox.StandardButton.Save,
     )
-    monkeypatch.setattr(
-        gui,
-        "save_server_details",
-        lambda show_popup=True: calls.__setitem__("server", calls["server"] + 1),
-    )
+
+    def _fake_save_server_details(show_popup=True):
+        calls["server"] += 1
+        gui._mark_server_details_clean()
+
+    monkeypatch.setattr(gui, "save_server_details", _fake_save_server_details)
     monkeypatch.setattr(
         gui,
         "save_configuration",

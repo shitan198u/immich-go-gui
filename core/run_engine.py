@@ -15,6 +15,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+from .appimage_detect import _APPIMAGE_LD_MARKERS, restore_appimage_ld_library_path
 from .binary_manager import scrub_sensitive_env, strip_sensitive_env_keys
 from .config_manager import resolve_profile_name
 from .models import CommandPlan, RunRecord, RunStatus
@@ -26,13 +27,6 @@ from .run_history import (
 )
 
 _log = logging.getLogger(__name__)
-
-_APPIMAGE_LD_MARKERS = frozenset(
-    {
-        "IMMICH_GO_GUI_UNSET_LD_LIBRARY_PATH",
-        "IMMICH_GO_GUI_ORIG_LD_LIBRARY_PATH",
-    }
-)
 
 
 def prepare_pty_environment(plan_env: dict[str, str] | None = None) -> dict[str, str]:
@@ -53,15 +47,12 @@ def prepare_pty_environment(plan_env: dict[str, str] | None = None) -> dict[str,
     for key, val in caller_extra.items():
         if key not in _APPIMAGE_LD_MARKERS:
             child_env[key] = val
+    if unset_ld is not None:
+        child_env["IMMICH_GO_GUI_UNSET_LD_LIBRARY_PATH"] = unset_ld
+    if orig_ld is not None:
+        child_env["IMMICH_GO_GUI_ORIG_LD_LIBRARY_PATH"] = orig_ld
 
-    if unset_ld:
-        child_env.pop("LD_LIBRARY_PATH", None)
-    elif orig_ld is not None:
-        child_env["LD_LIBRARY_PATH"] = orig_ld
-
-    for key in _APPIMAGE_LD_MARKERS:
-        child_env.pop(key, None)
-
+    child_env = restore_appimage_ld_library_path(child_env)
     strip_sensitive_env_keys(child_env)
 
     child_env["TERM"] = "xterm-256color"

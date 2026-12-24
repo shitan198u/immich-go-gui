@@ -52,7 +52,10 @@ def test_close_event_save_prompt(gui, monkeypatch):
     monkeypatch.setattr(
         gui,
         "_save_pending_configuration",
-        lambda show_popup=False: calls.__setitem__("pending", calls["pending"] + 1),
+        lambda show_popup=False: (
+            calls.__setitem__("pending", calls["pending"] + 1),
+            True,
+        )[1],
     )
     gui._mark_configuration_clean()
     gui._mark_server_details_clean()
@@ -77,7 +80,10 @@ def test_close_event_both_tracks_dirty_single_prompt(gui, monkeypatch):
     monkeypatch.setattr(
         gui,
         "_save_pending_configuration",
-        lambda show_popup=False: calls.__setitem__("pending", calls["pending"] + 1),
+        lambda show_popup=False: (
+            calls.__setitem__("pending", calls["pending"] + 1),
+            True,
+        )[1],
     )
     gui._mark_configuration_clean()
     gui._mark_server_details_clean()

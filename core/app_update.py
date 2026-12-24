@@ -2,9 +2,13 @@
 
 from __future__ import annotations
 
+import hashlib
 import logging
 import re
-from dataclasses import dataclass
+from collections.abc import Callable
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any, BinaryIO
 
 from core.binary_manager import clean_version
 
@@ -57,12 +61,36 @@ def is_parseable_semver(version: str) -> bool:
 GITHUB_REPO = "shitan198u/immich-go-gui"
 LATEST_RELEASE_URL = f"https://api.github.com/repos/{GITHUB_REPO}/releases/latest"
 
+APPIMAGE_ASSET_GLOB = "Immich-Go-GUI-*-x86_64.AppImage"
+
+
+def appimage_zsync_update_info() -> str:
+    """Update info embedded in built AppImages for ``appimageupdatetool``.
+
+    ``gh-releases-zsync`` (not a pinned ``zsync|<url>``) makes the tool
+    resolve ``/releases/latest`` and pick the newest matching asset, so an
+    image built as 1.7.0 can delta-update to 1.8.0. The filename is a
+    glob (``*`` + pattern, sorted newest-first upstream); the ``.zsync``
+    asset name is derived by appending ``.zsync`` to the AppImage name.
+    Upstream splits ``owner/repo`` into separate components.
+    """
+    owner, repo = GITHUB_REPO.split("/", 1)
+    return f"gh-releases-zsync|{owner}|{repo}|latest|{APPIMAGE_ASSET_GLOB}.zsync"
+
+
+@dataclass
+class GuiReleaseAsset:
+    name: str
+    browser_download_url: str
+    size: int
+
 
 @dataclass
 class GuiReleaseInfo:
     tag: str
     version: str
     html_url: str
+    assets: list[GuiReleaseAsset] = field(default_factory=list)
 
 
 def get_latest_gui_release() -> GuiReleaseInfo | None:
@@ -86,7 +114,12 @@ def get_latest_gui_release() -> GuiReleaseInfo | None:
             return None
         if not html_url:
             html_url = f"https://github.com/{GITHUB_REPO}/releases/latest"
-        return GuiReleaseInfo(tag=tag, version=version, html_url=html_url)
+        return GuiReleaseInfo(
+            tag=tag,
+            version=version,
+            html_url=html_url,
+            assets=_parse_release_assets(data.get("assets")),
+        )
     except Exception as exc:
         _log.warning("Failed to fetch latest GUI release: %s", exc)
         return None
@@ -113,3 +146,155 @@ def is_update_available(installed_version: str, latest_version: str) -> bool:
         return Version(latest) > Version(installed)
     except InvalidVersion:
         return False
+
+
+_SHA256_LINE_RE = re.compile(r"^([0-9a-fA-F]{64})\s+\*?(.+?)\s*$")
+
+
+def _parse_release_assets(raw: Any) -> list[GuiReleaseAsset]:
+    """Parse the GitHub API ``assets`` array; tolerate missing/odd entries."""
+    if not isinstance(raw, list):
+        return []
+    assets: list[GuiReleaseAsset] = []
+    for entry in raw:
+        if not isinstance(entry, dict):
+            continue
+        name = str(entry.get("name", "")).strip()
+        url = str(entry.get("browser_download_url", "")).strip()
+        if not name or not url:
+            continue
+        try:
+            size = int(entry.get("size") or 0)
+        except (TypeError, ValueError):
+            size = 0
+        assets.append(GuiReleaseAsset(name=name, browser_download_url=url, size=size))
+    return assets
+
+
+def find_appimage_asset(
+    release: GuiReleaseInfo, version: str
+) -> GuiReleaseAsset | None:
+    """Return the x86_64 AppImage asset for *version*, or None."""
+    pattern = re.compile(rf"^Immich-Go-GUI-{re.escape(version)}-x86_64\.AppImage$")
+    for asset in release.assets:
+        if pattern.match(asset.name):
+            return asset
+    return None
+
+
+def find_checksum_manifest_asset(
+    release: GuiReleaseInfo, version: str
+) -> GuiReleaseAsset | None:
+    """Return the Linux SHA256SUMS manifest asset for *version*, or None."""
+    name = f"Immich-Go-GUI-{version}-linux-SHA256SUMS.txt"
+    for asset in release.assets:
+        if asset.name == name:
+            return asset
+    return None
+
+
+def parse_sha256_manifest(content: str) -> dict[str, str]:
+    """Parse ``sha256sum`` output into ``basename -> lowercase_hex``.
+
+    Mirrors scripts/verify_release_assets.py:parse_sha256_manifest (kept
+    separate: scripts must not be imported from core/).
+    """
+    entries: dict[str, str] = {}
+    for raw_line in content.splitlines():
+        line = raw_line.strip()
+        if not line:
+            continue
+        match = _SHA256_LINE_RE.match(line)
+        if not match:
+            continue
+        entries[Path(match.group(2)).name] = match.group(1).lower()
+    return entries
+
+
+def fetch_linux_checksum_manifest(release: GuiReleaseInfo) -> dict[str, str]:
+    """Fetch and parse the Linux SHA256SUMS manifest; {} on any failure."""
+    asset = find_checksum_manifest_asset(release, release.version)
+    if asset is None:
+        _log.warning("No linux SHA256SUMS asset for v%s", release.version)
+        return {}
+    try:
+        req = globals().get("requests")
+        if req is None:
+            import requests as req
+
+            globals()["requests"] = req
+        res = req.get(asset.browser_download_url, timeout=15)
+        res.raise_for_status()
+        return parse_sha256_manifest(res.text)
+    except Exception as exc:
+        _log.warning("Failed to fetch linux checksum manifest: %s", exc)
+        return {}
+
+
+def download_file(
+    url: str,
+    dest: Path | None = None,
+    *,
+    progress_cb: Callable[[int], None] | None = None,
+    cancel_check: Callable[[], bool] | None = None,
+    timeout: int = 60,
+    file_obj: BinaryIO | None = None,
+) -> bool:
+    """Stream *url* to *dest* (or *file_obj*) in 1 MiB chunks.
+
+    False on any error/cancel. Callers pass a ``*.part`` path and delete
+    it on failure. Progress is reported as percent (0-100) when a
+    content-length is available. When *file_obj* is given, chunks are
+    written into it and ownership (open/close) stays with the caller.
+    """
+    try:
+        req = globals().get("requests")
+        if req is None:
+            import requests as req
+
+            globals()["requests"] = req
+        with req.get(url, stream=True, timeout=timeout) as res:
+            res.raise_for_status()
+            total = int(res.headers.get("content-length", 0) or 0)
+            downloaded = 0
+            if file_obj is not None:
+                f = file_obj
+                for chunk in res.iter_content(chunk_size=1024 * 1024):
+                    if cancel_check and cancel_check():
+                        return False
+                    if not chunk:
+                        continue
+                    downloaded += len(chunk)
+                    f.write(chunk)
+                    if total > 0 and progress_cb:
+                        progress_cb(min(100, int(downloaded * 100 / total)))
+            else:
+                assert dest is not None
+                with open(dest, "wb") as f:
+                    for chunk in res.iter_content(chunk_size=1024 * 1024):
+                        if cancel_check and cancel_check():
+                            return False
+                        if not chunk:
+                            continue
+                        downloaded += len(chunk)
+                        f.write(chunk)
+                        if total > 0 and progress_cb:
+                            progress_cb(min(100, int(downloaded * 100 / total)))
+        return True
+    except Exception as exc:
+        _log.warning("Download of %s failed: %s", url, exc)
+        return False
+
+
+def verify_sha256_file(path: Path, expected: str) -> bool:
+    """Streamed SHA-256 check; empty expected digest is always False."""
+    if not expected:
+        return False
+    try:
+        digest = hashlib.sha256()
+        with open(path, "rb") as f:
+            for chunk in iter(lambda: f.read(1024 * 1024), b""):
+                digest.update(chunk)
+    except OSError:
+        return False
+    return digest.hexdigest().lower() == expected.lower()

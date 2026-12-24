@@ -131,6 +131,102 @@ def test_close_event_prompts_on_active_manual_run(gui, monkeypatch) -> None:
     assert cancelled_calls == [True]
 
 
+def test_close_event_declined_restart_clears_pending(gui, monkeypatch) -> None:
+    monkeypatch.setattr(gui, "has_active_manual_run", lambda: True)
+    monkeypatch.setattr(gui, "_cancel_active_manual_run", lambda: True)
+    monkeypatch.setattr(gui, "has_unsaved_changes", lambda: False)
+    monkeypatch.setattr(gui, "has_unsaved_server_details", lambda: False)
+    monkeypatch.setattr(gui.tray_manager, "tray_available", True)
+    monkeypatch.setattr(gui, "_pending_restart_command", ["/tmp/new.AppImage"])
+
+    def fake_exec_stay(box):
+        for btn in box.buttons():
+            if "Don't Quit" in btn.text():
+                box._clicked = btn
+        return 0
+
+    monkeypatch.setattr(QMessageBox, "exec", fake_exec_stay)
+    monkeypatch.setattr(
+        QMessageBox, "clickedButton", lambda box: getattr(box, "_clicked", None)
+    )
+    ev1 = QCloseEvent()
+    gui.closeEvent(ev1)
+    assert not ev1.isAccepted()
+    assert gui._pending_restart_command is None
+
+    monkeypatch.setattr(gui, "_pending_restart_command", ["/tmp/new.AppImage"])
+
+    def fake_exec_tray(box):
+        for btn in box.buttons():
+            if "Keep in Tray" in btn.text():
+                box._clicked = btn
+        return 0
+
+    monkeypatch.setattr(QMessageBox, "exec", fake_exec_tray)
+    ev2 = QCloseEvent()
+    gui.closeEvent(ev2)
+    assert not ev2.isAccepted()
+    assert gui._pending_restart_command is None
+
+
+def test_close_event_deferred_cancel_preserves_pending_restart(
+    gui, monkeypatch
+) -> None:
+    monkeypatch.setattr(gui, "has_active_manual_run", lambda: True)
+    monkeypatch.setattr(gui, "_cancel_active_manual_run", lambda: False)
+    monkeypatch.setattr(gui, "has_unsaved_changes", lambda: False)
+    monkeypatch.setattr(gui, "has_unsaved_server_details", lambda: False)
+    monkeypatch.setattr(gui.tray_manager, "tray_available", True)
+    monkeypatch.setattr(gui, "_pending_restart_command", ["/tmp/new.AppImage"])
+    monkeypatch.setattr(gui, "_pending_close_after_cancel", False)
+    monkeypatch.setattr(gui, "_quit_on_deferred_close", False)
+
+    # "Cancel Run & Quit", then "Wait & Close When Saved" on the pending box.
+    def fake_exec(box):
+        for btn in box.buttons():
+            if "Cancel Run" in btn.text() or "Wait" in btn.text():
+                box._clicked = btn
+        return 0
+
+    monkeypatch.setattr(QMessageBox, "exec", fake_exec)
+    monkeypatch.setattr(
+        QMessageBox, "clickedButton", lambda box: getattr(box, "_clicked", None)
+    )
+    event = QCloseEvent()
+    gui.closeEvent(event)
+    assert not event.isAccepted()
+    assert gui._pending_close_after_cancel is True
+    assert gui._pending_restart_command == ["/tmp/new.AppImage"]
+
+    # Simulate the earlier decline: no pending restart remains, so the
+    # deferred finish must not launch anything.
+    monkeypatch.setattr(gui, "_pending_restart_command", None)
+    monkeypatch.setattr(gui, "_pending_close_after_cancel", True)
+    monkeypatch.setattr(gui, "close", lambda: True)
+    sentinel = []
+    monkeypatch.setattr(
+        gui, "_launch_pending_restart", lambda: sentinel.append("launched")
+    )
+    monkeypatch.setattr(gui, "_set_runs_nav_live", lambda *_: None)
+    monkeypatch.setattr(gui, "update_status", lambda: None)
+    rec = RunRecord(
+        run_id="deferred_1",
+        profile_name=gui.app_config.profile_name,
+        tab_key="upload-folder",
+        dry_run=True,
+        status=RunStatus.SUCCEEDED,
+        display_command="immich-go upload from-folder --dry-run /photos",
+        started_at="2026-01-01T12:00:00+00:00",
+        finished_at="2026-01-01T12:00:05+00:00",
+        duration_seconds=5.0,
+        exit_code=0,
+        log_path="",
+    )
+    gui._on_manual_run_finished(rec)
+    assert sentinel == []
+    assert gui._pending_close_after_cancel is False
+
+
 def test_execution_launches_in_runs_page_and_resets_on_finish(
     gui, tmp_path, qapp, monkeypatch
 ) -> None:
@@ -934,6 +1030,228 @@ def test_close_event_vetoes_clear_deferred_close(gui, monkeypatch) -> None:
         gui._quit_on_deferred_close = False
 
 
+def test_tray_quit_clears_pending_restart_when_deferred(gui, monkeypatch) -> None:
+    """A later tray Quit supersedes an earlier pending restart.
+
+    When the forced close defers (run finalization pending), the pending
+    restart command must not survive: completion must quit, not relaunch.
+    """
+    gui.show()
+    monkeypatch.setattr(gui, "_pending_restart_command", ["/tmp/new.AppImage"])
+    monkeypatch.setattr(gui, "_pending_close_after_cancel", False)
+    monkeypatch.setattr(gui, "_quit_on_deferred_close", False)
+    monkeypatch.setattr(gui, "_cancel_active_manual_run", lambda: False)
+    monkeypatch.setattr(gui, "_force_close", False, raising=False)
+
+    gui.tray_manager._quit_app()
+    assert gui._pending_close_after_cancel is True
+    assert gui._pending_restart_command is None
+    assert gui._quit_on_deferred_close is True
+
+
+def test_deferred_close_revalidates_configuration(gui, monkeypatch) -> None:
+    """Edits made while finalization is pending must not be silently dropped."""
+    monkeypatch.setattr(gui, "_pending_close_after_cancel", True)
+    monkeypatch.setattr(gui, "_quit_on_deferred_close", True)
+    monkeypatch.setattr(gui, "_force_close", True)
+    monkeypatch.setattr(gui, "_pending_restart_command", ["/tmp/new.AppImage"])
+    monkeypatch.setattr(gui, "has_unsaved_changes", lambda: True)
+    monkeypatch.setattr(gui, "has_unsaved_server_details", lambda: False)
+    saved = []
+    monkeypatch.setattr(
+        gui,
+        "_save_pending_configuration",
+        lambda show_popup=False: (saved.append(True), False)[1],
+    )
+    close_calls = []
+    monkeypatch.setattr(gui, "close", lambda: close_calls.append(True) or True)
+    launched = []
+    monkeypatch.setattr(gui, "_launch_pending_restart", lambda: launched.append(True))
+    rec = RunRecord(
+        run_id="deferred_save_1",
+        profile_name=gui.app_config.profile_name,
+        tab_key="upload-folder",
+        dry_run=True,
+        status=RunStatus.SUCCEEDED,
+        display_command="immich-go upload from-folder --dry-run /photos",
+        started_at="2026-01-01T12:00:00+00:00",
+        finished_at="2026-01-01T12:00:05+00:00",
+        duration_seconds=5.0,
+        exit_code=0,
+        log_path="",
+    )
+    gui._on_manual_run_finished(rec)
+    assert saved == [True]
+    assert launched == []
+    assert close_calls == []
+    assert gui._pending_close_after_cancel is False
+    assert gui._pending_restart_command is None
+    assert gui._quit_on_deferred_close is False
+    assert gui._force_close is False
+    # The aborted close must not fire when a later unrelated run finishes.
+    gui._on_manual_run_finished(rec)
+    assert close_calls == []
+    assert launched == []
+    # A subsequent close must follow the normal save prompt instead of force-closing.
+    prompts = []
+    monkeypatch.setattr(gui, "has_active_manual_run", lambda: False)
+    monkeypatch.setattr(
+        gui,
+        "_prompt_save_pending_configuration",
+        lambda _ctx: (prompts.append(_ctx), QMessageBox.StandardButton.Cancel)[1],
+    )
+    from PySide6.QtGui import QCloseEvent
+
+    ev = QCloseEvent()
+    gui.closeEvent(ev)
+    assert not ev.isAccepted()
+    assert prompts == ["closing"]
+
+
+def test_deferred_close_respects_discard_choice(gui, monkeypatch) -> None:
+    """Explicit Discard during closeEvent must not be overridden on finalization."""
+    snapshot = (gui._collect_persisted_state(), gui._collect_server_snapshot())
+    monkeypatch.setattr(gui, "_pending_close_after_cancel", True)
+    monkeypatch.setattr(gui, "_discard_config_on_deferred_close", True)
+    monkeypatch.setattr(gui, "_discarded_config_snapshot", snapshot)
+    monkeypatch.setattr(gui, "_quit_on_deferred_close", True)
+    monkeypatch.setattr(gui, "_pending_restart_command", ["/tmp/new.AppImage"])
+    monkeypatch.setattr(gui, "has_unsaved_changes", lambda: True)
+    monkeypatch.setattr(gui, "has_unsaved_server_details", lambda: False)
+    saved = []
+    monkeypatch.setattr(
+        gui,
+        "_save_pending_configuration",
+        lambda show_popup=False: (saved.append(True), True)[1],
+    )
+    close_calls = []
+    monkeypatch.setattr(gui, "close", lambda: close_calls.append(True) or True)
+    launched = []
+    monkeypatch.setattr(gui, "_launch_pending_restart", lambda: launched.append(True))
+    rec = RunRecord(
+        run_id="deferred_discard_1",
+        profile_name=gui.app_config.profile_name,
+        tab_key="upload-folder",
+        dry_run=True,
+        status=RunStatus.SUCCEEDED,
+        display_command="immich-go upload from-folder --dry-run /photos",
+        started_at="2026-01-01T12:00:00+00:00",
+        finished_at="2026-01-01T12:00:05+00:00",
+        duration_seconds=5.0,
+        exit_code=0,
+        log_path="",
+    )
+    gui._on_manual_run_finished(rec)
+    assert saved == []
+    assert close_calls == [True]
+    assert launched == [True]
+    assert gui._pending_close_after_cancel is False
+    assert gui._discard_config_on_deferred_close is False
+    assert gui._discarded_config_snapshot is None
+    assert gui._quit_on_deferred_close is False
+
+
+def test_deferred_close_reprompts_when_config_changes_after_discard(
+    gui, monkeypatch
+) -> None:
+    """Edits made after Discard + Wait must trigger a fresh save decision."""
+    initial_snapshot = (
+        gui._collect_persisted_state(),
+        gui._collect_server_snapshot(),
+    )
+    monkeypatch.setattr(gui, "_pending_close_after_cancel", True)
+    monkeypatch.setattr(gui, "_discard_config_on_deferred_close", True)
+    monkeypatch.setattr(gui, "_discarded_config_snapshot", initial_snapshot)
+    monkeypatch.setattr(gui, "_quit_on_deferred_close", True)
+    monkeypatch.setattr(gui, "_force_close", True)
+    monkeypatch.setattr(gui, "_pending_restart_command", ["/tmp/new.AppImage"])
+    monkeypatch.setattr(gui, "has_unsaved_changes", lambda: True)
+    monkeypatch.setattr(gui, "has_unsaved_server_details", lambda: False)
+    orig_server = gui.inputs["config"]["server"].text()
+    gui.inputs["config"]["server"].setText("http://changed-during-wait:2283")
+    prompts = []
+    monkeypatch.setattr(
+        gui,
+        "_prompt_save_pending_configuration",
+        lambda _ctx: (prompts.append(_ctx), QMessageBox.StandardButton.Cancel)[1],
+    )
+    close_calls = []
+    monkeypatch.setattr(gui, "close", lambda: close_calls.append(True) or True)
+    launched = []
+    monkeypatch.setattr(gui, "_launch_pending_restart", lambda: launched.append(True))
+    rec = RunRecord(
+        run_id="deferred_discard_changed_1",
+        profile_name=gui.app_config.profile_name,
+        tab_key="upload-folder",
+        dry_run=True,
+        status=RunStatus.SUCCEEDED,
+        display_command="immich-go upload from-folder --dry-run /photos",
+        started_at="2026-01-01T12:00:00+00:00",
+        finished_at="2026-01-01T12:00:05+00:00",
+        duration_seconds=5.0,
+        exit_code=0,
+        log_path="",
+    )
+    try:
+        gui._on_manual_run_finished(rec)
+        assert prompts == ["closing"]
+        assert close_calls == []
+        assert launched == []
+        assert gui._pending_close_after_cancel is False
+        assert gui._discard_config_on_deferred_close is False
+        assert gui._discarded_config_snapshot is None
+        assert gui._pending_restart_command is None
+        assert gui._quit_on_deferred_close is False
+        assert gui._force_close is False
+    finally:
+        gui.inputs["config"]["server"].setText(orig_server)
+
+
+def test_close_event_sets_discard_flag_for_deferred_close(gui, monkeypatch) -> None:
+    """Discard + Wait in closeEvent marks the deferred close to skip auto-save."""
+    from PySide6.QtGui import QCloseEvent
+
+    orig_force = getattr(gui, "_force_close", False)
+    try:
+        gui._force_close = False
+        gui._pending_close_after_cancel = False
+        gui._discard_config_on_deferred_close = False
+        gui._discarded_config_snapshot = None
+        monkeypatch.setattr(gui, "has_active_manual_run", lambda: True)
+        monkeypatch.setattr(gui, "_cancel_active_manual_run", lambda: False)
+        monkeypatch.setattr(
+            gui,
+            "_prompt_save_pending_configuration",
+            lambda _ctx: QMessageBox.StandardButton.Discard,
+        )
+        monkeypatch.setattr(
+            QMessageBox, "clickedButton", lambda box: getattr(box, "_clicked", None)
+        )
+
+        def _fake_exec(box):
+            for btn in box.buttons():
+                if "Wait" in btn.text() or "Cancel Run" in btn.text():
+                    box._clicked = btn
+                    break
+            return 0
+
+        monkeypatch.setattr(QMessageBox, "exec", _fake_exec)
+        ev = QCloseEvent()
+        gui.closeEvent(ev)
+        assert not ev.isAccepted()
+        assert gui._pending_close_after_cancel is True
+        assert gui._discard_config_on_deferred_close is True
+        assert gui._discarded_config_snapshot == (
+            gui._collect_persisted_state(),
+            gui._collect_server_snapshot(),
+        )
+    finally:
+        gui._force_close = orig_force
+        gui._pending_close_after_cancel = False
+        gui._discard_config_on_deferred_close = False
+        gui._discarded_config_snapshot = None
+
+
 def test_close_wait_dialog_accepts_when_run_finished_during_exec(
     gui, monkeypatch
 ) -> None:
@@ -1055,5 +1373,28 @@ def test_close_wait_dialog_accepts_when_run_finished_during_exec(
         page.terminal_canvas.detach_session()
         gui._pending_close_after_cancel = False
         gui._quit_on_deferred_close = False
+        gui._force_close = orig_force
+        gui._is_closing = orig_closing
+
+
+def test_force_close_cancels_active_appimage_update(gui, monkeypatch) -> None:
+    """Tray Quit / forced close must signal an active AppImage update to cancel."""
+    import threading
+
+    from PySide6.QtGui import QCloseEvent
+
+    cancel_event = threading.Event()
+    orig_force = getattr(gui, "_force_close", False)
+    orig_closing = getattr(gui, "_is_closing", False)
+    monkeypatch.setattr(gui, "_appimage_update_cancel", cancel_event, raising=False)
+    monkeypatch.setattr(gui, "_cancel_active_manual_run", lambda: True)
+    monkeypatch.setattr(gui, "_shutdown_monitor_safely", lambda: None)
+    try:
+        gui._force_close = True
+        ev = QCloseEvent()
+        gui.closeEvent(ev)
+        assert ev.isAccepted()
+        assert cancel_event.is_set()
+    finally:
         gui._force_close = orig_force
         gui._is_closing = orig_closing

@@ -15,6 +15,7 @@ def _sample_release_data(version: str = "1.6.0", mac_arch: str = "arm64"):
     h = lambda ch: ch * 64  # noqa: E731
     linux_names = [
         f"Immich-Go-GUI-{version}-x86_64.AppImage",
+        f"Immich-Go-GUI-{version}-x86_64.AppImage.zsync",
         f"Immich-Go-GUI-{version}-Linux-x86_64.deb",
         f"Immich-Go-GUI-{version}-Linux-x86_64.rpm",
         f"Immich-Go-GUI-{version}-Linux-x86_64-Portable.tar.gz",
@@ -84,7 +85,7 @@ def _sample_release_data(version: str = "1.6.0", mac_arch: str = "arm64"):
     return assets, checksum_texts
 
 
-def test_verify_release_completeness_accepts_full_11_assets() -> None:
+def test_verify_release_completeness_accepts_full_12_assets() -> None:
     assets, checksum_texts = _sample_release_data("1.6.0", mac_arch="arm64")
     assert verify_release_completeness("1.6.0", assets, checksum_texts) == []
 
