@@ -157,7 +157,7 @@ def test_create_profile_rechecks_uniqueness_inside_lock(tmp_path, monkeypatch):
     import pytest
 
     from core import profile_manager
-    from core.profile_manager import clear_profiles_cache, profile_dir
+    from core.profile_manager import clear_profiles_cache
 
     cfg_dir = tmp_path / "config_dir"
     monkeypatch.setenv("IMMICH_GO_GUI_CONFIG", str(cfg_dir / "config.toml"))
@@ -168,9 +168,9 @@ def test_create_profile_rechecks_uniqueness_inside_lock(tmp_path, monkeypatch):
 
     with pytest.raises(ValueError, match="already exists"):
         create_profile("WORK")
-    assert not profile_dir("WORK").exists()
     names = [p.name for p in original_list_profiles()]
-    assert names.count("work") == 1
+    assert "WORK" not in names
+    assert [name.lower() for name in names].count("work") == 1
 
 
 def test_delete_profile_resets_concurrent_active_selection(tmp_path, monkeypatch):
