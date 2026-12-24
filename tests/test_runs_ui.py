@@ -1053,6 +1053,7 @@ def test_deferred_close_revalidates_configuration(gui, monkeypatch) -> None:
     """Edits made while finalization is pending must not be silently dropped."""
     monkeypatch.setattr(gui, "_pending_close_after_cancel", True)
     monkeypatch.setattr(gui, "_quit_on_deferred_close", True)
+    monkeypatch.setattr(gui, "_force_close", True)
     monkeypatch.setattr(gui, "_pending_restart_command", ["/tmp/new.AppImage"])
     monkeypatch.setattr(gui, "has_unsaved_changes", lambda: True)
     monkeypatch.setattr(gui, "has_unsaved_server_details", lambda: False)
@@ -1086,16 +1087,33 @@ def test_deferred_close_revalidates_configuration(gui, monkeypatch) -> None:
     assert gui._pending_close_after_cancel is False
     assert gui._pending_restart_command is None
     assert gui._quit_on_deferred_close is False
+    assert gui._force_close is False
     # The aborted close must not fire when a later unrelated run finishes.
     gui._on_manual_run_finished(rec)
     assert close_calls == []
     assert launched == []
+    # A subsequent close must follow the normal save prompt instead of force-closing.
+    prompts = []
+    monkeypatch.setattr(gui, "has_active_manual_run", lambda: False)
+    monkeypatch.setattr(
+        gui,
+        "_prompt_save_pending_configuration",
+        lambda _ctx: (prompts.append(_ctx), QMessageBox.StandardButton.Cancel)[1],
+    )
+    from PySide6.QtGui import QCloseEvent
+
+    ev = QCloseEvent()
+    gui.closeEvent(ev)
+    assert not ev.isAccepted()
+    assert prompts == ["closing"]
 
 
 def test_deferred_close_respects_discard_choice(gui, monkeypatch) -> None:
     """Explicit Discard during closeEvent must not be overridden on finalization."""
+    snapshot = (gui._collect_persisted_state(), gui._collect_server_snapshot())
     monkeypatch.setattr(gui, "_pending_close_after_cancel", True)
     monkeypatch.setattr(gui, "_discard_config_on_deferred_close", True)
+    monkeypatch.setattr(gui, "_discarded_config_snapshot", snapshot)
     monkeypatch.setattr(gui, "_quit_on_deferred_close", True)
     monkeypatch.setattr(gui, "_pending_restart_command", ["/tmp/new.AppImage"])
     monkeypatch.setattr(gui, "has_unsaved_changes", lambda: True)
@@ -1129,7 +1147,64 @@ def test_deferred_close_respects_discard_choice(gui, monkeypatch) -> None:
     assert launched == [True]
     assert gui._pending_close_after_cancel is False
     assert gui._discard_config_on_deferred_close is False
+    assert gui._discarded_config_snapshot is None
     assert gui._quit_on_deferred_close is False
+
+
+def test_deferred_close_reprompts_when_config_changes_after_discard(
+    gui, monkeypatch
+) -> None:
+    """Edits made after Discard + Wait must trigger a fresh save decision."""
+    initial_snapshot = (
+        gui._collect_persisted_state(),
+        gui._collect_server_snapshot(),
+    )
+    monkeypatch.setattr(gui, "_pending_close_after_cancel", True)
+    monkeypatch.setattr(gui, "_discard_config_on_deferred_close", True)
+    monkeypatch.setattr(gui, "_discarded_config_snapshot", initial_snapshot)
+    monkeypatch.setattr(gui, "_quit_on_deferred_close", True)
+    monkeypatch.setattr(gui, "_force_close", True)
+    monkeypatch.setattr(gui, "_pending_restart_command", ["/tmp/new.AppImage"])
+    monkeypatch.setattr(gui, "has_unsaved_changes", lambda: True)
+    monkeypatch.setattr(gui, "has_unsaved_server_details", lambda: False)
+    orig_server = gui.inputs["config"]["server"].text()
+    gui.inputs["config"]["server"].setText("http://changed-during-wait:2283")
+    prompts = []
+    monkeypatch.setattr(
+        gui,
+        "_prompt_save_pending_configuration",
+        lambda _ctx: (prompts.append(_ctx), QMessageBox.StandardButton.Cancel)[1],
+    )
+    close_calls = []
+    monkeypatch.setattr(gui, "close", lambda: close_calls.append(True) or True)
+    launched = []
+    monkeypatch.setattr(gui, "_launch_pending_restart", lambda: launched.append(True))
+    rec = RunRecord(
+        run_id="deferred_discard_changed_1",
+        profile_name=gui.app_config.profile_name,
+        tab_key="upload-folder",
+        dry_run=True,
+        status=RunStatus.SUCCEEDED,
+        display_command="immich-go upload from-folder --dry-run /photos",
+        started_at="2026-01-01T12:00:00+00:00",
+        finished_at="2026-01-01T12:00:05+00:00",
+        duration_seconds=5.0,
+        exit_code=0,
+        log_path="",
+    )
+    try:
+        gui._on_manual_run_finished(rec)
+        assert prompts == ["closing"]
+        assert close_calls == []
+        assert launched == []
+        assert gui._pending_close_after_cancel is False
+        assert gui._discard_config_on_deferred_close is False
+        assert gui._discarded_config_snapshot is None
+        assert gui._pending_restart_command is None
+        assert gui._quit_on_deferred_close is False
+        assert gui._force_close is False
+    finally:
+        gui.inputs["config"]["server"].setText(orig_server)
 
 
 def test_close_event_sets_discard_flag_for_deferred_close(gui, monkeypatch) -> None:
@@ -1141,6 +1216,7 @@ def test_close_event_sets_discard_flag_for_deferred_close(gui, monkeypatch) -> N
         gui._force_close = False
         gui._pending_close_after_cancel = False
         gui._discard_config_on_deferred_close = False
+        gui._discarded_config_snapshot = None
         monkeypatch.setattr(gui, "has_active_manual_run", lambda: True)
         monkeypatch.setattr(gui, "_cancel_active_manual_run", lambda: False)
         monkeypatch.setattr(
@@ -1165,10 +1241,15 @@ def test_close_event_sets_discard_flag_for_deferred_close(gui, monkeypatch) -> N
         assert not ev.isAccepted()
         assert gui._pending_close_after_cancel is True
         assert gui._discard_config_on_deferred_close is True
+        assert gui._discarded_config_snapshot == (
+            gui._collect_persisted_state(),
+            gui._collect_server_snapshot(),
+        )
     finally:
         gui._force_close = orig_force
         gui._pending_close_after_cancel = False
         gui._discard_config_on_deferred_close = False
+        gui._discarded_config_snapshot = None
 
 
 def test_close_wait_dialog_accepts_when_run_finished_during_exec(

@@ -141,6 +141,9 @@ def test_profile_switch_save_failure_keeps_current_profile(gui, monkeypatch):
     monkeypatch.setattr(gui, "update_window_title", lambda: None)
     monkeypatch.setattr("gui.mixins.profiles_ui.active_profile_name", lambda: "default")
 
+    gui._mark_configuration_clean()
+    gui._mark_server_details_clean()
+    gui.inputs["config"]["server"].setText("http://save-me:2283")
     gui.switch_profile("work")
     assert actions == ["saved"]
 

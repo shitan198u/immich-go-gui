@@ -471,44 +471,54 @@ def update_appimage(
             # candidate scan.
             asset = find_appimage_asset(release, release.version)
             if asset is not None:
-                update_dir = _fresh_update_dir(release.version)
+                update_dir: Path | None = None
                 try:
-                    tool = _ensure_updatetool(
-                        update_dir,
-                        progress_cb=progress_cb,
-                        cancel_check=cancel_check,
-                        tool_url=tool_url,
-                        tool_sha256=tool_sha256,
-                    )
-                    if tool is not None:
-                        staged, staging = _run_delta_update(
-                            info.path,
-                            tool,
-                            cancel_check=cancel_check,
-                            update_info=_delta_update_info(release, asset),
-                            expected_name=asset.name,
+                    try:
+                        update_dir = _fresh_update_dir(release.version)
+                    except OSError as exc:
+                        _log.warning(
+                            "Delta update temp dir unavailable; "
+                            "falling back to full download: %s",
+                            exc,
                         )
-                        try:
-                            if staged is not None:
-                                result = _commit_delta(
-                                    release,
-                                    info.path,
-                                    staged,
-                                    cancel_check=cancel_check,
-                                )
-                                if result.ok:
-                                    return result
-                                if cancel_check and cancel_check():
-                                    return result
-                                _log.info(
-                                    "Delta staged file rejected; "
-                                    "falling back to full download"
-                                )
-                        finally:
-                            if staging is not None:
-                                _remove_tree(staging)
+                    else:
+                        tool = _ensure_updatetool(
+                            update_dir,
+                            progress_cb=progress_cb,
+                            cancel_check=cancel_check,
+                            tool_url=tool_url,
+                            tool_sha256=tool_sha256,
+                        )
+                        if tool is not None:
+                            staged, staging = _run_delta_update(
+                                info.path,
+                                tool,
+                                cancel_check=cancel_check,
+                                update_info=_delta_update_info(release, asset),
+                                expected_name=asset.name,
+                            )
+                            try:
+                                if staged is not None:
+                                    result = _commit_delta(
+                                        release,
+                                        info.path,
+                                        staged,
+                                        cancel_check=cancel_check,
+                                    )
+                                    if result.ok:
+                                        return result
+                                    if cancel_check and cancel_check():
+                                        return result
+                                    _log.info(
+                                        "Delta staged file rejected; "
+                                        "falling back to full download"
+                                    )
+                            finally:
+                                if staging is not None:
+                                    _remove_tree(staging)
                 finally:
-                    _remove_tree(update_dir)
+                    if update_dir is not None:
+                        _remove_tree(update_dir)
             else:
                 _log.info("No AppImage asset; skipping delta update")
             if cancel_check and cancel_check():

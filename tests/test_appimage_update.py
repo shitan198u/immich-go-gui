@@ -988,3 +988,43 @@ def test_update_appimage_long_filename_stages_within_component_limit(
     assert result.ok is True
     assert target.read_bytes() == new_bytes
     assert sorted(p.name for p in tmp_path.iterdir()) == [long_name]
+
+
+def test_update_appimage_fresh_update_dir_oserror_falls_back_to_full_download(
+    tmp_path,
+):
+    """An OSError creating the delta temp dir must fall back to full download."""
+    target = tmp_path / "Immich-Go-GUI-1.1.0-x86_64.AppImage"
+    target.write_bytes(b"old")
+    target.chmod(0o755)
+    new_bytes = b"new-full-bytes"
+    release = _release([_asset(APPIMAGE_NAME)])
+
+    def _dl(_url, *, file_obj, **_kwargs):
+        file_obj.write(new_bytes)
+        return True
+
+    with (
+        _appimage_info_patch(target),
+        patch("core.appimage_update.appimage_update_capable", return_value=True),
+        patch(
+            "core.appimage_update.read_appimage_update_info",
+            return_value="gh-releases-zsync|shitan198u|immich-go-gui|latest|x.zsync",
+        ),
+        patch(
+            "core.appimage_update._fresh_update_dir",
+            side_effect=OSError("no space left on device"),
+        ),
+        patch("core.appimage_update._ensure_updatetool") as ensure,
+        patch("core.appimage_update._remove_tree") as remove_tree,
+        patch("core.appimage_update.download_file", side_effect=_dl),
+        patch(
+            "core.appimage_update.fetch_linux_checksum_manifest",
+            return_value={APPIMAGE_NAME: hashlib.sha256(new_bytes).hexdigest()},
+        ),
+    ):
+        result = update_appimage(release, environ={"APPIMAGE": str(target)})
+    assert result.ok is True
+    assert target.read_bytes() == new_bytes
+    ensure.assert_not_called()
+    remove_tree.assert_not_called()
