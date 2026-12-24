@@ -111,6 +111,7 @@ _BREAKING_RE = re.compile(
 
 # Maximum accepted release-archive size (512 MiB) — rejects oversized downloads.
 MAX_BINARY_ARCHIVE_BYTES = 512 * 1024 * 1024
+MAX_BINARY_EXTRACTED_BYTES = 512 * 1024 * 1024
 
 
 def _close_untransferred_fds(*fds: int | None) -> None:
@@ -146,10 +147,13 @@ def clean_version(version: str) -> str:
     if version.startswith(("v", "V")):
         version = version[1:]
     # Handle version string like "0.32.0, built with..."
-    version = version.split(",")[0].strip().split()[0].strip()
+    tokens = version.split(",")[0].strip().split()
+    if not tokens:
+        return ""
+    version = tokens[0].strip()
     if "/" in version or "\\" in version or ".." in version:
         return ""
-    if not re.fullmatch(r"\d+\.\d+\.\d+([-\w.]+)?", version):
+    if not re.fullmatch(r"\d+\.\d+\.\d+(?:-[A-Za-z0-9.-]+)?", version, re.ASCII):
         return ""
     return version
 
@@ -160,7 +164,7 @@ def parse_version_output(text: str) -> str:
     if not lines:
         return ""
     for line in lines:
-        match = re.search(r"v?(\d+\.\d+\.\d+(?:[-\w.]+)?)\b", line)
+        match = re.search(r"v?(\d+\.\d+\.\d+(?:-[A-Za-z0-9.-]+)?)\b", line, re.ASCII)
         if match:
             return clean_version(match.group(1))
     return clean_version(lines[0])
@@ -253,22 +257,11 @@ def load_binary_metadata(metadata_path: str | None = None) -> dict:
 
 def save_binary_metadata(meta: dict, metadata_path: str | None = None) -> None:
     """Saves binary metadata JSON to disk atomically."""
+    from .config_manager import _atomic_write_text
+
     if metadata_path is None:
         metadata_path = str(default_metadata_path())
-    base_dir = os.path.dirname(metadata_path)
-    os.makedirs(base_dir, exist_ok=True)
-
-    fd, tmp_path = tempfile.mkstemp(dir=base_dir, prefix=".metadata-", suffix=".tmp")
-    try:
-        with os.fdopen(fd, "w", encoding="utf-8") as f:
-            json.dump(meta, f, indent=2)
-        os.replace(tmp_path, metadata_path)
-    except BaseException:
-        try:
-            os.remove(tmp_path)
-        except OSError:
-            pass
-        raise
+    _atomic_write_text(Path(metadata_path), json.dumps(meta, indent=2))
 
 
 def get_binary_path(meta: dict | None = None, base_dir: str | None = None) -> str:
@@ -490,6 +483,8 @@ class BinaryManager:
             return None
 
         clean_v = clean_version(version)
+        if not clean_v:
+            return None
         target_os, target_arch, ext = self._resolve_platform_asset_spec()
         filename = f"immich-go_{target_os}_{target_arch}{ext}"
         return f"https://github.com/simulot/immich-go/releases/download/v{clean_v}/{filename}"
@@ -636,12 +631,14 @@ class BinaryManager:
         """Verify SHA256 of an archive file against an expected hex digest."""
         if not expected_hash:
             return False
+        digest = hashlib.sha256()
         try:
             with open(archive_path, "rb") as f:
-                actual = calculate_sha256(f.read())
+                while chunk := f.read(1024 * 1024):
+                    digest.update(chunk)
         except OSError:
             return False
-        return actual.lower() == expected_hash.lower()
+        return digest.hexdigest().lower() == expected_hash.lower()
 
     def get_release_asset_url(self, version: str) -> str | None:
         """Fetch release metadata from GitHub API and discover asset URL for current OS/arch."""
@@ -695,7 +692,8 @@ class BinaryManager:
             )
             v_text = parse_version_output(res.stdout or res.stderr)
             if expected_version is not None:
-                return v_text == clean_version(expected_version)
+                expected_clean = clean_version(expected_version)
+                return bool(expected_clean) and v_text == expected_clean
             return bool(v_text)
         except Exception:
             return False
@@ -745,7 +743,8 @@ class BinaryManager:
 
             with requests.get(url, stream=True, timeout=60) as res:
                 res.raise_for_status()
-                total = int(res.headers.get("content-length", 0))
+                raw_cl = res.headers.get("content-length")
+                total = int(raw_cl) if raw_cl and str(raw_cl).strip().isdigit() else 0
                 if total > MAX_BINARY_ARCHIVE_BYTES:
                     return (
                         False,
@@ -784,19 +783,37 @@ class BinaryManager:
             if not self.verify_archive_checksum(temp_archive, expected_hash):
                 return False, "Archive checksum verification failed — install aborted"
 
+            def _extract_capped(source, target) -> bool:
+                extracted = 0
+                while chunk := source.read(1024 * 1024):
+                    extracted += len(chunk)
+                    if extracted > MAX_BINARY_EXTRACTED_BYTES:
+                        return False
+                    target.write(chunk)
+                return True
+
             if url.endswith(".zip"):
                 with zipfile.ZipFile(temp_archive) as z:
                     found = False
-                    for filename in z.namelist():
-                        base = os.path.basename(filename)
+                    for info in z.infolist():
+                        if info.is_dir():
+                            continue
+                        mode = info.external_attr >> 16
+                        if mode and (mode & 0o170000) != 0o100000:
+                            continue
+                        base = os.path.basename(info.filename)
                         if base in ("immich-go", "immich-go.exe"):
                             with (
-                                z.open(filename) as source,
+                                z.open(info) as source,
                                 _fdopen_transfer(
                                     temp_bin_fd, temp_bin_fd[0], "wb"
                                 ) as target,
                             ):
-                                target.write(source.read())
+                                if not _extract_capped(source, target):
+                                    return (
+                                        False,
+                                        "Extracted binary exceeds the maximum allowed size — install aborted",
+                                    )
                             found = True
                             break
                     if not found:
@@ -805,14 +822,23 @@ class BinaryManager:
                 with tarfile.open(name=temp_archive, mode="r:gz") as tar:
                     found = False
                     for member in tar.getmembers():
+                        if not member.isfile():
+                            continue
                         base = os.path.basename(member.name)
                         if base in ("immich-go", "immich-go.exe"):
                             source = tar.extractfile(member)
                             if source:
-                                with _fdopen_transfer(
-                                    temp_bin_fd, temp_bin_fd[0], "wb"
-                                ) as target:
-                                    target.write(source.read())
+                                with (
+                                    source,
+                                    _fdopen_transfer(
+                                        temp_bin_fd, temp_bin_fd[0], "wb"
+                                    ) as target,
+                                ):
+                                    if not _extract_capped(source, target):
+                                        return (
+                                            False,
+                                            "Extracted binary exceeds the maximum allowed size — install aborted",
+                                        )
                                 found = True
                             break
                     if not found:
@@ -847,6 +873,8 @@ class BinaryManager:
     ) -> None:
         """Updates selected version record in metadata and saves to disk."""
         v_clean = clean_version(version)
+        if not v_clean:
+            raise ValueError(f"Invalid version tag: {version!r}")
         meta = self.load_metadata()
 
         meta["selected_version"] = v_clean

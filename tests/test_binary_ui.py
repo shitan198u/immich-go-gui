@@ -1,6 +1,8 @@
 import os
 from unittest.mock import MagicMock, patch
 
+import pytest
+
 from core.binary_manager import BinaryManager, get_version_support
 from core.cli_contract import check_binary_help
 from core.models import VersionSupport
@@ -231,8 +233,7 @@ def test_binary_manager_download_and_install_cancellation(tmp_path):
 
     # Ensure no leftover temp archive or binary exists
     v_dir = tmp_path / "0.32.0"
-    assert not (v_dir / "download.tmp").exists()
-    assert not (v_dir / "immich-go.tmp").exists()
+    assert list(v_dir.glob(".*")) == []
 
 
 def _make_tar_gz_archive(content: bytes = b"#!/bin/sh\necho 0.32.0\n") -> bytes:
@@ -513,11 +514,15 @@ def test_clean_version_rejects_path_traversal():
 
 
 def test_parse_version_output_preserves_multi_hyphen_prerelease():
-    from core.binary_manager import parse_version_output
+    from core.binary_manager import clean_version, parse_version_output
 
     assert parse_version_output("immich-go version 0.33.0-rc-1") == "0.33.0-rc-1"
     assert parse_version_output("immich-go version 0.33.0-rc") == "0.33.0-rc"
+    assert parse_version_output("immich-go version 0.32.0abc") == ""
+    assert parse_version_output("immich-go version 0.32.0_linux") == ""
     assert parse_version_output("v0.32.0") == "0.32.0"
+    assert clean_version("vv") == ""
+    assert clean_version("v") == ""
 
 
 def test_verify_extracted_binary_enforces_expected_version(tmp_path):
@@ -540,6 +545,19 @@ def test_verify_extracted_binary_enforces_expected_version(tmp_path):
             is False
         )
         assert bm.verify_extracted_binary(str(bin_path)) is True
+
+    def _empty_run(cmd, **kwargs):
+        res = MagicMock()
+        res.stdout = ""
+        res.stderr = ""
+        res.returncode = 0
+        return res
+
+    with patch("core.binary_manager.subprocess.run", side_effect=_empty_run):
+        assert (
+            bm.verify_extracted_binary(str(bin_path), expected_version="invalid")
+            is False
+        )
 
 
 def test_download_and_install_rejects_wrong_version(tmp_path):
@@ -584,7 +602,10 @@ def test_download_and_install_ignores_planted_download_tmp_symlink(tmp_path):
     version_dir.mkdir(parents=True)
     victim = tmp_path / "victim.txt"
     victim.write_text("keep me", encoding="utf-8")
-    (version_dir / "download.tmp").symlink_to(victim)
+    try:
+        (version_dir / "download.tmp").symlink_to(victim)
+    except OSError:
+        pytest.skip("symlinks unavailable on this platform/privilege level")
 
     mock_res = MagicMock()
     mock_res.headers = {"content-length": str(len(archive_bytes))}
@@ -670,3 +691,74 @@ def test_update_binary_reentrancy_guard(qapp, monkeypatch):
     host = _Host()
     assert host.update_binary("0.32.0") is True
     assert getattr(host, "_binary_update_active", False) is False
+
+
+def test_download_and_install_second_mkstemp_failure_closes_first_fd(
+    tmp_path, monkeypatch
+):
+    import os
+
+    from core import binary_manager
+    from core.binary_manager import BinaryManager
+
+    real_mkstemp = binary_manager.tempfile.mkstemp
+    created_fds: list[int] = []
+    calls = {"n": 0}
+
+    def _fail_second(*a, **k):
+        calls["n"] += 1
+        if calls["n"] == 2:
+            raise OSError("no temp slots")
+        fd, name = real_mkstemp(*a, **k)
+        created_fds.append(fd)
+        return fd, name
+
+    monkeypatch.setattr(binary_manager.tempfile, "mkstemp", _fail_second)
+    bm = BinaryManager(base_dir=str(tmp_path), os_name="linux", arch="x86_64")
+    success, msg = bm.download_and_install(version="0.32.0")
+    assert success is False
+    assert "no temp slots" in msg
+    assert len(created_fds) == 1
+    with pytest.raises(OSError):
+        os.fstat(created_fds[0])
+    assert list((tmp_path / "0.32.0").glob(".*")) == []
+
+
+def test_download_and_install_streaming_chunk_and_extract_caps(tmp_path, monkeypatch):
+    from core import binary_manager
+    from core.binary_manager import BinaryManager, calculate_sha256
+
+    archive_bytes = _make_tar_gz_archive(b"#!/bin/sh\necho 0.32.0\n" + b"#" * 64)
+    archive_name = "immich-go_0.32.0_linux_x86_64.tar.gz"
+    url = f"https://example.com/{archive_name}"
+    checksums = {archive_name: calculate_sha256(archive_bytes)}
+
+    bm = BinaryManager(base_dir=str(tmp_path), os_name="linux", arch="x86_64")
+    mock_res = MagicMock()
+    mock_res.headers = {"content-length": ""}  # missing/empty header
+    mock_res.iter_content.return_value = [archive_bytes]
+    mock_res.__enter__.return_value = mock_res
+
+    # Compressed chunk cap (when content-length is missing/empty)
+    monkeypatch.setattr(binary_manager, "MAX_BINARY_ARCHIVE_BYTES", 10)
+    with (
+        patch.object(bm, "get_release_asset_url", return_value=url),
+        patch("requests.get", return_value=mock_res),
+    ):
+        success, msg = bm.download_and_install(version="0.32.0")
+    assert success is False
+    assert "maximum allowed size" in msg
+
+    # Decompressed binary cap
+    monkeypatch.setattr(binary_manager, "MAX_BINARY_ARCHIVE_BYTES", 1024 * 1024)
+    monkeypatch.setattr(binary_manager, "MAX_BINARY_EXTRACTED_BYTES", 16)
+    mock_res.iter_content.return_value = [archive_bytes]
+    with (
+        patch.object(bm, "get_release_asset_url", return_value=url),
+        patch.object(bm, "fetch_checksums", return_value=checksums),
+        patch("requests.get", return_value=mock_res),
+    ):
+        success, msg = bm.download_and_install(version="0.32.0")
+    assert success is False
+    assert "Extracted binary exceeds" in msg
+    assert list((tmp_path / "0.32.0").glob(".*")) == []

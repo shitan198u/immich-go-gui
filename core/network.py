@@ -4,11 +4,15 @@ Pure Python module, Qt-free.
 """
 
 import ipaddress
+import json
+import os
 import socket
 from dataclasses import dataclass
 from urllib.parse import urlsplit
 
 from .validation import validate_server_url
+
+MAX_CONNECTION_RESPONSE_BYTES = 1 * 1024 * 1024
 
 
 @dataclass
@@ -29,6 +33,13 @@ def normalize_server_url(url: str) -> str:
     return url.rstrip("/")
 
 
+def _unescape_ipv6_zone(address: str) -> str:
+    """Unescape RFC 6874 ``%25`` zone-ID separator for socket APIs."""
+    if ":" in address and "%25" in address:
+        return address.replace("%25", "%", 1)
+    return address
+
+
 def _canonical_hostname(host: str) -> str | None:
     """IDNA-encode *host* so validation and the request use the same name.
 
@@ -39,14 +50,16 @@ def _canonical_hostname(host: str) -> str | None:
     if not host:
         return None
     try:
-        ipaddress.ip_address(host)
+        ipaddress.ip_address(_unescape_ipv6_zone(host))
     except ValueError:
         pass
     else:
         return host
     try:
         import idna
-
+    except ImportError:
+        return None
+    try:
         return idna.encode(host, uts46=True).decode("ascii")
     except (UnicodeError, ValueError, idna.IDNAError):
         return None
@@ -57,12 +70,15 @@ def _resolve_addresses(host: str) -> list[str] | None:
 
     Literal IPs are returned directly without a DNS lookup.
     """
+    unescaped = _unescape_ipv6_zone(host)
     try:
-        return [str(ipaddress.ip_address(host))]
+        ipaddress.ip_address(unescaped)
     except ValueError:
         pass
+    else:
+        return [unescaped]
     try:
-        infos = socket.getaddrinfo(host, socket.AF_UNSPEC, socket.SOCK_STREAM)
+        infos = socket.getaddrinfo(host, None, socket.AF_UNSPEC, socket.SOCK_STREAM)
     except (OSError, UnicodeError):
         return None
     addresses: list[str] = []
@@ -75,22 +91,10 @@ def _resolve_addresses(host: str) -> list[str] | None:
 
 def _is_non_public_address(address: str) -> bool:
     try:
-        ip = ipaddress.ip_address(address)
+        ip = ipaddress.ip_address(_unescape_ipv6_zone(address))
     except ValueError:
         return True
-    return bool(ip.is_private or ip.is_loopback or ip.is_link_local or ip.is_reserved)
-
-
-def _host_is_private_or_local(host: str) -> bool | None:
-    """True when any resolved address for *host* is private/local.
-
-    Returns ``None`` when the hostname cannot be resolved. A mixed answer
-    (one public, one private) is treated as untrusted.
-    """
-    addresses = _resolve_addresses(host)
-    if addresses is None:
-        return None
-    return any(_is_non_public_address(addr) for addr in addresses)
+    return not ip.is_global or ip.is_multicast
 
 
 class _PinnedHTTPConnection:
@@ -119,28 +123,33 @@ class _PinnedHTTPConnection:
         if not self._pinned_ips:
             return super()._new_conn()  # type: ignore[attr-defined, misc]  # ty: ignore[missing-attribute]
         last_exc: OSError | None = None
+        first_timeout: socket.timeout | None = None
         for pinned_ip in self._pinned_ips:
+            dial_ip = _unescape_ipv6_zone(pinned_ip)
             try:
                 return _conn.connection.create_connection(
-                    (pinned_ip, self.port),  # type: ignore[arg-type]
+                    (dial_ip, self.port),  # type: ignore[arg-type]
                     self.timeout,
                     source_address=self.source_address,
                     socket_options=self.socket_options,
                 )
             except OSError as exc:
+                if isinstance(exc, socket.timeout) and first_timeout is None:
+                    first_timeout = exc
                 last_exc = exc
-        assert last_exc is not None
-        if isinstance(last_exc, socket.gaierror):
-            raise NameResolutionError(self.host, self, last_exc) from last_exc  # type: ignore[arg-type]  # ty: ignore[invalid-argument-type]
-        if isinstance(last_exc, socket.timeout):
+        chosen_exc = first_timeout or last_exc
+        assert chosen_exc is not None
+        if isinstance(chosen_exc, socket.gaierror):
+            raise NameResolutionError(self.host, self, chosen_exc) from chosen_exc  # type: ignore[arg-type]  # ty: ignore[invalid-argument-type]
+        if isinstance(chosen_exc, socket.timeout):
             raise ConnectTimeoutError(
                 self,
                 f"Connection to {self.host} timed out.",  # type: ignore[arg-type]
-            ) from last_exc
+            ) from chosen_exc
         raise NewConnectionError(  # type: ignore[arg-type]
             self,  # type: ignore[arg-type]  # ty: ignore[invalid-argument-type]
-            f"Failed to establish a new connection: {last_exc}",
-        ) from last_exc
+            f"Failed to establish a new connection: {chosen_exc}",
+        ) from chosen_exc
 
 
 def _make_pinned_connection_classes(pinned_ips: tuple[str, ...]) -> tuple[type, type]:  # type: ignore[return]
@@ -189,9 +198,25 @@ def _pinned_get(requests, url, headers, *, verify, timeout, pinned_ips):
             verify=verify,
             timeout=timeout,
             allow_redirects=False,
+            stream=True,
         )
     finally:
         session.close()
+
+
+def _read_json_capped(response, max_bytes: int | None = None):
+    """Read up to *max_bytes* from *response* and decode JSON, or return None."""
+    limit = MAX_CONNECTION_RESPONSE_BYTES if max_bytes is None else max_bytes
+    chunks: list[bytes] = []
+    total = 0
+    for chunk in response.iter_content(chunk_size=16384):
+        if not chunk:
+            continue
+        total += len(chunk)
+        if total > limit:
+            return None
+        chunks.append(chunk)
+    return json.loads(b"".join(chunks).decode("utf-8", errors="replace"))
 
 
 def test_immich_connection(
@@ -205,12 +230,17 @@ def test_immich_connection(
 
     Does not leak or log the API key.
 
-    By default, hosts resolving to any private/loopback/link-local/reserved
-    address are rejected before any request, and the request is pinned to
-    the first validated address so a DNS rebinding between the check and the
-    connection cannot redirect it. ``allow_local`` skips the address check
-    for servers the user explicitly configured (GUI) or that the e2e
-    harness provisions on loopback.
+    By default, hosts resolving to any non-global or multicast address
+    (private, loopback, link-local, CGNAT, reserved, multicast) are rejected
+    before any request, and the request is pinned to the validated addresses
+    (tried in order) so DNS rebinding between the check and the connection
+    cannot redirect it. ``allow_local`` skips the address check for servers
+    the user explicitly configured (GUI) or that the e2e harness provisions
+    on loopback.
+
+    Environment proxies are ignored for connection tests; custom CA bundles
+    configured via ``REQUESTS_CA_BUNDLE`` or ``CURL_CA_BUNDLE`` are still
+    honored unless ``skip_ssl`` is true.
     """
     clean_url = normalize_server_url(server_url)
     if not clean_url:
@@ -260,56 +290,72 @@ def test_immich_connection(
         "Accept": "application/json",
     }
 
+    verify: bool | str = (
+        False
+        if skip_ssl
+        else (
+            os.environ.get("REQUESTS_CA_BUNDLE")
+            or os.environ.get("CURL_CA_BUNDLE")
+            or True
+        )
+    )
+
     try:
         response = _pinned_get(
             requests,
             target_endpoint,
             headers,
-            verify=not skip_ssl,
+            verify=verify,
             timeout=timeout,
             pinned_ips=addresses,
         )
-        status_code = response.status_code
-        if 300 <= status_code < 400:
+        try:
+            status_code = response.status_code
+            if 300 <= status_code < 400:
+                return ConnectionTestResult(
+                    ok=False,
+                    message=f"Server returned a redirect (HTTP {status_code}) — connection test aborted.",
+                    status_code=status_code,
+                )
+            if status_code == 200:
+                version = None
+                try:
+                    data = _read_json_capped(response)
+                    if isinstance(data, dict):
+                        version = data.get("version") or data.get("serverVersion")
+                except Exception:
+                    pass
+                msg = "Successfully connected to Immich server"
+                if version:
+                    msg += f" (Version: {version})"
+                return ConnectionTestResult(
+                    ok=True,
+                    message=msg,
+                    status_code=200,
+                    server_version=version,
+                )
+            if status_code in (401, 403):
+                return ConnectionTestResult(
+                    ok=False,
+                    message=f"Authentication failed (HTTP {status_code}). Please verify your API key.",
+                    status_code=status_code,
+                )
+            if status_code == 404:
+                return ConnectionTestResult(
+                    ok=False,
+                    message="Server responded (HTTP 404), but the Immich API endpoint '/api/server/about' was not found.",
+                    status_code=404,
+                )
             return ConnectionTestResult(
                 ok=False,
-                message="Server redirected to another host — connection test aborted.",
+                message=f"Server returned status code {status_code}.",
                 status_code=status_code,
             )
-        if status_code == 200:
-            version = None
+        finally:
             try:
-                data = response.json()
-                if isinstance(data, dict):
-                    version = data.get("version") or data.get("serverVersion")
+                response.close()
             except Exception:
                 pass
-            msg = "Successfully connected to Immich server"
-            if version:
-                msg += f" (Version: {version})"
-            return ConnectionTestResult(
-                ok=True,
-                message=msg,
-                status_code=200,
-                server_version=version,
-            )
-        if status_code in (401, 403):
-            return ConnectionTestResult(
-                ok=False,
-                message=f"Authentication failed (HTTP {status_code}). Please verify your API key.",
-                status_code=status_code,
-            )
-        if status_code == 404:
-            return ConnectionTestResult(
-                ok=False,
-                message="Server responded (HTTP 404), but the Immich API endpoint '/api/server/about' was not found.",
-                status_code=404,
-            )
-        return ConnectionTestResult(
-            ok=False,
-            message=f"Server returned status code {status_code}.",
-            status_code=status_code,
-        )
 
     except requests.exceptions.SSLError:
         return ConnectionTestResult(

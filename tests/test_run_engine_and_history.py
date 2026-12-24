@@ -1124,3 +1124,54 @@ def test_read_run_log_refuses_path_outside_runs_dir(
     assert read_run_log(legit) == "hello\n"
     _remove_log_file(str(good), "default")
     assert not good.exists()
+
+
+def test_history_delete_clear_prune_ignore_poisoned_profile_name(
+    tmp_path: Path, monkeypatch
+) -> None:
+    from core.run_history import _is_inside_profile_runs_dir
+
+    monkeypatch.setenv("IMMICH_GO_GUI_CONFIG", str(tmp_path / "config.toml"))
+    victim_log = save_run_log("v1", "victim secret", profile_name="personal")
+
+    # Poisoned record stored under "work" claiming profile_name="personal".
+    poisoned = RunRecord(
+        run_id="p1",
+        profile_name="personal",
+        tab_key="stack",
+        dry_run=True,
+        status=RunStatus.SUCCEEDED,
+        display_command="immich-go stack",
+        started_at="2026-01-01T00:00:00+00:00",
+        log_path=str(victim_log),
+    )
+    from core.run_history import _save_history_list
+
+    _save_history_list([poisoned], "work")
+    assert delete_run_record("p1", "work") is True
+    assert victim_log.is_file()
+
+    _save_history_list([poisoned], "work")
+    assert clear_run_history("work") == 1
+    assert victim_log.is_file()
+
+    # Pruning under "work" must not delete personal's log either.
+    _save_history_list([poisoned], "work")
+    upsert_run_record(
+        RunRecord(
+            run_id="w_new",
+            profile_name="work",
+            tab_key="stack",
+            dry_run=True,
+            status=RunStatus.SUCCEEDED,
+            display_command="immich-go stack",
+            started_at="2026-01-02T00:00:00+00:00",
+        ),
+        max_entries=1,
+        prune=True,
+    )
+    assert victim_log.is_file()
+
+    # Invalid profile names and null-byte paths return False instead of raising.
+    assert _is_inside_profile_runs_dir(victim_log, "../escape") is False
+    assert _is_inside_profile_runs_dir(Path("/tmp/a\x00b"), "default") is False

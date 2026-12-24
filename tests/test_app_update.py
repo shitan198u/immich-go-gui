@@ -48,7 +48,11 @@ def test_extract_base_semver():
 
 def test_clean_gui_release_version_empty_after_prefix():
     assert clean_gui_release_version("v") == ""
+    assert clean_gui_release_version("vv") == ""
     assert clean_gui_release_version("immich-go-gui-") == ""
+    assert clean_gui_release_version("immich-go-gui-vv") == ""
+    assert clean_gui_release_version("v../1.0.0") == ""
+    assert clean_gui_release_version("../1.0.0") == ""
     assert is_parseable_semver("v") is False
     assert is_parseable_semver("immich-go-gui-") is False
     assert clean_gui_release_version("dev") == "dev"

@@ -230,7 +230,9 @@ class BinaryUIMixin:
 
         current_version = getattr(self, "current_version", "Unknown")
 
-        if clean_version(current_version) == clean_version(latest_version):
+        cur_clean = clean_version(current_version)
+        lat_clean = clean_version(latest_version)
+        if cur_clean and lat_clean and cur_clean == lat_clean:
             QMessageBox.information(
                 self,
                 "Update Check",
@@ -309,7 +311,10 @@ class BinaryUIMixin:
                 )
                 return False
 
-        clean_v = version.lstrip("v")
+        clean_v = clean_version(version)
+        if not clean_v:
+            QMessageBox.critical(self, "Error", f"Invalid version tag: {version!r}")
+            return False
         binary_filename = (
             "immich-go.exe" if sys.platform.startswith("win") else "immich-go"
         )
@@ -318,7 +323,9 @@ class BinaryUIMixin:
         )
 
         if os.path.exists(binary_path) and not force_download:
-            if self.binary_manager.verify_extracted_binary(binary_path):
+            if self.binary_manager.verify_extracted_binary(
+                binary_path, expected_version=clean_v
+            ):
                 self._select_version(clean_v, binary_path)
                 return True
 

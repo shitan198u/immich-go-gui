@@ -625,6 +625,10 @@ def test_validate_server_url():
     assert ok is False
     assert "username or password" in err.lower()
 
+    ok, err = validate_server_url("https://good.com:2283\r\n/foo")
+    assert ok is False
+    assert "control characters" in err.lower()
+
 
 def test_prepare_pty_environment_and_redaction(monkeypatch):
     from core.run_engine import prepare_pty_environment, redact_secrets

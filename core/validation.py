@@ -18,6 +18,8 @@ def validate_server_url(url: str) -> tuple[bool, str | None]:
     if not url or not url.strip():
         return False, "Server URL is empty"
     clean = url.strip()
+    if any(ord(c) < 0x20 or ord(c) == 0x7F for c in clean):
+        return False, "Server URL must not contain control characters"
     try:
         parts = urlsplit(clean)
     except Exception:

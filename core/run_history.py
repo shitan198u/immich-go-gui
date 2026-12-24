@@ -19,7 +19,7 @@ import tomli_w
 
 from .config_manager import _atomic_write_text
 from .models import RunRecord, RunStatus
-from .profile_manager import active_profile_name, profile_dir
+from .profile_manager import active_profile_name, profile_dir, validate_profile_name
 
 _log = logging.getLogger(__name__)
 
@@ -212,7 +212,7 @@ def upsert_run_record(
             pruned = []
         _save_history_list(kept, record.profile_name)
     for stale in pruned:
-        _remove_log_file(stale.log_path, stale.profile_name)
+        _remove_log_file(stale.log_path, record.profile_name)
 
 
 def save_run_log(
@@ -234,9 +234,13 @@ def _is_inside_profile_runs_dir(path: Path, profile_name: str | None = None) -> 
     Pure path check: never creates the directory.
     """
     try:
-        base = profile_runs_dir(profile_name).resolve()
+        target = (profile_name or "").strip() or active_profile_name()
+        valid, _err = validate_profile_name(target)
+        if not valid:
+            return False
+        base = (profile_dir(target) / "runs").resolve()
         return path.resolve().is_relative_to(base)
-    except OSError:
+    except (OSError, ValueError):
         return False
 
 
@@ -269,7 +273,7 @@ def delete_run_record(run_id: str, profile_name: str | None = None) -> bool:
         remaining = [r for r in records if r.run_id != run_id]
         _save_history_list(remaining, target_profile)
     for item in removed:
-        _remove_log_file(item.log_path, item.profile_name)
+        _remove_log_file(item.log_path, target_profile)
     return True
 
 
@@ -293,7 +297,7 @@ def clear_run_history(profile_name: str | None = None) -> int:
         if removed or history_file_path(target_profile).is_file():
             _save_history_list(kept, target_profile)
     for item in removed:
-        _remove_log_file(item.log_path, item.profile_name)
+        _remove_log_file(item.log_path, target_profile)
     return len(removed)
 
 

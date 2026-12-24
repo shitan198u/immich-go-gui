@@ -28,6 +28,12 @@ class _FakeResponse:
     def json(self) -> dict:
         return self._payload
 
+    def iter_content(self, chunk_size: int = 16384):
+        yield json.dumps(self._payload).encode("utf-8")
+
+    def close(self) -> None:
+        return None
+
 
 def _write_executable_py(path_no_ext: Path, py_body: str) -> Path:
     """Write a cross-platform test executable (shebang script on POSIX, .cmd wrapper on Windows)."""
