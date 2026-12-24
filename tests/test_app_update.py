@@ -487,3 +487,28 @@ def test_start_appimage_update_close_event_requests_cancel(qapp, monkeypatch):
     host._appimage_update_active = False
     progress.close()
     host.close()
+
+
+def test_launch_pending_restart_restores_ld_library_path(qapp, monkeypatch):
+    """Replacement AppImage launch must not inherit the old mount's LD_LIBRARY_PATH."""
+    host = _UpdateHost()
+    host._pending_restart_command = ["/tmp/new.AppImage"]
+    monkeypatch.setenv("LD_LIBRARY_PATH", "/tmp/.mount_OLD/usr/lib")
+    monkeypatch.setenv("IMMICH_GO_GUI_UNSET_LD_LIBRARY_PATH", "1")
+    monkeypatch.delenv("IMMICH_GO_GUI_ORIG_LD_LIBRARY_PATH", raising=False)
+    seen = {}
+
+    def _fake_popen(cmd, **kwargs):
+        seen["cmd"] = cmd
+        seen["env"] = kwargs.get("env")
+        return MagicMock()
+
+    monkeypatch.setattr("gui.mixins.app_update.subprocess.Popen", _fake_popen)
+    monkeypatch.setattr(
+        "PySide6.QtWidgets.QApplication.quit", staticmethod(lambda: None)
+    )
+    host._launch_pending_restart()
+    assert seen["cmd"] == ["/tmp/new.AppImage"]
+    assert seen["env"] is not None
+    assert "LD_LIBRARY_PATH" not in seen["env"]
+    assert "IMMICH_GO_GUI_UNSET_LD_LIBRARY_PATH" not in seen["env"]

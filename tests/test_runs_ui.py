@@ -1375,3 +1375,26 @@ def test_close_wait_dialog_accepts_when_run_finished_during_exec(
         gui._quit_on_deferred_close = False
         gui._force_close = orig_force
         gui._is_closing = orig_closing
+
+
+def test_force_close_cancels_active_appimage_update(gui, monkeypatch) -> None:
+    """Tray Quit / forced close must signal an active AppImage update to cancel."""
+    import threading
+
+    from PySide6.QtGui import QCloseEvent
+
+    cancel_event = threading.Event()
+    orig_force = getattr(gui, "_force_close", False)
+    orig_closing = getattr(gui, "_is_closing", False)
+    monkeypatch.setattr(gui, "_appimage_update_cancel", cancel_event, raising=False)
+    monkeypatch.setattr(gui, "_cancel_active_manual_run", lambda: True)
+    monkeypatch.setattr(gui, "_shutdown_monitor_safely", lambda: None)
+    try:
+        gui._force_close = True
+        ev = QCloseEvent()
+        gui.closeEvent(ev)
+        assert ev.isAccepted()
+        assert cancel_event.is_set()
+    finally:
+        gui._force_close = orig_force
+        gui._is_closing = orig_closing

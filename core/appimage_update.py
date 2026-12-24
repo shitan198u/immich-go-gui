@@ -51,6 +51,7 @@ from core.appimage_detect import (
     appimage_update_capable,
     get_appimage_info,
     read_appimage_update_info,
+    restore_appimage_ld_library_path,
 )
 
 _log = logging.getLogger(__name__)
@@ -187,7 +188,10 @@ def _run_delta_update(
             # Binary mode: TextIOWrapper has no read1(), and the reader
             # threads below must drain both pipes without blocking.
             proc = subprocess.Popen(
-                args, stdout=subprocess.PIPE, stderr=subprocess.PIPE
+                args,
+                env=restore_appimage_ld_library_path(),
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
             )
         except OSError as exc:
             _log.warning("appimageupdatetool staging/run failed: %s", exc)

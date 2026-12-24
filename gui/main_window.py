@@ -418,6 +418,9 @@ class ImmichGoGUI(
                 return
             self._quit_on_deferred_close = False
             self._is_closing = True
+            cancel_event = getattr(self, "_appimage_update_cancel", None)
+            if cancel_event is not None:
+                cancel_event.set()
             self._shutdown_monitor_safely()
             if hasattr(self, "log"):
                 self.log.info("GUI closed")
@@ -547,6 +550,9 @@ class ImmichGoGUI(
         self._discarded_config_snapshot = None
         self._quit_on_deferred_close = False
         self._is_closing = True
+        cancel_event = getattr(self, "_appimage_update_cancel", None)
+        if cancel_event is not None:
+            cancel_event.set()
         self._shutdown_monitor_safely()
         if hasattr(self, "log"):
             self.log.info("GUI closed")

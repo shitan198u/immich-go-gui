@@ -50,7 +50,7 @@ def test_stale_appimage_env_returns_none(tmp_path, monkeypatch):
 
 def test_empty_appimage_env_returns_none(monkeypatch):
     monkeypatch.setenv("APPIMAGE", "  ")
-    assert get_appimage_info(environ={}) is None
+    assert get_appimage_info() is None
 
 
 def test_no_env_normal_exe_returns_none():
@@ -161,3 +161,55 @@ def test_read_appimage_update_info_non_appimage(tmp_path):
 
 def test_read_appimage_update_info_missing_file(tmp_path):
     assert read_appimage_update_info(tmp_path / "nope.AppImage") is None
+
+
+def test_read_appimage_update_info_rejects_big_endian(tmp_path):
+    path = _make_minimal_appimage(
+        tmp_path / "be.AppImage",
+        "zsync|https://example.invalid/be.zsync",
+    )
+    raw = bytearray(path.read_bytes())
+    raw[5] = 2  # ELFDATA2MSB
+    path.write_bytes(bytes(raw))
+    assert read_appimage_update_info(path) is None
+
+
+@pytest.mark.skipif(os.name != "posix", reason="POSIX permission semantics")
+def test_appimage_update_capable_non_searchable_parent(tmp_path, monkeypatch):
+    if os.geteuid() == 0:
+        pytest.skip("root ignores directory search bits")
+    real = _write_file(tmp_path / "app.AppImage")
+    monkeypatch.setenv("APPIMAGE", str(real))
+    os.chmod(tmp_path, 0o666)
+    try:
+        assert appimage_update_capable() is False
+    finally:
+        os.chmod(tmp_path, 0o755)
+
+
+def test_restore_appimage_ld_library_path():
+    from core.appimage_detect import restore_appimage_ld_library_path
+
+    # Unset marker removes LD_LIBRARY_PATH and strips both markers.
+    unset_env = restore_appimage_ld_library_path(
+        {
+            "LD_LIBRARY_PATH": "/tmp/.mount_OLD/usr/lib",
+            "IMMICH_GO_GUI_UNSET_LD_LIBRARY_PATH": "1",
+            "IMMICH_GO_GUI_ORIG_LD_LIBRARY_PATH": "/usr/local/lib",
+            "PATH": "/usr/bin",
+        }
+    )
+    assert "LD_LIBRARY_PATH" not in unset_env
+    assert "IMMICH_GO_GUI_UNSET_LD_LIBRARY_PATH" not in unset_env
+    assert "IMMICH_GO_GUI_ORIG_LD_LIBRARY_PATH" not in unset_env
+    assert unset_env["PATH"] == "/usr/bin"
+
+    # Orig marker restores the caller's original LD_LIBRARY_PATH.
+    orig_env = restore_appimage_ld_library_path(
+        {
+            "LD_LIBRARY_PATH": "/tmp/.mount_OLD/usr/lib:/opt/lib",
+            "IMMICH_GO_GUI_ORIG_LD_LIBRARY_PATH": "/opt/lib",
+        }
+    )
+    assert orig_env["LD_LIBRARY_PATH"] == "/opt/lib"
+    assert "IMMICH_GO_GUI_ORIG_LD_LIBRARY_PATH" not in orig_env

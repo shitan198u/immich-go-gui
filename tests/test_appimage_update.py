@@ -191,6 +191,11 @@ def test_update_appimage_checksum_mismatch_aborts(tmp_path):
     target.write_bytes(b"old")
     target.chmod(0o755)
     release = _release([_asset(APPIMAGE_NAME)])
+
+    def _fake_download(_url, *, file_obj, **_kwargs):
+        file_obj.write(b"tampered")
+        return True
+
     with (
         patch(
             "core.appimage_update.get_appimage_info",
@@ -200,10 +205,9 @@ def test_update_appimage_checksum_mismatch_aborts(tmp_path):
         patch("core.appimage_update.read_appimage_update_info", return_value=None),
         patch(
             "core.appimage_update.fetch_linux_checksum_manifest",
-            return_value={APPIMAGE_NAME: "f" * 64},
+            return_value={APPIMAGE_NAME: hashlib.sha256(b"expected").hexdigest()},
         ),
-        patch("core.appimage_update.download_file", return_value=True),
-        patch("core.appimage_update.verify_sha256_file", return_value=False),
+        patch("core.appimage_update.download_file", side_effect=_fake_download),
         patch("os.replace") as replace,
     ):
         result = update_appimage(release, environ={})
@@ -1028,3 +1032,36 @@ def test_update_appimage_fresh_update_dir_oserror_falls_back_to_full_download(
     assert target.read_bytes() == new_bytes
     ensure.assert_not_called()
     remove_tree.assert_not_called()
+
+
+def test_run_delta_update_restores_ld_library_path(tmp_path, monkeypatch):
+    """appimageupdatetool must not inherit the GUI's bundled LD_LIBRARY_PATH."""
+    target = tmp_path / "Immich-Go-GUI-1.1.0-x86_64.AppImage"
+    target.write_bytes(b"old")
+    target.chmod(0o755)
+    tool = tmp_path / "appimageupdatetool.AppImage"
+    tool.write_bytes(b"tool")
+    tool.chmod(0o755)
+    monkeypatch.setenv("LD_LIBRARY_PATH", "/tmp/.mount_OLD/usr/lib:/opt/lib")
+    monkeypatch.setenv("IMMICH_GO_GUI_ORIG_LD_LIBRARY_PATH", "/opt/lib")
+    seen = {}
+
+    monkeypatch.setattr(_FakeDeltaTool, "_returncode", 1)
+
+    def _fake_popen(args, **kwargs):
+        seen["env"] = kwargs.get("env")
+        return _FakeDeltaTool(args, **kwargs)
+
+    with patch("core.appimage_update.subprocess.Popen", side_effect=_fake_popen):
+        staged, staging = _run_delta_update(
+            target,
+            tool,
+            cancel_check=None,
+            update_info=None,
+            expected_name="Immich-Go-GUI-1.1.0-x86_64.AppImage",
+        )
+    assert staged is None
+    assert staging is None
+    assert seen["env"] is not None
+    assert seen["env"]["LD_LIBRARY_PATH"] == "/opt/lib"
+    assert "IMMICH_GO_GUI_ORIG_LD_LIBRARY_PATH" not in seen["env"]

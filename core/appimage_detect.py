@@ -131,6 +131,28 @@ def is_appimage(
     return get_appimage_info(environ, exe_path=exe_path, proc_exe=proc_exe) is not None
 
 
+_APPIMAGE_LD_MARKERS = frozenset(
+    {
+        "IMMICH_GO_GUI_UNSET_LD_LIBRARY_PATH",
+        "IMMICH_GO_GUI_ORIG_LD_LIBRARY_PATH",
+    }
+)
+
+
+def restore_appimage_ld_library_path(
+    env: Mapping[str, str] | None = None,
+) -> dict[str, str]:
+    """Return a copy of *env* with bundled AppImage ``LD_LIBRARY_PATH`` undone."""
+    cleaned = dict(os.environ if env is None else env)
+    unset_ld = cleaned.pop("IMMICH_GO_GUI_UNSET_LD_LIBRARY_PATH", None)
+    orig_ld = cleaned.pop("IMMICH_GO_GUI_ORIG_LD_LIBRARY_PATH", None)
+    if unset_ld:
+        cleaned.pop("LD_LIBRARY_PATH", None)
+    elif orig_ld is not None:
+        cleaned["LD_LIBRARY_PATH"] = orig_ld
+    return cleaned
+
+
 def appimage_update_capable(
     environ: Mapping[str, str] | None = None,
     *,
@@ -147,7 +169,10 @@ def appimage_update_capable(
     if info is None:
         return False
     try:
-        return os.access(info.path.parent, os.W_OK) and os.access(info.path, os.W_OK)
+        parent_mode = os.W_OK | (os.X_OK if os.name == "posix" else 0)
+        return os.access(info.path.parent, parent_mode) and os.access(
+            info.path, os.W_OK
+        )
     except OSError:
         return False
 
@@ -156,7 +181,7 @@ def _elf_section_headers(f) -> list[_SectionHeader]:
     """Parse ELF64/32 section headers; return [] when not an ELF file."""
     f.seek(0)
     ident = f.read(16)
-    if len(ident) < 16 or ident[:4] != _ELF_MAGIC:
+    if len(ident) < 16 or ident[:4] != _ELF_MAGIC or ident[5] != 1:
         return []
     ei_class = ident[4]  # 1 = ELFCLASS32, 2 = ELFCLASS64
     if ei_class == 2:

@@ -10,7 +10,10 @@ from core.app_update import (
     is_parseable_semver,
     is_update_available,
 )
-from core.appimage_detect import appimage_update_capable
+from core.appimage_detect import (
+    appimage_update_capable,
+    restore_appimage_ld_library_path,
+)
 from core.appimage_update import update_appimage
 from core.version import get_app_version as _gui_version
 
@@ -312,6 +315,7 @@ class AppUpdateMixin:
         try:
             subprocess.Popen(
                 command,
+                env=restore_appimage_ld_library_path(),
                 start_new_session=True,
                 stdout=subprocess.DEVNULL,
                 stderr=subprocess.DEVNULL,
