@@ -253,9 +253,50 @@ def test_canonical_hostname_idna_encodes_unicode():
 
     assert _canonical_hostname("faß.de") == "xn--fa-hia.de"
     assert _canonical_hostname("xn--fa-hia.de") == "xn--fa-hia.de"
+    assert _canonical_hostname("immich_server") == "immich_server"
+    assert _canonical_hostname("EXAMPLE.COM.") == "example.com"
     assert _canonical_hostname("127.0.0.1") == "127.0.0.1"
     assert _canonical_hostname("example.com.") == "example.com"
     assert _canonical_hostname("") is None
+
+
+def test_resolve_addresses_preserves_ipv6_scope_id(monkeypatch):
+    from core.network import _resolve_addresses
+
+    monkeypatch.setattr(
+        "core.network.socket.getaddrinfo",
+        lambda host, port, family=0, type=0, *a, **k: [
+            (socket.AF_INET6, socket.SOCK_STREAM, 6, "", ("fe80::1", 0, 0, 3)),
+            (socket.AF_INET6, socket.SOCK_STREAM, 6, "", ("fe80::1", 0, 0, 3)),
+            (socket.AF_INET6, socket.SOCK_STREAM, 6, "", ("fe80::1", 0, 0, 7)),
+            (socket.AF_INET6, socket.SOCK_STREAM, 6, "", ("fe80::2", 0, 0, 0)),
+        ],
+    )
+    assert _resolve_addresses("nas.local") == ["fe80::1%3", "fe80::1%7", "fe80::2"]
+
+
+def test_connection_streaming_transport_error_fails():
+    mock_resp = MagicMock()
+    mock_resp.status_code = 200
+    mock_resp.iter_content.side_effect = requests.exceptions.ChunkedEncodingError(
+        "truncated body"
+    )
+    with patch("requests.Session.request", return_value=mock_resp):
+        res = run_test_immich_connection("https://photos.example", "k")
+    assert res.ok is False
+    assert "truncated body" in res.message
+    mock_resp.close.assert_called_once()
+
+
+def test_connection_invalid_json_still_succeeds():
+    mock_resp = MagicMock()
+    mock_resp.status_code = 200
+    mock_resp.iter_content.return_value = [b"not-json"]
+    with patch("requests.Session.request", return_value=mock_resp):
+        res = run_test_immich_connection("https://photos.example", "k")
+    assert res.ok is True
+    assert res.server_version is None
+    mock_resp.close.assert_called_once()
 
 
 def test_connection_preserves_path_prefix_and_ipv6_brackets():

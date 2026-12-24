@@ -55,6 +55,8 @@ def _canonical_hostname(host: str) -> str | None:
         pass
     else:
         return host
+    if host.isascii():
+        return host.lower()
     try:
         import idna
     except ImportError:
@@ -84,6 +86,8 @@ def _resolve_addresses(host: str) -> list[str] | None:
     addresses: list[str] = []
     for *_rest, sockaddr in infos:
         addr = str(sockaddr[0])
+        if len(sockaddr) >= 4 and sockaddr[3]:
+            addr = f"{addr}%{sockaddr[3]}"
         if addr not in addresses:
             addresses.append(addr)
     return addresses or None
@@ -216,7 +220,10 @@ def _read_json_capped(response, max_bytes: int | None = None):
         if total > limit:
             return None
         chunks.append(chunk)
-    return json.loads(b"".join(chunks).decode("utf-8", errors="replace"))
+    try:
+        return json.loads(b"".join(chunks).decode("utf-8", errors="replace"))
+    except ValueError:
+        return None
 
 
 def test_immich_connection(
@@ -319,12 +326,9 @@ def test_immich_connection(
                 )
             if status_code == 200:
                 version = None
-                try:
-                    data = _read_json_capped(response)
-                    if isinstance(data, dict):
-                        version = data.get("version") or data.get("serverVersion")
-                except Exception:
-                    pass
+                data = _read_json_capped(response)
+                if isinstance(data, dict):
+                    version = data.get("version") or data.get("serverVersion")
                 msg = "Successfully connected to Immich server"
                 if version:
                     msg += f" (Version: {version})"
