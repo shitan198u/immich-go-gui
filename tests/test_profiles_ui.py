@@ -90,6 +90,33 @@ def test_profile_manager_rejects_and_skips_invalid_profile_names(tmp_path, monke
     assert names == ["default", "work"]
 
 
+def test_profile_manager_repairs_invalid_active_profile(tmp_path, monkeypatch):
+    import pytest
+
+    from core.run_history import history_file_path
+
+    cfg_dir = tmp_path / "config_dir"
+    monkeypatch.setenv("IMMICH_GO_GUI_CONFIG", str(cfg_dir / "config.toml"))
+    idx_path = global_profiles_path()
+    idx_path.parent.mkdir(parents=True, exist_ok=True)
+
+    for raw_active in ('"../escape"', "123"):
+        idx_path.write_text(
+            "schema_version = 1\n"
+            f"active_profile = {raw_active}\n\n"
+            '[[profiles]]\nname = "default"\n',
+            encoding="utf-8",
+        )
+        clear_profiles_cache()
+
+        assert active_profile_name() == "default"
+        assert "default" in history_file_path().parts
+        assert 'active_profile = "default"' in idx_path.read_text(encoding="utf-8")
+
+    with pytest.raises(ValueError):
+        profile_dir("../escape")
+
+
 def test_profile_switch_save_discard_cancel(gui, monkeypatch):
     actions = []
     prompts = []

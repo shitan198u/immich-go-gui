@@ -312,7 +312,15 @@ def ensure_default_profile() -> None:
             idx_data["profiles"] = p_list
             dirty = True
 
-        if not idx_data.get("active_profile"):
+        stored_active = idx_data.get("active_profile")
+        active_valid = (
+            isinstance(stored_active, str) and validate_profile_name(stored_active)[0]
+        )
+        if not active_valid:
+            if stored_active not in (None, ""):
+                _log.warning(
+                    "Resetting invalid active_profile %r to 'default'", stored_active
+                )
             idx_data["active_profile"] = "default"
             dirty = True
         if "schema_version" not in idx_data:

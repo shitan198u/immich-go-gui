@@ -195,3 +195,11 @@ def test_upload_immich_normalizes_source_url_before_validation():
         )
         assert not invalid_res.is_valid
         assert invalid_res.errors
+
+        bad_scheme_res = validator(
+            "upload-immich",
+            cfg,
+            {"from-server": "ftp://src.example:2283", "from-api-key": "src-key"},
+        )
+        assert not bad_scheme_res.is_valid
+        assert bad_scheme_res.errors
