@@ -107,6 +107,17 @@ def redact_secrets(text: str, secret_values: Iterable[str]) -> str:
 _PREFIX_DELIMITERS = frozenset(" \t|│║┃…])}>\"',;")
 
 
+def _url_credential_offset(secret: str) -> int | None:
+    """Return the credential start offset for URL secrets, else ``None``."""
+    if not _value_has_url_credentials(secret):
+        return None
+    stripped = secret.strip()
+    leading = len(secret) - len(secret.lstrip())
+    if "://" in stripped:
+        return leading + stripped.find("://") + 3
+    return leading + 2
+
+
 def _mask_line_secret_prefixes(line: str, secrets: list[str], min_len: int) -> str:
     body = line.rstrip("\r\n")
     eol = line[len(body) :]
@@ -118,6 +129,7 @@ def _mask_line_secret_prefixes(line: str, secrets: list[str], min_len: int) -> s
     for secret in secrets:
         if len(secret) - 1 < min_len:
             continue
+        credential_offset = _url_credential_offset(secret)
         needle = secret[:min_len]
         pos = 0
         out_parts: list[str] = []
@@ -136,7 +148,13 @@ def _mask_line_secret_prefixes(line: str, secrets: list[str], min_len: int) -> s
             )
             at_line_tail = after_idx == trailing_end
             prev_ok = idx == 0 or not result[idx - 1].isalnum() or at_line_tail
-            if at_boundary and prev_ok and not result[idx:].startswith(secret):
+            credentials_reached = credential_offset is None or p > credential_offset
+            if (
+                at_boundary
+                and prev_ok
+                and credentials_reached
+                and not result[idx:].startswith(secret)
+            ):
                 out_parts.append(result[pos:idx])
                 out_parts.append("***REDACTED***")
                 pos = after_idx

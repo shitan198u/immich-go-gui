@@ -762,6 +762,16 @@ def test_alt_screen_frame_masks_trailing_secret_prefix(monkeypatch) -> None:
         redact_trailing_secret_prefixes("plain text ok", [dummy_val]) == "plain text ok"
     )
 
+    proxy_url = "http://user:pass@proxy.example:8080"
+    assert (
+        redact_trailing_secret_prefixes("transport=http\n", [proxy_url])
+        == "transport=http\n"
+    )
+    assert (
+        redact_trailing_secret_prefixes("proxy=http://user:pa\n", [proxy_url])
+        == "proxy=***REDACTED***\n"
+    )
+
     saved_logs: list[str] = []
     monkeypatch.setattr(
         "core.run_engine.save_run_log",

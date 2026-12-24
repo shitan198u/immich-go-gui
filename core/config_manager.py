@@ -381,11 +381,12 @@ def load_config(path: Path | None = None, profile_name: str | None = None) -> Ap
     global _config_load_warning
     _config_load_warning = None
 
+    resolved_profile = resolve_profile_name(profile_name)
     if path is None:
-        path = default_config_path(profile_name)
+        path = default_config_path(resolved_profile)
 
     cfg = AppConfig()
-    cfg.profile_name = resolve_profile_name(profile_name)
+    cfg.profile_name = resolved_profile
 
     if not path.exists():
         return cfg

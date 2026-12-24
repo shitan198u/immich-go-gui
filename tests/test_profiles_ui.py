@@ -153,6 +153,91 @@ def test_profile_repair_preserves_newer_selection_from_other_instance(
     assert 'active_profile = "work"' in idx_path.read_text(encoding="utf-8")
 
 
+def test_create_profile_rechecks_uniqueness_inside_lock(tmp_path, monkeypatch):
+    import pytest
+
+    from core import profile_manager
+    from core.profile_manager import clear_profiles_cache, profile_dir
+
+    cfg_dir = tmp_path / "config_dir"
+    monkeypatch.setenv("IMMICH_GO_GUI_CONFIG", str(cfg_dir / "config.toml"))
+    clear_profiles_cache()
+    create_profile("work")
+    original_list_profiles = profile_manager.list_profiles
+    monkeypatch.setattr(profile_manager, "list_profiles", lambda: [])
+
+    with pytest.raises(ValueError, match="already exists"):
+        create_profile("WORK")
+    assert not profile_dir("WORK").exists()
+    names = [p.name for p in original_list_profiles()]
+    assert names.count("work") == 1
+
+
+def test_delete_profile_resets_concurrent_active_selection(tmp_path, monkeypatch):
+    from core import profile_manager
+    from core.profile_manager import clear_profiles_cache, global_profiles_path
+
+    cfg_dir = tmp_path / "config_dir"
+    monkeypatch.setenv("IMMICH_GO_GUI_CONFIG", str(cfg_dir / "config.toml"))
+    clear_profiles_cache()
+    create_profile("work")
+    set_active_profile_name("work")
+    monkeypatch.setattr(profile_manager, "active_profile_name", lambda: "default")
+
+    profile_manager.delete_profile("work")
+
+    idx_text = global_profiles_path().read_text(encoding="utf-8")
+    assert 'active_profile = "default"' in idx_text
+    assert 'name = "work"' not in idx_text
+
+
+def test_switch_profile_uses_loaded_session_profile(gui, monkeypatch):
+    actions = []
+    gui.app_config.profile_name = "alpha"
+    monkeypatch.setattr("gui.mixins.profiles_ui.active_profile_name", lambda: "beta")
+    monkeypatch.setattr(gui, "_block_if_active_run", lambda _desc: False)
+    monkeypatch.setattr(gui, "has_unsaved_server_details", lambda: False)
+    monkeypatch.setattr(gui, "has_unsaved_changes", lambda: False)
+    monkeypatch.setattr(
+        "gui.mixins.profiles_ui.set_active_profile_name",
+        lambda name: actions.append(f"active:{name}"),
+    )
+    monkeypatch.setattr(gui, "load_configuration", lambda: actions.append("loaded"))
+    monkeypatch.setattr(gui, "update_profiles_menu", lambda: None)
+    monkeypatch.setattr(gui, "update_window_title", lambda: None)
+
+    gui.switch_profile("beta")
+
+    assert actions == ["active:beta", "loaded"]
+
+
+def test_rename_profile_uses_loaded_session_profile(gui, monkeypatch):
+    calls = []
+    gui.app_config.profile_name = "alpha"
+    monkeypatch.setattr("gui.mixins.profiles_ui.active_profile_name", lambda: "beta")
+    monkeypatch.setattr(gui, "_block_if_active_run", lambda _desc: False)
+    monkeypatch.setattr(
+        "gui.mixins.profiles_ui.QInputDialog.getText",
+        lambda *a, **k: ("alpha_renamed", True),
+    )
+    monkeypatch.setattr(
+        "gui.mixins.profiles_ui.rename_profile",
+        lambda old, new: calls.append((old, new)),
+    )
+    monkeypatch.setattr(gui, "update_profiles_menu", lambda: None)
+    monkeypatch.setattr(gui, "update_window_title", lambda: None)
+    monkeypatch.setattr(
+        gui.runs_page,
+        "on_profile_changed",
+        lambda name: calls.append(("page", name)),
+    )
+
+    gui.on_rename_profile_clicked()
+
+    assert calls == [("alpha", "alpha_renamed"), ("page", "alpha_renamed")]
+    assert gui.app_config.profile_name == "alpha_renamed"
+
+
 def test_profile_switch_save_discard_cancel(gui, monkeypatch):
     actions = []
     prompts = []

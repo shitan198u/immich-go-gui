@@ -444,11 +444,6 @@ def create_profile(name: str, copy_from: str | None = None) -> ProfileInfo:
     ensure_default_profile()
     clean_name = sanitize_profile_name(name)
 
-    existing = [p.name for p in list_profiles()]
-    valid, err = validate_profile_name(clean_name, existing)
-    if not valid:
-        raise ValueError(err or "Invalid profile name.")
-
     clean_copy_from: str | None = None
     if copy_from:
         clean_copy_from = sanitize_profile_name(copy_from)
@@ -456,69 +451,84 @@ def create_profile(name: str, copy_from: str | None = None) -> ProfileInfo:
         if not valid_src:
             raise ValueError(err_src or f"Invalid source profile name '{copy_from}'.")
 
-    p_dir = profile_dir(clean_name)
-    p_dir_existed = p_dir.exists()
-    p_dir.mkdir(parents=True, exist_ok=True)
-
-    if clean_copy_from:
-        src_dir = profile_dir(clean_copy_from)
-        if src_dir.exists():
-            created_files: list[Path] = []
-            backups: list[tuple[Path, bytes, int]] = []
-
-            def _copy_with_rollback(src_path: Path, dst_path: Path) -> None:
-                if not src_path.exists():
-                    return
-                if dst_path.exists():
-                    try:
-                        mode = dst_path.stat().st_mode & 0o777
-                    except OSError:
-                        mode = 0o600
-                    backups.append((dst_path, dst_path.read_bytes(), mode))
-                else:
-                    created_files.append(dst_path)
-                if src_path.name == "secrets.toml":
-                    _copy_secret_file_0600(src_path, dst_path)
-                else:
-                    shutil.copy2(src_path, dst_path)
-
-            def _rollback_copied_files() -> None:
-                if not p_dir_existed:
-                    shutil.rmtree(p_dir, ignore_errors=True)
-                    return
-                for dst_path, raw_bytes, mode in backups:
-                    try:
-                        dst_path.write_bytes(raw_bytes)
-                        os.chmod(dst_path, mode)
-                    except OSError:
-                        pass
-                for dst_path in created_files:
-                    try:
-                        dst_path.unlink(missing_ok=True)
-                    except OSError:
-                        pass
-
-            try:
-                _copy_with_rollback(
-                    profile_config_path(clean_copy_from),
-                    profile_config_path(clean_name),
-                )
-                _copy_with_rollback(
-                    profile_secrets_path(clean_copy_from),
-                    profile_secrets_path(clean_name),
-                )
-                copied_ok = SecretStore.copy_secrets(clean_copy_from, clean_name)
-            except BaseException:
-                _rollback_copied_files()
-                raise
-            if not copied_ok:
-                _rollback_copied_files()
-                raise RuntimeError("Failed to copy secrets to new profile.")
-
-    now_iso = datetime.now(UTC).isoformat()
     with _profiles_index_lock():
         idx_data = _load_profiles_index(force_reload=True)
         p_list = idx_data.get("profiles", [])
+        existing: list[str] = []
+        for item in p_list:
+            if not isinstance(item, dict):
+                continue
+            pname = item.get("name", "")
+            if not isinstance(pname, str) or not pname:
+                continue
+            valid_existing, _err_existing = validate_profile_name(pname)
+            if valid_existing:
+                existing.append(pname)
+
+        valid, err = validate_profile_name(clean_name, existing)
+        if not valid:
+            raise ValueError(err or "Invalid profile name.")
+
+        p_dir = profile_dir(clean_name)
+        p_dir_existed = p_dir.exists()
+        p_dir.mkdir(parents=True, exist_ok=True)
+
+        if clean_copy_from:
+            src_dir = profile_dir(clean_copy_from)
+            if src_dir.exists():
+                created_files: list[Path] = []
+                backups: list[tuple[Path, bytes, int]] = []
+
+                def _copy_with_rollback(src_path: Path, dst_path: Path) -> None:
+                    if not src_path.exists():
+                        return
+                    if dst_path.exists():
+                        try:
+                            mode = dst_path.stat().st_mode & 0o777
+                        except OSError:
+                            mode = 0o600
+                        backups.append((dst_path, dst_path.read_bytes(), mode))
+                    else:
+                        created_files.append(dst_path)
+                    if src_path.name == "secrets.toml":
+                        _copy_secret_file_0600(src_path, dst_path)
+                    else:
+                        shutil.copy2(src_path, dst_path)
+
+                def _rollback_copied_files() -> None:
+                    if not p_dir_existed:
+                        shutil.rmtree(p_dir, ignore_errors=True)
+                        return
+                    for dst_path, raw_bytes, mode in backups:
+                        try:
+                            dst_path.write_bytes(raw_bytes)
+                            os.chmod(dst_path, mode)
+                        except OSError:
+                            pass
+                    for dst_path in created_files:
+                        try:
+                            dst_path.unlink(missing_ok=True)
+                        except OSError:
+                            pass
+
+                try:
+                    _copy_with_rollback(
+                        profile_config_path(clean_copy_from),
+                        profile_config_path(clean_name),
+                    )
+                    _copy_with_rollback(
+                        profile_secrets_path(clean_copy_from),
+                        profile_secrets_path(clean_name),
+                    )
+                    copied_ok = SecretStore.copy_secrets(clean_copy_from, clean_name)
+                except BaseException:
+                    _rollback_copied_files()
+                    raise
+                if not copied_ok:
+                    _rollback_copied_files()
+                    raise RuntimeError("Failed to copy secrets to new profile.")
+
+        now_iso = datetime.now(UTC).isoformat()
         p_list.append({"name": clean_name, "created_at": now_iso})
         idx_data["profiles"] = p_list
         _save_profiles_index(idx_data)
@@ -654,4 +664,6 @@ def delete_profile(name: str) -> None:
         idx_data["profiles"] = [
             p for p in p_list if isinstance(p, dict) and p.get("name") != clean_name
         ]
+        if idx_data.get("active_profile") == clean_name:
+            idx_data["active_profile"] = "default"
         _save_profiles_index(idx_data)

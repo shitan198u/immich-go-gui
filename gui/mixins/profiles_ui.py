@@ -13,8 +13,16 @@ from core.profile_manager import (
 
 
 class ProfilesUIMixin:
+    def _session_profile_name(self) -> str:
+        """Return the profile that supplied this window's loaded configuration."""
+        cfg = getattr(self, "app_config", None)
+        loaded = getattr(cfg, "profile_name", "") if cfg is not None else ""
+        if isinstance(loaded, str) and loaded.strip():
+            return loaded.strip()
+        return active_profile_name()
+
     def update_window_title(self):
-        active = active_profile_name()
+        active = self._session_profile_name()
         self.setWindowTitle(f"Immich Go GUI — {active}")
         if hasattr(self, "profile_name_label"):
             self.profile_name_label.setText(active)
@@ -44,7 +52,7 @@ class ProfilesUIMixin:
         return False
 
     def switch_profile(self, target_name: str):
-        active = active_profile_name()
+        active = self._session_profile_name()
         if target_name == active:
             return
 
@@ -94,7 +102,7 @@ class ProfilesUIMixin:
     def on_duplicate_profile_clicked(self):
         if self._block_if_active_run("duplicating and switching profiles"):
             return
-        active = active_profile_name()
+        active = self._session_profile_name()
         name, ok = QInputDialog.getText(
             self, "Duplicate Profile", f"Enter name for duplicate of '{active}':"
         )
@@ -114,7 +122,7 @@ class ProfilesUIMixin:
                 QMessageBox.critical(self, "Error Duplicating Profile", str(e))
 
     def on_rename_profile_clicked(self):
-        active = active_profile_name()
+        active = self._session_profile_name()
         if active == "default":
             QMessageBox.warning(
                 self, "Cannot Rename", "The 'default' profile cannot be renamed."
@@ -153,7 +161,7 @@ class ProfilesUIMixin:
                 QMessageBox.critical(self, "Error Renaming Profile", str(e))
 
     def on_delete_profile_clicked(self):
-        active = active_profile_name()
+        active = self._session_profile_name()
         if active == "default":
             QMessageBox.warning(
                 self, "Cannot Delete", "The 'default' profile cannot be deleted."
@@ -179,7 +187,7 @@ class ProfilesUIMixin:
                 if hasattr(self, "runs_page") and hasattr(
                     self.runs_page, "on_profile_changed"
                 ):
-                    self.runs_page.on_profile_changed(active_profile_name())
+                    self.runs_page.on_profile_changed(self._session_profile_name())
                 if hasattr(self, "update_status"):
                     self.update_status()
             except Exception as e:

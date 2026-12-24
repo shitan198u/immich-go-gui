@@ -5,7 +5,7 @@ from PySide6.QtGui import QAction
 from PySide6.QtWidgets import QMenu, QMessageBox
 
 from core import TESTED_IMMICH_GO_VERSION
-from core.profile_manager import active_profile_name, list_profiles
+from core.profile_manager import list_profiles
 from core.version import get_app_version as _gui_version
 
 
@@ -97,7 +97,7 @@ class MenuMixin:
 
         self.profiles_menu.addSeparator()
 
-        active = active_profile_name()
+        active = self._session_profile_name()
         for pinfo in list_profiles():
             act = QAction(pinfo.name, self)
             act.setCheckable(True)
