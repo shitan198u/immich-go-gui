@@ -63,6 +63,13 @@ def test_clean_gui_release_version_strips_release_please_tag():
     assert clean_gui_release_version("v1.2.1") == "1.2.1"
 
 
+def test_clean_gui_release_version_preserves_multi_hyphen_prerelease_and_build():
+    assert clean_gui_release_version("1.2.3-rc-1") == "1.2.3-rc-1"
+    assert clean_gui_release_version("immich-go-gui-v1.2.3-rc-1") == "1.2.3-rc-1"
+    assert clean_gui_release_version("1.2.3+build.1") == "1.2.3+build.1"
+    assert clean_gui_release_version("1.2.3-rc-1+build.1") == "1.2.3-rc-1+build.1"
+
+
 def test_is_update_available_dev_build_never_reports_update():
     assert is_parseable_semver("dev") is False
     assert is_update_available("dev", "1.2.0") is False

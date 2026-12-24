@@ -2,10 +2,13 @@ from PySide6.QtWidgets import QLineEdit, QMessageBox
 
 from core.profile_manager import (
     active_profile_name,
+    clear_profiles_cache,
     create_profile,
     delete_profile,
     duplicate_profile,
+    global_profiles_path,
     list_profiles,
+    profile_dir,
     rename_profile,
     set_active_profile_name,
     validate_profile_name,
@@ -55,6 +58,36 @@ def test_profile_name_validation():
 
     valid, _err = validate_profile_name("")
     assert valid is False
+
+
+def test_profile_manager_rejects_and_skips_invalid_profile_names(tmp_path, monkeypatch):
+    import pytest
+
+    cfg_dir = tmp_path / "config_dir"
+    monkeypatch.setenv("IMMICH_GO_GUI_CONFIG", str(cfg_dir / "config.toml"))
+    clear_profiles_cache()
+
+    with pytest.raises(ValueError):
+        profile_dir("../escape")
+
+    with pytest.raises(ValueError):
+        create_profile("ok", copy_from="../escape")
+    assert not (cfg_dir / "profiles" / "ok").exists()
+
+    idx_path = global_profiles_path()
+    idx_path.parent.mkdir(parents=True, exist_ok=True)
+    idx_path.write_text(
+        "schema_version = 1\n"
+        'active_profile = "default"\n\n'
+        '[[profiles]]\nname = "default"\n\n'
+        '[[profiles]]\nname = "../escape"\n\n'
+        '[[profiles]]\nname = "work"\n',
+        encoding="utf-8",
+    )
+    clear_profiles_cache()
+
+    names = [p.name for p in list_profiles()]
+    assert names == ["default", "work"]
 
 
 def test_profile_switch_save_discard_cancel(gui, monkeypatch):

@@ -17,6 +17,7 @@ from .appimage_detect import restore_appimage_ld_library_path
 from .binary_manager import scrub_sensitive_env
 from .folder_filters import should_skip_file
 from .monitor_config import FolderFilter, MonitorConfig
+from .run_engine import extract_secret_env_values
 
 _log = logging.getLogger(__name__)
 
@@ -303,7 +304,12 @@ def run_folder_upload(
         # restore pre-AppImage LD_LIBRARY_PATH when running inside an AppImage.
         env = restore_appimage_ld_library_path(scrub_sensitive_env(plan.env))
 
-        secrets = [s for s in ([api_key] + list(plan.env.values())) if s and len(s) > 3]
+        secret_candidates = [api_key] + extract_secret_env_values(plan.env)
+        secrets = sorted(
+            {s for s in secret_candidates if s and len(s) > 3},
+            key=len,
+            reverse=True,
+        )
 
         def _mask_text(text: str) -> str:
             masked = text

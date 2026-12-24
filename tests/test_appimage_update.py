@@ -1084,6 +1084,105 @@ def test_run_delta_update_restores_ld_library_path(tmp_path, monkeypatch):
     assert "IMMICH_GO_GUI_ORIG_LD_LIBRARY_PATH" not in seen["env"]
 
 
+def test_run_delta_update_scrubs_sensitive_env_and_restores_ld_library_path(
+    tmp_path, monkeypatch
+):
+    """appimageupdatetool must not receive host tokens or GUI API key env vars."""
+    target = tmp_path / "Immich-Go-GUI-1.1.0-x86_64.AppImage"
+    target.write_bytes(b"old")
+    target.chmod(0o755)
+    tool = tmp_path / "appimageupdatetool.AppImage"
+    tool.write_bytes(b"tool")
+    tool.chmod(0o755)
+    monkeypatch.setenv("LD_LIBRARY_PATH", "/tmp/.mount_OLD/usr/lib:/opt/lib")
+    monkeypatch.setenv("IMMICH_GO_GUI_ORIG_LD_LIBRARY_PATH", "/opt/lib")
+    monkeypatch.delenv("IMMICH_GO_GUI_UNSET_LD_LIBRARY_PATH", raising=False)
+    for key in (
+        "GITHUB_TOKEN",
+        "GH_TOKEN",
+        "IMMICH_E2E_API_KEY",
+        "IMMICH_GO_GUI_API_KEY",
+        "IMMICH_GO_GUI_ADMIN_API_KEY",
+    ):
+        monkeypatch.setenv(key, f"secret-{key}")
+    seen = {}
+
+    monkeypatch.setattr(_FakeDeltaTool, "_returncode", 1)
+
+    def _fake_popen(args, **kwargs):
+        seen["env"] = kwargs.get("env")
+        return _FakeDeltaTool(args, **kwargs)
+
+    with patch("core.appimage_update.subprocess.Popen", side_effect=_fake_popen):
+        staged, staging = _run_delta_update(
+            target,
+            tool,
+            cancel_check=None,
+            update_info=None,
+            expected_name="Immich-Go-GUI-1.1.0-x86_64.AppImage",
+        )
+    assert staged is None
+    assert staging is None
+    assert seen["env"] is not None
+    assert seen["env"]["LD_LIBRARY_PATH"] == "/opt/lib"
+    assert "IMMICH_GO_GUI_ORIG_LD_LIBRARY_PATH" not in seen["env"]
+    for key in (
+        "GITHUB_TOKEN",
+        "GH_TOKEN",
+        "IMMICH_E2E_API_KEY",
+        "IMMICH_GO_GUI_API_KEY",
+        "IMMICH_GO_GUI_ADMIN_API_KEY",
+    ):
+        assert key not in seen["env"]
+
+
+def test_download_file_rejects_oversized_content_length(tmp_path):
+    dest = tmp_path / "download.part"
+    with patch("core.app_update.requests.get") as get:
+        response = get.return_value.__enter__.return_value
+        response.headers = {"content-length": "100"}
+        response.iter_content.return_value = iter([b"x" * 10])
+
+        assert not download_file("https://example.invalid/too-big", dest, max_bytes=16)
+
+    assert not dest.exists()
+    response.iter_content.assert_not_called()
+
+
+def test_download_file_aborts_and_removes_dest_on_stream_overflow(tmp_path):
+    dest = tmp_path / "download.part"
+    with patch("core.app_update.requests.get") as get:
+        response = get.return_value.__enter__.return_value
+        response.headers = {"content-length": "8"}
+        response.iter_content.return_value = iter([b"12345", b"67890", b"more"])
+
+        assert not download_file(
+            "https://example.invalid/lying-length", dest, max_bytes=8
+        )
+
+    assert not dest.exists()
+
+
+@pytest.mark.parametrize("raw_length", ["", "not-a-number", "-5"])
+def test_download_file_handles_empty_or_invalid_content_length(tmp_path, raw_length):
+    dest = tmp_path / "download.part"
+    progress = []
+    with patch("core.app_update.requests.get") as get:
+        response = get.return_value.__enter__.return_value
+        response.headers = {"content-length": raw_length}
+        response.iter_content.return_value = iter([b"ab", b"cd"])
+
+        assert download_file(
+            "https://example.invalid/weird-header",
+            dest,
+            progress_cb=progress.append,
+            max_bytes=16,
+        )
+
+    assert dest.read_bytes() == b"abcd"
+    assert progress == []
+
+
 @pytest.mark.parametrize(
     ("headers", "expected_progress"),
     [({"content-length": "4"}, [25, 100]), ({}, [])],

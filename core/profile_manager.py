@@ -48,6 +48,9 @@ def global_profiles_path() -> Path:
 def profile_dir(name: str) -> Path:
     """Returns the directory path for a specific profile."""
     safe_name = sanitize_profile_name(name)
+    valid, err = validate_profile_name(safe_name)
+    if not valid:
+        raise ValueError(err or f"Invalid profile name '{safe_name}'.")
     return profiles_root() / safe_name
 
 
@@ -367,15 +370,20 @@ def list_profiles() -> list[ProfileInfo]:
     for item in p_list:
         if isinstance(item, dict):
             pname = item.get("name", "")
-            if pname:
-                results.append(
-                    ProfileInfo(
-                        name=pname,
-                        active=(pname == active_name),
-                        created_at=item.get("created_at", ""),
-                        config_path=str(profile_config_path(pname)),
-                    )
+            if not isinstance(pname, str) or not pname:
+                continue
+            valid, _err = validate_profile_name(pname)
+            if not valid:
+                _log.warning("Skipping invalid profile entry in index: %r", pname)
+                continue
+            results.append(
+                ProfileInfo(
+                    name=pname,
+                    active=(pname == active_name),
+                    created_at=item.get("created_at", ""),
+                    config_path=str(profile_config_path(pname)),
                 )
+            )
 
     return results
 
@@ -390,12 +398,19 @@ def create_profile(name: str, copy_from: str | None = None) -> ProfileInfo:
     if not valid:
         raise ValueError(err or "Invalid profile name.")
 
+    clean_copy_from: str | None = None
+    if copy_from:
+        clean_copy_from = sanitize_profile_name(copy_from)
+        valid_src, err_src = validate_profile_name(clean_copy_from)
+        if not valid_src:
+            raise ValueError(err_src or f"Invalid source profile name '{copy_from}'.")
+
     p_dir = profile_dir(clean_name)
     p_dir_existed = p_dir.exists()
     p_dir.mkdir(parents=True, exist_ok=True)
 
-    if copy_from:
-        src_dir = profile_dir(copy_from)
+    if clean_copy_from:
+        src_dir = profile_dir(clean_copy_from)
         if src_dir.exists():
             created_files: list[Path] = []
             backups: list[tuple[Path, bytes, int]] = []
@@ -434,12 +449,14 @@ def create_profile(name: str, copy_from: str | None = None) -> ProfileInfo:
 
             try:
                 _copy_with_rollback(
-                    profile_config_path(copy_from), profile_config_path(clean_name)
+                    profile_config_path(clean_copy_from),
+                    profile_config_path(clean_name),
                 )
                 _copy_with_rollback(
-                    profile_secrets_path(copy_from), profile_secrets_path(clean_name)
+                    profile_secrets_path(clean_copy_from),
+                    profile_secrets_path(clean_name),
                 )
-                copied_ok = SecretStore.copy_secrets(copy_from, clean_name)
+                copied_ok = SecretStore.copy_secrets(clean_copy_from, clean_name)
             except BaseException:
                 _rollback_copied_files()
                 raise

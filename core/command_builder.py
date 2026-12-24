@@ -350,7 +350,7 @@ def _validate_state_impl(
         if not fs:
             _add_error(res, "Source Immich Server URL is required.", "from-server")
         else:
-            ok, err = validate_server_url(fs)
+            ok, err = validate_server_url(normalize_server_url(fs))
             if not ok and err:
                 _add_error(res, f"Source {err}", "from-server")
         if not fk:
