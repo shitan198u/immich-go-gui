@@ -1,6 +1,7 @@
 """Unit tests for core.appimage_update and core.app_update helpers (Qt-free)."""
 
 import hashlib
+import io
 import os
 import stat
 import subprocess
@@ -9,10 +10,14 @@ import tempfile
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
+import pytest
+from requests.exceptions import ConnectionError
+
 from core.app_update import (
     GuiReleaseAsset,
     GuiReleaseInfo,
     appimage_zsync_update_info,
+    download_file,
     fetch_linux_checksum_manifest,
     find_appimage_asset,
     parse_sha256_manifest,
@@ -43,7 +48,6 @@ def _asset(name, url=None):
     return GuiReleaseAsset(
         name=name,
         browser_download_url=url or f"https://example.invalid/{name}",
-        size=1234,
     )
 
 
@@ -167,7 +171,7 @@ def test_update_appimage_no_embedded_info_uses_full_download(tmp_path):
     with (
         patch(
             "core.appimage_update.get_appimage_info",
-            return_value=MagicMock(path=target, appdir=None, method="env"),
+            return_value=MagicMock(path=target),
         ),
         patch("core.appimage_update.appimage_update_capable", return_value=True),
         patch("core.appimage_update.read_appimage_update_info", return_value=None),
@@ -199,7 +203,7 @@ def test_update_appimage_checksum_mismatch_aborts(tmp_path):
     with (
         patch(
             "core.appimage_update.get_appimage_info",
-            return_value=MagicMock(path=target, appdir=None, method="env"),
+            return_value=MagicMock(path=target),
         ),
         patch("core.appimage_update.appimage_update_capable", return_value=True),
         patch("core.appimage_update.read_appimage_update_info", return_value=None),
@@ -225,7 +229,7 @@ def test_update_appimage_missing_manifest_entry_fails_closed(tmp_path):
     with (
         patch(
             "core.appimage_update.get_appimage_info",
-            return_value=MagicMock(path=target, appdir=None, method="env"),
+            return_value=MagicMock(path=target),
         ),
         patch("core.appimage_update.appimage_update_capable", return_value=True),
         patch("core.appimage_update.read_appimage_update_info", return_value=None),
@@ -326,7 +330,7 @@ def _fake_download_bytes(data: bytes):
 def _appimage_info_patch(target):
     return patch(
         "core.appimage_update.get_appimage_info",
-        return_value=MagicMock(path=target, appdir=None, method="env"),
+        return_value=MagicMock(path=target),
     )
 
 
@@ -452,7 +456,7 @@ def test_update_appimage_cancel_before_replace(tmp_path):
     with (
         patch(
             "core.appimage_update.get_appimage_info",
-            return_value=MagicMock(path=target, appdir=None, method="env"),
+            return_value=MagicMock(path=target),
         ),
         patch("core.appimage_update.appimage_update_capable", return_value=True),
         patch("core.appimage_update.read_appimage_update_info", return_value=None),
@@ -501,7 +505,7 @@ def test_update_appimage_full_download_stages_beside_target(tmp_path):
     with (
         patch(
             "core.appimage_update.get_appimage_info",
-            return_value=MagicMock(path=target, appdir=None, method="env"),
+            return_value=MagicMock(path=target),
         ),
         patch("core.appimage_update.appimage_update_capable", return_value=True),
         patch("core.appimage_update.read_appimage_update_info", return_value=None),
@@ -520,18 +524,28 @@ def test_update_appimage_full_download_stages_beside_target(tmp_path):
     assert target.read_bytes() == b"new-bytes"
 
 
-def test_update_appimage_full_download_staging_exists_fails_closed(tmp_path):
+def test_update_appimage_full_download_staging_exhausted_fails_closed(tmp_path):
+    """When every random staging name is taken, fail closed without downloading.
+
+    Pins the O_EXCL retry bound: a pre-planted symlink at a predictable
+    name can no longer block the update, but exhausting all attempts must
+    still abort before any download.
+    """
     target = tmp_path / "app.AppImage"
     target.write_bytes(b"old")
     target.chmod(0o755)
-    blocker = tmp_path / f".immich-go-gui-update-{os.getpid()}.part"
-    blocker.symlink_to(target)
     release = _release([_asset(APPIMAGE_NAME)])
+    real_open = os.open
+    attempts = {"n": 0}
+
+    def _always_exists(path, *args, **kwargs):
+        if isinstance(path, (str, os.PathLike)) and str(path).endswith(".part"):
+            attempts["n"] += 1
+            raise FileExistsError("taken")
+        return real_open(path, *args, **kwargs)
+
     with (
-        patch(
-            "core.appimage_update.get_appimage_info",
-            return_value=MagicMock(path=target, appdir=None, method="env"),
-        ),
+        _appimage_info_patch(target),
         patch("core.appimage_update.appimage_update_capable", return_value=True),
         patch("core.appimage_update.read_appimage_update_info", return_value=None),
         patch(
@@ -539,9 +553,12 @@ def test_update_appimage_full_download_staging_exists_fails_closed(tmp_path):
             return_value={APPIMAGE_NAME: "a" * 64},
         ),
         patch("core.appimage_update.download_file") as dl,
+        patch("core.appimage_update.os.open", side_effect=_always_exists),
     ):
         result = update_appimage(release, environ={})
     assert result.ok is False
+    assert "already exists" in result.message
+    assert attempts["n"] == 10
     dl.assert_not_called()
     assert target.read_bytes() == b"old"
 
@@ -1065,3 +1082,149 @@ def test_run_delta_update_restores_ld_library_path(tmp_path, monkeypatch):
     assert seen["env"] is not None
     assert seen["env"]["LD_LIBRARY_PATH"] == "/opt/lib"
     assert "IMMICH_GO_GUI_ORIG_LD_LIBRARY_PATH" not in seen["env"]
+
+
+@pytest.mark.parametrize(
+    ("headers", "expected_progress"),
+    [({"content-length": "4"}, [25, 100]), ({}, [])],
+    ids=["known-size", "unknown-size"],
+)
+def test_download_file_streams_to_path(tmp_path, headers, expected_progress):
+    dest = tmp_path / "download.part"
+    progress = []
+    with patch("core.app_update.requests.get") as get:
+        response = get.return_value.__enter__.return_value
+        response.headers = headers
+        response.iter_content.return_value = iter([b"a", b"", b"bcd"])
+
+        assert download_file(
+            "https://example.invalid/file", dest, progress_cb=progress.append
+        )
+
+    assert dest.read_bytes() == b"abcd"
+    assert progress == expected_progress
+    get.return_value.__exit__.assert_called_once()
+
+
+@pytest.mark.parametrize("failure", ["cancelled", "disconnected"])
+def test_download_file_stops_on_failure_and_leaves_stream_open(failure):
+    cancelled = False
+
+    def cancel_after_first_chunk(_percent):
+        nonlocal cancelled
+        cancelled = failure == "cancelled"
+
+    def chunks():
+        yield b"first"
+        if failure == "disconnected":
+            raise ConnectionError("transfer interrupted")
+        yield b"second"
+        pytest.fail("download kept consuming the response after cancellation")
+
+    with io.BytesIO() as dest, patch("core.app_update.requests.get") as get:
+        response = get.return_value.__enter__.return_value
+        response.headers = {"content-length": "11"}
+        response.iter_content.return_value = chunks()
+
+        assert not download_file(
+            "https://example.invalid/file",
+            file_obj=dest,
+            progress_cb=cancel_after_first_chunk,
+            cancel_check=lambda: cancelled,
+        )
+        assert dest.getvalue() == b"first"
+
+    get.return_value.__exit__.assert_called_once()
+
+
+@pytest.mark.parametrize("failure", ["partial-download", "replace-error"])
+def test_update_appimage_failed_full_download_cleans_staging(tmp_path, failure):
+    target = tmp_path / "installed.AppImage"
+    target.write_bytes(b"installed version")
+    candidate = b"replacement version"
+    release = _release([_asset(APPIMAGE_NAME)])
+
+    def download(_url, *, file_obj, **_kwargs):
+        if failure == "partial-download":
+            file_obj.write(candidate[:4])
+            return False
+        file_obj.write(candidate)
+        return True
+
+    with (
+        patch("core.appimage_update.download_file", side_effect=download),
+        patch(
+            "core.appimage_update.fetch_linux_checksum_manifest",
+            return_value={APPIMAGE_NAME: hashlib.sha256(candidate).hexdigest()},
+        ),
+        patch(
+            "core.appimage_update.os.replace", side_effect=PermissionError("denied")
+        ) as replace,
+    ):
+        result = update_appimage(release, environ={"APPIMAGE": str(target)})
+
+    assert not result.ok
+    assert not result.relaunch_command
+    assert target.read_bytes() == b"installed version"
+    assert list(tmp_path.iterdir()) == [target]
+    if failure == "partial-download":
+        replace.assert_not_called()
+    else:
+        replace.assert_called_once()
+
+
+def test_download_file_does_not_create_dest_on_http_error(tmp_path):
+    dest = tmp_path / "download.part"
+    with patch("core.app_update.requests.get") as get:
+        response = get.return_value.__enter__.return_value
+        response.raise_for_status.side_effect = ConnectionError("404 Not Found")
+
+        assert not download_file("https://example.invalid/missing", dest)
+
+    assert not dest.exists()
+
+
+def test_update_appimage_delta_cancel_after_exit_blocks_commit(tmp_path, monkeypatch):
+    """A cancel that lands only after the tool has exited must still veto.
+
+    The fake tool finishes on construction, so the poll loop breaks on its
+    first ``poll()`` without ever consulting ``cancel_check``; the post-exit
+    re-check is the only thing standing between a staged file and commit.
+    """
+    target = tmp_path / "Immich-Go-GUI-1.1.0-x86_64.AppImage"
+    target.write_bytes(b"old")
+    target.chmod(0o755)
+    release = _release([_asset(APPIMAGE_NAME)])
+    _use_fake_delta_tool(monkeypatch, staged_bytes=b"new-bytes")
+    # Pre-run check (call 1) passes; the post-exit re-check (call 2) sees
+    # the cancellation. No poll-loop iteration runs, so this pins the
+    # re-check itself, not the terminate path.
+    calls = {"n": 0}
+
+    def _cancel():
+        calls["n"] += 1
+        return calls["n"] > 1
+
+    with (
+        _appimage_info_patch(target),
+        patch("core.appimage_update.appimage_update_capable", return_value=True),
+        patch(
+            "core.appimage_update.read_appimage_update_info",
+            return_value="gh-releases-zsync|shitan198u|immich-go-gui|latest|Immich-Go-GUI-*-x86_64.AppImage.zsync",
+        ),
+        patch(
+            "core.appimage_update._ensure_updatetool",
+            return_value=Path("/tmp/appimageupdatetool.AppImage"),
+        ),
+        patch(
+            "core.appimage_update.fetch_linux_checksum_manifest",
+            return_value={APPIMAGE_NAME: hashlib.sha256(b"new-bytes").hexdigest()},
+        ) as manifest,
+        patch("core.appimage_update.download_file") as dl,
+    ):
+        result = update_appimage(release, environ={}, cancel_check=_cancel)
+    assert result.ok is False
+    assert target.read_bytes() == b"old"
+    manifest.assert_not_called()
+    dl.assert_not_called()
+    assert sorted(p.name for p in tmp_path.iterdir()) == [target.name]

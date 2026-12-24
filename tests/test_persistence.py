@@ -13,6 +13,7 @@ from core.config_manager import (
     save_server_url,
 )
 from core.models import AppConfig
+from gui.mixins.persistence import PersistenceMixin
 
 
 def test_secret_store_save_load():
@@ -945,3 +946,33 @@ def test_copy_secrets_aborts_before_writing_when_backup_read_fails(monkeypatch):
     assert SecretStore.copy_secrets("src", "dst") is False
     assert writes == []
     assert store["dst:api_key"] == "dummy-dst-1"
+
+
+@pytest.mark.parametrize(
+    ("server_saves", "settings_save", "expected_calls", "expected_success"),
+    [
+        (False, True, ["server"], False),
+        (True, False, ["server", "settings"], False),
+        (True, True, ["server", "settings"], True),
+    ],
+    ids=["server-save-fails", "settings-save-fails", "both-save"],
+)
+def test_save_pending_configuration_reports_remaining_dirty_tracks(
+    server_saves, settings_save, expected_calls, expected_success
+):
+    host = MagicMock()
+    dirty = {"server": True, "settings": True}
+    calls = []
+
+    def save(track, succeeds):
+        calls.append(track)
+        if succeeds:
+            dirty[track] = False
+
+    host.has_unsaved_server_details.side_effect = lambda: dirty["server"]
+    host.has_unsaved_changes.side_effect = lambda: dirty["settings"]
+    host.save_server_details.side_effect = lambda **_: save("server", server_saves)
+    host.save_configuration.side_effect = lambda **_: save("settings", settings_save)
+
+    assert PersistenceMixin._save_pending_configuration(host) is expected_success
+    assert calls == expected_calls

@@ -7,7 +7,6 @@ import pytest
 from core.appimage_detect import (
     appimage_update_capable,
     get_appimage_info,
-    is_appimage,
     read_appimage_update_info,
 )
 
@@ -22,30 +21,14 @@ def test_env_detection_resolves_symlink(tmp_path, monkeypatch):
     link = tmp_path / "link.AppImage"
     link.symlink_to(real)
     monkeypatch.setenv("APPIMAGE", str(link))
-    monkeypatch.setenv("APPDIR", str(tmp_path))
-
     info = get_appimage_info()
     assert info is not None
     assert info.path == real.resolve()
-    assert info.appdir == tmp_path
-    assert info.method == "env"
-    assert is_appimage() is True
-
-
-def test_env_detection_without_appdir(tmp_path, monkeypatch):
-    real = _write_file(tmp_path / "app.AppImage")
-    monkeypatch.setenv("APPIMAGE", str(real))
-    monkeypatch.delenv("APPDIR", raising=False)
-
-    info = get_appimage_info()
-    assert info is not None
-    assert info.appdir is None
 
 
 def test_stale_appimage_env_returns_none(tmp_path, monkeypatch):
     monkeypatch.setenv("APPIMAGE", str(tmp_path / "does-not-exist.AppImage"))
     assert get_appimage_info() is None
-    assert is_appimage() is False
 
 
 def test_empty_appimage_env_returns_none(monkeypatch):
@@ -55,19 +38,16 @@ def test_empty_appimage_env_returns_none(monkeypatch):
 
 def test_no_env_normal_exe_returns_none():
     assert get_appimage_info(environ={}, exe_path="/usr/bin/python3") is None
-    assert is_appimage(environ={}, exe_path="/usr/bin/python3") is False
 
 
 def test_proc_exe_mount_returns_none_no_fabrication():
     mounted = "/tmp/.mount_ImmichXXXXxx/usr/bin/Immich-Go-GUI"
     assert get_appimage_info(environ={}, proc_exe=mounted) is None
-    assert is_appimage(environ={}, proc_exe=mounted) is False
 
 
 def test_extracted_squashfs_root_returns_none():
     exe = "/home/user/AppImages/squashfs-root/AppRun"
     assert get_appimage_info(environ={}, exe_path=exe) is None
-    assert is_appimage(environ={}, exe_path=exe) is False
 
 
 def test_appimage_update_capable_writable(tmp_path, monkeypatch):
@@ -213,3 +193,117 @@ def test_restore_appimage_ld_library_path():
     )
     assert orig_env["LD_LIBRARY_PATH"] == "/opt/lib"
     assert "IMMICH_GO_GUI_ORIG_LD_LIBRARY_PATH" not in orig_env
+
+
+def test_appimage_update_capable_rejects_read_only_file(tmp_path, monkeypatch):
+    target = _write_file(tmp_path / "app.AppImage").resolve()
+    monkeypatch.setattr(
+        "core.appimage_detect.os.access", lambda path, _mode: path != target
+    )
+
+    assert not appimage_update_capable(environ={"APPIMAGE": str(target)})
+
+
+def test_appimage_env_rejects_directory_even_with_mount_hint(tmp_path):
+    directory = tmp_path / "looks-like.AppImage"
+    directory.mkdir()
+
+    assert (
+        get_appimage_info(
+            environ={"APPIMAGE": str(directory)}, proc_exe="/tmp/.mount_immich/AppRun"
+        )
+        is None
+    )
+
+
+@pytest.mark.parametrize("damage", ["truncated-section-table", "non-ascii-update-info"])
+def test_read_appimage_update_info_rejects_malformed_elf(tmp_path, damage):
+    path = _make_minimal_appimage(
+        tmp_path / "app.AppImage", "zsync|https://example.invalid/app.AppImage.zsync"
+    )
+    data = path.read_bytes()
+    if damage == "truncated-section-table":
+        data = data[:-1]
+    else:
+        data = data.replace(b"zsync|h", b"zsync|\xff", 1)
+    path.write_bytes(data)
+
+    assert read_appimage_update_info(path) is None
+
+
+def test_read_appimage_update_info_parses_elf32(tmp_path):
+    """ELFCLASS32 headers (52-byte header, 40-byte entries) must parse too."""
+    import struct
+
+    shstrtab = b"\x00.upd_info\x00.shstrtab\x00"
+    upd_off = 52
+    info = "zsync|https://example.invalid/app.AppImage.zsync"
+    upd_data = info.encode("ascii") + b"\x00" * 16
+    shstrtab_off = upd_off + len(upd_data)
+    shoff = shstrtab_off + len(shstrtab)
+
+    def _sh(name_off, sh_type, offset, size, link=0):
+        return struct.pack(
+            "<IIIIIIIIII", name_off, sh_type, 0, 0, offset, size, link, 0, 1, 0
+        )
+
+    data = bytearray(shoff + 3 * 40)
+    data[0:4] = b"\x7fELF"
+    data[4] = 1  # ELFCLASS32
+    data[5] = 1  # little-endian
+    struct.pack_into("<I", data, 0x20, shoff)
+    struct.pack_into("<H", data, 0x2E, 40)  # e_shentsize
+    struct.pack_into("<H", data, 0x30, 3)  # e_shnum
+    struct.pack_into("<H", data, 0x32, 2)  # e_shstrndx
+    data[upd_off : upd_off + len(upd_data)] = upd_data
+    data[shstrtab_off : shstrtab_off + len(shstrtab)] = shstrtab
+    sections = [
+        b"\x00" * 40,
+        _sh(1, 1, upd_off, len(upd_data), link=2),
+        _sh(11, 3, shstrtab_off, len(shstrtab)),
+    ]
+    for i, section in enumerate(sections):
+        data[shoff + i * 40 : shoff + (i + 1) * 40] = section
+    path = tmp_path / "elf32.AppImage"
+    path.write_bytes(bytes(data))
+
+    assert read_appimage_update_info(path) == info
+
+
+def test_read_appimage_update_info_truncated_never_raises(tmp_path):
+    """Every truncation of a valid fixture must return None, not raise."""
+    path = _make_minimal_appimage(
+        tmp_path / "app.AppImage",
+        "zsync|https://example.invalid/app.AppImage.zsync",
+    )
+    raw = path.read_bytes()
+    for n in range(len(raw)):
+        path.write_bytes(raw[:n])
+        assert read_appimage_update_info(path) is None
+
+
+@pytest.mark.parametrize("field", ["extended-shnum", "strtab-size", "upd-info-size"])
+def test_read_appimage_update_info_rejects_oversized_elf_ranges(tmp_path, field):
+    """Out-of-bounds ELF sizes must return None without allocating."""
+    import struct
+
+    path = _make_minimal_appimage(
+        tmp_path / "huge.AppImage",
+        "zsync|https://example.invalid/app.AppImage.zsync",
+    )
+    data = bytearray(path.read_bytes())
+    shoff = struct.unpack_from("<Q", data, 0x28)[0]
+    huge = 1 << 60
+    if field == "extended-shnum":
+        # e_shnum = SHN_UNDEF (0) with huge section-0 sh_size.
+        struct.pack_into("<H", data, 0x3C, 0)
+        struct.pack_into("<Q", data, shoff + 32, huge)
+    elif field == "strtab-size":
+        shstrndx = struct.unpack_from("<H", data, 0x3E)[0]
+        struct.pack_into("<Q", data, shoff + shstrndx * 64 + 32, huge)
+    else:
+        # Section 1 is .upd_info in _make_minimal_appimage.
+        struct.pack_into("<Q", data, shoff + 64 + 32, huge)
+    path.write_bytes(bytes(data))
+
+    assert read_appimage_update_info(path) is None

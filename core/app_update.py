@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import logging
 import re
@@ -82,7 +83,6 @@ def appimage_zsync_update_info() -> str:
 class GuiReleaseAsset:
     name: str
     browser_download_url: str
-    size: int
 
 
 @dataclass
@@ -163,11 +163,7 @@ def _parse_release_assets(raw: Any) -> list[GuiReleaseAsset]:
         url = str(entry.get("browser_download_url", "")).strip()
         if not name or not url:
             continue
-        try:
-            size = int(entry.get("size") or 0)
-        except (TypeError, ValueError):
-            size = 0
-        assets.append(GuiReleaseAsset(name=name, browser_download_url=url, size=size))
+        assets.append(GuiReleaseAsset(name=name, browser_download_url=url))
     return assets
 
 
@@ -257,29 +253,21 @@ def download_file(
             res.raise_for_status()
             total = int(res.headers.get("content-length", 0) or 0)
             downloaded = 0
-            if file_obj is not None:
-                f = file_obj
+            with contextlib.ExitStack() as stack:
+                if file_obj is not None:
+                    sink = file_obj
+                else:
+                    assert dest is not None
+                    sink = stack.enter_context(dest.open("wb"))
                 for chunk in res.iter_content(chunk_size=1024 * 1024):
                     if cancel_check and cancel_check():
                         return False
                     if not chunk:
                         continue
                     downloaded += len(chunk)
-                    f.write(chunk)
+                    sink.write(chunk)
                     if total > 0 and progress_cb:
                         progress_cb(min(100, int(downloaded * 100 / total)))
-            else:
-                assert dest is not None
-                with open(dest, "wb") as f:
-                    for chunk in res.iter_content(chunk_size=1024 * 1024):
-                        if cancel_check and cancel_check():
-                            return False
-                        if not chunk:
-                            continue
-                        downloaded += len(chunk)
-                        f.write(chunk)
-                        if total > 0 and progress_cb:
-                            progress_cb(min(100, int(downloaded * 100 / total)))
         return True
     except Exception as exc:
         _log.warning("Download of %s failed: %s", url, exc)
