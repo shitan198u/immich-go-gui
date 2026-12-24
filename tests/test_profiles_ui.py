@@ -117,6 +117,42 @@ def test_profile_manager_repairs_invalid_active_profile(tmp_path, monkeypatch):
         profile_dir("../escape")
 
 
+def test_profile_repair_preserves_newer_selection_from_other_instance(
+    tmp_path, monkeypatch
+):
+    from core.profile_manager import (
+        _load_profiles_index,
+        clear_profiles_cache,
+        global_profiles_path,
+    )
+
+    cfg_dir = tmp_path / "config_dir"
+    monkeypatch.setenv("IMMICH_GO_GUI_CONFIG", str(cfg_dir / "config.toml"))
+    clear_profiles_cache()
+    idx_path = global_profiles_path()
+    idx_path.parent.mkdir(parents=True, exist_ok=True)
+    idx_path.write_text(
+        "schema_version = 1\n"
+        'active_profile = "../escape"\n\n'
+        '[[profiles]]\nname = "default"\n',
+        encoding="utf-8",
+    )
+    clear_profiles_cache()
+    # Populate this instance's cache with the invalid snapshot before another
+    # instance repairs the index and selects a valid profile.
+    _load_profiles_index()
+    idx_path.write_text(
+        "schema_version = 1\n"
+        'active_profile = "work"\n\n'
+        '[[profiles]]\nname = "default"\n\n'
+        '[[profiles]]\nname = "work"\n',
+        encoding="utf-8",
+    )
+
+    assert active_profile_name() == "work"
+    assert 'active_profile = "work"' in idx_path.read_text(encoding="utf-8")
+
+
 def test_profile_switch_save_discard_cancel(gui, monkeypatch):
     actions = []
     prompts = []

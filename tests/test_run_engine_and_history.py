@@ -720,6 +720,20 @@ def test_extract_secret_env_values_and_sensitive_key_predicate() -> None:
     assert hasattr(load_alacritty_pty(), "PtySession")
 
 
+def test_extract_secret_env_values_includes_url_credentials() -> None:
+    from core.run_engine import extract_secret_env_values
+
+    proxy_url = "http://user:pass@proxy.example:8080"
+    values = extract_secret_env_values(
+        {
+            "HTTP_PROXY": proxy_url,
+            "IMMICH_GO_SERVER": "http://127.0.0.1:2283",
+            "NO_PROXY": "localhost,127.0.0.1",
+        }
+    )
+    assert values == [proxy_url]
+
+
 def test_alt_screen_frame_masks_trailing_secret_prefix(monkeypatch) -> None:
     from types import SimpleNamespace
 

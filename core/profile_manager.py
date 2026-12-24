@@ -3,10 +3,12 @@
 Pure Python module, Qt-free.
 """
 
+import contextlib
 import logging
 import os
 import re
 import shutil
+import sys
 import threading
 import tomllib
 from dataclasses import dataclass
@@ -100,13 +102,54 @@ def validate_profile_name(
 _profiles_lock = threading.RLock()
 _profiles_cache: dict | None = None
 _profiles_cache_path: Path | None = None
+_profiles_file_lock_depth = threading.local()
 
 
-def _load_profiles_index() -> dict:
+@contextlib.contextmanager
+def _profiles_index_lock():
+    """Serialize profiles.toml read-modify-write across threads and processes."""
+    lock_path = global_profiles_path().with_name("profiles.toml.lock")
+    with _profiles_lock:
+        depth = getattr(_profiles_file_lock_depth, "depth", 0)
+        if depth:
+            _profiles_file_lock_depth.depth = depth + 1
+            try:
+                yield
+            finally:
+                _profiles_file_lock_depth.depth = depth
+            return
+        lock_path.parent.mkdir(parents=True, exist_ok=True)
+        with lock_path.open("a+b") as fh:
+            if sys.platform.startswith("win"):
+                import msvcrt
+
+                fh.seek(0)
+                msvcrt.locking(fh.fileno(), msvcrt.LK_LOCK, 1)
+            else:
+                import fcntl
+
+                fcntl.flock(fh.fileno(), fcntl.LOCK_EX)
+            _profiles_file_lock_depth.depth = 1
+            try:
+                yield
+            finally:
+                _profiles_file_lock_depth.depth = 0
+                if sys.platform.startswith("win"):
+                    fh.seek(0)
+                    msvcrt.locking(fh.fileno(), msvcrt.LK_UNLCK, 1)
+                else:
+                    fcntl.flock(fh.fileno(), fcntl.LOCK_UN)
+
+
+def _load_profiles_index(force_reload: bool = False) -> dict:
     global _profiles_cache, _profiles_cache_path
     with _profiles_lock:
         idx_path = global_profiles_path()
-        if _profiles_cache is not None and _profiles_cache_path == idx_path:
+        if (
+            not force_reload
+            and _profiles_cache is not None
+            and _profiles_cache_path == idx_path
+        ):
             return _profiles_cache
         if not idx_path.exists():
             _profiles_cache = {}
@@ -116,9 +159,7 @@ def _load_profiles_index() -> dict:
             content = idx_path.read_text(encoding="utf-8")
             _profiles_cache = tomllib.loads(content)
         except Exception as exc:
-            import logging
-
-            logging.getLogger(__name__).warning(
+            _log.warning(
                 "Failed to parse profiles index %s: %s",
                 idx_path,
                 exc,
@@ -138,7 +179,7 @@ def _load_profiles_index() -> dict:
 
 def _save_profiles_index(data: dict) -> None:
     global _profiles_cache, _profiles_cache_path
-    with _profiles_lock:
+    with _profiles_index_lock():
         text = tomli_w.dumps(data)
         idx_path = global_profiles_path()
         _atomic_write_text(idx_path, text, mode=0o644)
@@ -279,28 +320,29 @@ def migrate_single_config_to_default() -> None:
 
     if default_cfg.exists() or default_sec.exists():
         now_iso = datetime.now(UTC).isoformat()
-        idx_data = _load_profiles_index()
-        p_list = idx_data.get("profiles", [])
-        if not any(p.get("name") == "default" for p in p_list if isinstance(p, dict)):
-            p_list.append({"name": "default", "created_at": now_iso})
-            idx_data["profiles"] = p_list
-        if not idx_data.get("active_profile"):
-            idx_data["active_profile"] = "default"
-        if "schema_version" not in idx_data:
-            idx_data["schema_version"] = 1
-        _save_profiles_index(idx_data)
+        with _profiles_index_lock():
+            idx_data = _load_profiles_index(force_reload=True)
+            p_list = idx_data.get("profiles", [])
+            if not any(
+                p.get("name") == "default" for p in p_list if isinstance(p, dict)
+            ):
+                p_list.append({"name": "default", "created_at": now_iso})
+                idx_data["profiles"] = p_list
+            if not idx_data.get("active_profile"):
+                idx_data["active_profile"] = "default"
+            if "schema_version" not in idx_data:
+                idx_data["schema_version"] = 1
+            _save_profiles_index(idx_data)
 
 
 def ensure_default_profile() -> None:
     """Ensures at least the default profile directory and profiles.toml index exist."""
-    import copy
-
-    with _profiles_lock:
+    with _profiles_index_lock():
         migrate_single_config_to_default()
 
         idx_path = global_profiles_path()
         dirty = not idx_path.exists()
-        idx_data = copy.deepcopy(_load_profiles_index())
+        idx_data = _load_profiles_index(force_reload=True)
         p_list = idx_data.get("profiles", [])
 
         has_default = any(
@@ -357,14 +399,15 @@ def set_active_profile_name(name: str) -> None:
     valid, err = validate_profile_name(clean_name)
     if not valid:
         raise ValueError(err or f"Invalid profile name '{clean_name}'.")
-    idx_data = _load_profiles_index()
-    p_list = idx_data.get("profiles", [])
+    with _profiles_index_lock():
+        idx_data = _load_profiles_index(force_reload=True)
+        p_list = idx_data.get("profiles", [])
 
-    if not any(p.get("name") == clean_name for p in p_list if isinstance(p, dict)):
-        raise ValueError(f"Profile '{clean_name}' does not exist.")
+        if not any(p.get("name") == clean_name for p in p_list if isinstance(p, dict)):
+            raise ValueError(f"Profile '{clean_name}' does not exist.")
 
-    idx_data["active_profile"] = clean_name
-    _save_profiles_index(idx_data)
+        idx_data["active_profile"] = clean_name
+        _save_profiles_index(idx_data)
 
 
 def list_profiles() -> list[ProfileInfo]:
@@ -473,11 +516,12 @@ def create_profile(name: str, copy_from: str | None = None) -> ProfileInfo:
                 raise RuntimeError("Failed to copy secrets to new profile.")
 
     now_iso = datetime.now(UTC).isoformat()
-    idx_data = _load_profiles_index()
-    p_list = idx_data.get("profiles", [])
-    p_list.append({"name": clean_name, "created_at": now_iso})
-    idx_data["profiles"] = p_list
-    _save_profiles_index(idx_data)
+    with _profiles_index_lock():
+        idx_data = _load_profiles_index(force_reload=True)
+        p_list = idx_data.get("profiles", [])
+        p_list.append({"name": clean_name, "created_at": now_iso})
+        idx_data["profiles"] = p_list
+        _save_profiles_index(idx_data)
 
     return ProfileInfo(
         name=clean_name,
@@ -537,18 +581,19 @@ def rename_profile(old_name: str, new_name: str) -> None:
             old_p_dir.rename(new_p_dir)
             renamed_dir = True
 
-        idx_data = _load_profiles_index()
-        if idx_data.get("active_profile") == clean_old:
-            idx_data["active_profile"] = clean_new
+        with _profiles_index_lock():
+            idx_data = _load_profiles_index(force_reload=True)
+            if idx_data.get("active_profile") == clean_old:
+                idx_data["active_profile"] = clean_new
 
-        p_list = idx_data.get("profiles", [])
-        for item in p_list:
-            if isinstance(item, dict) and item.get("name") == clean_old:
-                item["name"] = clean_new
+            p_list = idx_data.get("profiles", [])
+            for item in p_list:
+                if isinstance(item, dict) and item.get("name") == clean_old:
+                    item["name"] = clean_new
 
-        idx_data["profiles"] = p_list
-        _save_profiles_index(idx_data)
-        index_updated = True
+            idx_data["profiles"] = p_list
+            _save_profiles_index(idx_data)
+            index_updated = True
 
         from .run_history import rebase_run_history_profile
 
@@ -559,13 +604,14 @@ def rename_profile(old_name: str, new_name: str) -> None:
     except Exception:
         if index_updated:
             try:
-                idx_data = _load_profiles_index()
-                for item in idx_data.get("profiles", []):
-                    if isinstance(item, dict) and item.get("name") == clean_new:
-                        item["name"] = clean_old
-                if idx_data.get("active_profile") == clean_new:
-                    idx_data["active_profile"] = clean_old
-                _save_profiles_index(idx_data)
+                with _profiles_index_lock():
+                    idx_data = _load_profiles_index(force_reload=True)
+                    for item in idx_data.get("profiles", []):
+                        if isinstance(item, dict) and item.get("name") == clean_new:
+                            item["name"] = clean_old
+                    if idx_data.get("active_profile") == clean_new:
+                        idx_data["active_profile"] = clean_old
+                    _save_profiles_index(idx_data)
             except Exception:
                 pass
         if renamed_dir and new_p_dir.exists() and not old_p_dir.exists():
@@ -602,9 +648,10 @@ def delete_profile(name: str) -> None:
     SecretStore.clear_secret(clean_name, "api_key")
     SecretStore.clear_secret(clean_name, "admin_api_key")
 
-    idx_data = _load_profiles_index()
-    p_list = idx_data.get("profiles", [])
-    idx_data["profiles"] = [
-        p for p in p_list if isinstance(p, dict) and p.get("name") != clean_name
-    ]
-    _save_profiles_index(idx_data)
+    with _profiles_index_lock():
+        idx_data = _load_profiles_index(force_reload=True)
+        p_list = idx_data.get("profiles", [])
+        idx_data["profiles"] = [
+            p for p in p_list if isinstance(p, dict) and p.get("name") != clean_name
+        ]
+        _save_profiles_index(idx_data)

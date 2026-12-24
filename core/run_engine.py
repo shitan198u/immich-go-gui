@@ -14,6 +14,7 @@ from collections.abc import Callable, Iterable
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlsplit
 
 from .appimage_detect import _APPIMAGE_LD_MARKERS, restore_appimage_ld_library_path
 from .binary_manager import scrub_sensitive_env, strip_sensitive_env_keys
@@ -60,6 +61,18 @@ def prepare_pty_environment(plan_env: dict[str, str] | None = None) -> dict[str,
     return child_env
 
 
+def _value_has_url_credentials(value: str) -> bool:
+    """Return True when *value* embeds URL userinfo credentials."""
+    text = value.strip()
+    if "@" not in text or ("://" not in text and not text.startswith("//")):
+        return False
+    try:
+        parsed = urlsplit(text)
+    except ValueError:
+        return False
+    return bool(parsed.username or parsed.password)
+
+
 def extract_secret_env_values(env: dict[str, str] | None) -> list[str]:
     """Return unique non-empty secret values from *env* for transcript redaction."""
     if not env:
@@ -75,6 +88,7 @@ def extract_secret_env_values(env: dict[str, str] | None) -> list[str]:
             or "TOKEN" in upper
             or "SECRET" in upper
             or "PASSWORD" in upper
+            or _value_has_url_credentials(val)
         ):
             if val not in seen:
                 seen.add(val)
