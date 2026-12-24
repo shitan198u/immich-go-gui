@@ -39,10 +39,18 @@ def clean_gui_release_version(tag: str) -> str:
         if lowered.startswith(prefix):
             tag = tag[len(prefix) :]
             break
+    if "/" in tag or "\\" in tag or ".." in tag:
+        return ""
     match = _SEMVER_PATTERN.search(tag)
     if match:
         return match.group(1)
-    return clean_version(tag)
+    cleaned = clean_version(tag)
+    if not cleaned:
+        first = tag.split(",")[0].strip().split()
+        if first and first[0].lower() == "dev":
+            return first[0]
+        return ""
+    return cleaned
 
 
 def is_parseable_semver(version: str) -> bool:
