@@ -293,7 +293,10 @@ def _configure_qt_app(app: QApplication) -> None:
 
     from theme import set_fusion_style
 
-    icon_path = Path(__file__).resolve().parent / "immich-go-gui.ico"
+    icon_dir = Path(__file__).resolve().parent
+    icon_path = icon_dir / "immich-go-gui.ico"
+    if not icon_path.is_file():
+        icon_path = icon_dir / "immich-go-gui.png"
     if icon_path.is_file():
         app.setWindowIcon(QIcon(str(icon_path)))
     set_fusion_style()

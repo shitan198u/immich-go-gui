@@ -142,7 +142,12 @@ def build_config_tab(host) -> QWidget:
         "Required for administrative operations like partner shared albums or user management.",
     )
 
-    host.lbl_secrets_path_hint = QLabel(f"Local secrets path: {default_secrets_path()}")
+    initial_profile = (
+        host._session_profile_name() if hasattr(host, "_session_profile_name") else None
+    )
+    host.lbl_secrets_path_hint = QLabel(
+        f"Local secrets path: {default_secrets_path(initial_profile)}"
+    )
     host.lbl_secrets_path_hint.setObjectName("Hint")
     sec_form.add_row("", host.lbl_secrets_path_hint)
 
@@ -184,7 +189,7 @@ def build_config_tab(host) -> QWidget:
     meta = load_binary_metadata()
     if meta.get("manual_path"):
         host.manual_binary_edit.setText(meta["manual_path"])
-    host.binary_debounce = QTimer()
+    host.binary_debounce = QTimer(host)
     host.binary_debounce.setSingleShot(True)
     host.binary_debounce.setInterval(400)
     host.binary_debounce.timeout.connect(host._on_manual_binary_changed)

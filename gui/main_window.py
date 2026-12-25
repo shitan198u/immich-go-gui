@@ -301,9 +301,15 @@ class ImmichGoGUI(
         self.tray_icon_style_combo.currentIndexChanged.connect(
             self._on_tray_icon_style_changed
         )
-        self.launch_on_startup_check.toggled.connect(self._set_launch_on_startup)
+        self.launch_on_startup_check.toggled.connect(self._on_launch_on_startup_toggled)
         if hasattr(self, "_connect_monitor_widget_signals"):
             self._connect_monitor_widget_signals()
+
+    def _on_launch_on_startup_toggled(self, enabled: bool) -> None:
+        if hasattr(self, "monitor_config"):
+            self.monitor_config.launch_on_startup = enabled
+        self._set_launch_on_startup(enabled)
+        self._save_monitor_state()
 
     def _on_monitor_enabled_toggled(self, enabled: bool) -> None:
         self.set_monitor_enabled(enabled)
@@ -315,7 +321,9 @@ class ImmichGoGUI(
         self._save_monitor_state()
 
     def _on_tray_icon_style_changed(self) -> None:
-        if hasattr(self, "tray_icon_style_combo"):
+        if getattr(self, "_is_monitor_tab_built", lambda: True)() and hasattr(
+            self, "tray_icon_style_combo"
+        ):
             val = self.tray_icon_style_combo.currentData()
             if val:
                 self.monitor_config.tray_icon_style = val
@@ -418,6 +426,9 @@ class ImmichGoGUI(
                 return
             self._quit_on_deferred_close = False
             self._is_closing = True
+            for loop in list(getattr(self, "_active_event_loops", ())):
+                if loop.isRunning():
+                    loop.quit()
             cancel_event = getattr(self, "_appimage_update_cancel", None)
             if cancel_event is not None:
                 cancel_event.set()
@@ -550,6 +561,9 @@ class ImmichGoGUI(
         self._discarded_config_snapshot = None
         self._quit_on_deferred_close = False
         self._is_closing = True
+        for loop in list(getattr(self, "_active_event_loops", ())):
+            if loop.isRunning():
+                loop.quit()
         cancel_event = getattr(self, "_appimage_update_cancel", None)
         if cancel_event is not None:
             cancel_event.set()

@@ -49,6 +49,14 @@ class ProfilesUIMixin:
                 f"Wait for or cancel the active run before {action_desc}.",
             )
             return True
+        runner_state = getattr(self, "_monitor_runner_state", None)
+        if runner_state is not None and runner_state.get_running():
+            QMessageBox.information(
+                self,
+                "Monitor Upload Active",
+                f"Wait for or cancel the active monitor upload before {action_desc}.",
+            )
+            return True
         return False
 
     def switch_profile(self, target_name: str):

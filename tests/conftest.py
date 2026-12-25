@@ -204,6 +204,7 @@ def _reset_shared_config(request):
         yield
         return
     gui = request.getfixturevalue("gui")
+    gui._is_closing = False
     cfg = gui.inputs["config"]
     cfg["skip-ssl"].setChecked(False)
     if cfg.get("server"):

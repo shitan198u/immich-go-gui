@@ -708,7 +708,15 @@ class RunsPage(QWidget):
             )
             return
         profile = self._effective_profile_name()
-        clear_run_history(profile)
+        try:
+            clear_run_history(profile)
+        except OSError as exc:
+            QMessageBox.warning(
+                self,
+                "Clear History Failed",
+                f"Could not clear run history:\n\n{exc}",
+            )
+            return
         self._displayed_record = None
         self.completion_banner.setVisible(False)
         self.terminal_canvas.detach_session()

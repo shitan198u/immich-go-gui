@@ -31,12 +31,24 @@ class _UpdateCheckSignals(QObject):
 class _UpdateCheckTask(QRunnable):
     """Fetches the latest GUI release off the GUI thread to avoid freezing the UI."""
 
-    def __init__(self, signals: _UpdateCheckSignals) -> None:
+    def __init__(self, signals: _UpdateCheckSignals, is_closing_fn=None) -> None:
         super().__init__()
         self._signals = signals
+        self._is_closing_fn = is_closing_fn
+
+    def _is_closing(self) -> bool:
+        return bool(self._is_closing_fn is not None and self._is_closing_fn())
 
     def run(self) -> None:
-        self._signals.finished.emit(get_latest_gui_release())
+        if self._is_closing():
+            return
+        release = get_latest_gui_release()
+        if self._is_closing():
+            return
+        try:
+            self._signals.finished.emit(release)
+        except RuntimeError:
+            pass
 
 
 class _AppImageUpdateSignals(QObject):
@@ -49,20 +61,44 @@ class _AppImageUpdateSignals(QObject):
 class _AppImageUpdateTask(QRunnable):
     """Runs core.appimage_update.update_appimage off the GUI thread."""
 
-    def __init__(self, signals: _AppImageUpdateSignals, release, cancel_event) -> None:
+    def __init__(
+        self,
+        signals: _AppImageUpdateSignals,
+        release,
+        cancel_event,
+        is_closing_fn=None,
+    ) -> None:
         super().__init__()
         self._signals = signals
         self._release = release
         self._cancel_event = cancel_event
+        self._is_closing_fn = is_closing_fn
+
+    def _is_closing(self) -> bool:
+        return bool(self._is_closing_fn is not None and self._is_closing_fn())
+
+    def _emit_progress(self, percent: int) -> None:
+        if self._is_closing():
+            return
+        try:
+            self._signals.progress.emit(percent)
+        except RuntimeError:
+            pass
 
     def run(self) -> None:
-        self._signals.finished.emit(
-            update_appimage(
-                self._release,
-                progress_cb=self._signals.progress.emit,
-                cancel_check=lambda: self._cancel_event.is_set(),
-            )
+        if self._is_closing():
+            return
+        result = update_appimage(
+            self._release,
+            progress_cb=self._emit_progress,
+            cancel_check=lambda: self._cancel_event.is_set(),
         )
+        if self._is_closing():
+            return
+        try:
+            self._signals.finished.emit(result)
+        except RuntimeError:
+            pass
 
 
 class AppUpdateMixin:
@@ -105,7 +141,8 @@ class AppUpdateMixin:
 
     def _ensure_update_check_worker(self) -> None:
         if not hasattr(self, "_update_check_signals"):
-            signals = _UpdateCheckSignals()
+            parent = self if isinstance(self, QObject) else None
+            signals = _UpdateCheckSignals(parent)
             signals.finished.connect(self._handle_update_check_result)
             self._update_check_signals = signals
 
@@ -119,9 +156,16 @@ class AppUpdateMixin:
         if hasattr(self, "btn_check_app_updates"):
             self.btn_check_app_updates.setEnabled(False)
         self._set_app_update_status("Checking for updates…", "default")
-        QThreadPool.globalInstance().start(_UpdateCheckTask(self._update_check_signals))
+        QThreadPool.globalInstance().start(
+            _UpdateCheckTask(
+                self._update_check_signals,
+                is_closing_fn=lambda: getattr(self, "_is_closing", False),
+            )
+        )
 
     def _handle_update_check_result(self, release) -> None:
+        if getattr(self, "_is_closing", False):
+            return
         installed, is_dev = getattr(self, "_pending_update_check", ("dev", True))
         if hasattr(self, "btn_check_app_updates"):
             self.btn_check_app_updates.setEnabled(True)
@@ -196,12 +240,15 @@ class AppUpdateMixin:
 
     def _ensure_appimage_update_worker(self) -> None:
         if not hasattr(self, "_appimage_update_signals"):
-            signals = _AppImageUpdateSignals()
+            parent = self if isinstance(self, QObject) else None
+            signals = _AppImageUpdateSignals(parent)
             signals.finished.connect(self._handle_appimage_update_result)
             signals.progress.connect(self._on_appimage_update_progress)
             self._appimage_update_signals = signals
 
     def _on_appimage_update_progress(self, percent: int) -> None:
+        if getattr(self, "_is_closing", False):
+            return
         progress = getattr(self, "_appimage_update_progress", None)
         if progress is not None:
             progress.setValue(percent)
@@ -267,10 +314,18 @@ class AppUpdateMixin:
         progress.setMinimumDuration(0)
         progress.setValue(0)
         QThreadPool.globalInstance().start(
-            _AppImageUpdateTask(self._appimage_update_signals, release, cancel_event)
+            _AppImageUpdateTask(
+                self._appimage_update_signals,
+                release,
+                cancel_event,
+                is_closing_fn=lambda: getattr(self, "_is_closing", False),
+            )
         )
 
     def _handle_appimage_update_result(self, result) -> None:
+        if getattr(self, "_is_closing", False):
+            self._appimage_update_active = False
+            return
         self._appimage_update_active = False
         progress = getattr(self, "_appimage_update_progress", None)
         if progress is not None:

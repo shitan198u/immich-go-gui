@@ -137,11 +137,16 @@ class FolderListWidget(QFrame):
 
     def _remove_selected(self) -> None:
         """Remove selected folders from the list."""
-        for item in self._list.selectedItems():
-            self.folder_removed.emit(item.text())
+        selected = self._list.selectedItems()
+        removed_paths: list[str] = []
+        for item in selected:
+            removed_paths.append(item.text())
             row = self._list.row(item)
-            self._list.takeItem(row)
+            if row >= 0:
+                self._list.takeItem(row)
         self._sync_list_ui()
+        for path in removed_paths:
+            self.folder_removed.emit(path)
 
     def set_folders(self, folders: list[str]) -> None:
         """Replace all folders in the list."""

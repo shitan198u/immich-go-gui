@@ -219,6 +219,10 @@ class PersistenceMixin:
             QMessageBox.warning(cast(QWidget, self), "Configuration Reset", cfg_warning)
 
         self.update_window_title()
+        if hasattr(self, "lbl_secrets_path_hint"):
+            self.lbl_secrets_path_hint.setText(
+                f"Local secrets path: {default_secrets_path(prof_name)}"
+            )
         self._update_secret_status(api_val=loaded_keyring_api_key)
         self._mark_configuration_clean()
         self._mark_server_details_clean()
@@ -459,7 +463,8 @@ class PersistenceMixin:
         prof_name = getattr(self.app_config, "profile_name", "default") or "default"
         # Server URL is track A; use the widget when that track is dirty, otherwise
         # keep the on-disk URL so app-settings-only saves cannot wipe credentials.
-        if self.has_unsaved_server_details():
+        server_was_dirty = self.has_unsaved_server_details()
+        if server_was_dirty:
             self.app_config.server_url = self.inputs["config"]["server"].text()
         else:
             self.app_config.server_url = load_config(profile_name=prof_name).server_url
@@ -558,7 +563,8 @@ class PersistenceMixin:
         self._api_key_saved_in_gen = getattr(self, "_secrets_load_gen", 0)
         self._update_secret_status()
         self._mark_configuration_clean()
-        self._mark_server_details_clean()
+        if not server_was_dirty:
+            self._mark_server_details_clean()
         if restored_admin and hasattr(self, "update_status"):
             self.update_status()
 
@@ -569,9 +575,18 @@ class PersistenceMixin:
         """Load monitor tab state from saved config into the UI widgets."""
         from core.monitor_config import MonitorConfigStore
 
+        save_timer = getattr(self, "_monitor_save_debounce", None)
+        if save_timer is not None and save_timer.isActive():
+            save_timer.stop()
+
         profile = getattr(self.app_config, "profile_name", "default")
         config = MonitorConfigStore.load(profile)
-        self.monitor_config = config
+        state_lock = getattr(self, "_state_lock", None)
+        if state_lock is not None:
+            with state_lock:
+                self.monitor_config = config
+        else:
+            self.monitor_config = config
         self._pending_monitor_config = config
 
         if getattr(self, "_monitor_initialized", False):
@@ -593,7 +608,12 @@ class PersistenceMixin:
             ):
                 from core.monitor_state import MonitorStateStore
 
-                self.monitor_state = MonitorStateStore.load(profile)
+                loaded_state = MonitorStateStore.load(profile)
+                if state_lock is not None:
+                    with state_lock:
+                        self.monitor_state = loaded_state
+                else:
+                    self.monitor_state = loaded_state
             self._configure_monitor_activation()
 
         if not getattr(self, "_is_monitor_tab_built", lambda: True)():
@@ -603,6 +623,8 @@ class PersistenceMixin:
             )
             if hasattr(self, "_sync_tray_minimize"):
                 self._sync_tray_minimize()
+            if hasattr(self, "_sync_tray_icon_style"):
+                self._sync_tray_icon_style()
             if hasattr(self, "_set_launch_on_startup"):
                 self._set_launch_on_startup(bool(config.launch_on_startup))
             return
@@ -619,6 +641,7 @@ class PersistenceMixin:
         # widgets into the new profile's monitor_config.json).
         blocked = [w for w in monitor_inputs.values() if hasattr(w, "blockSignals")]
         if hasattr(self, "schedule_group"):
+            blocked.append(self.schedule_group)
             blocked.extend(self.schedule_group.findChildren(QWidget))
         for widget in blocked:
             widget.blockSignals(True)
@@ -743,6 +766,8 @@ class PersistenceMixin:
             self._sync_ssid_visibility()
         if hasattr(self, "_sync_tray_minimize"):
             self._sync_tray_minimize()
+        if hasattr(self, "_sync_tray_icon_style"):
+            self._sync_tray_icon_style()
         if hasattr(self, "_set_launch_on_startup") and "launch_on_startup" in (
             monitor_inputs
         ):
@@ -751,7 +776,7 @@ class PersistenceMixin:
         if hasattr(self, "_refresh_watcher_status"):
             self._refresh_watcher_status()
 
-    def _save_monitor_state(self) -> None:
+    def _save_monitor_state(self, *, reactivate: bool = True) -> None:
         """Save monitor tab state from the UI widgets to config."""
         if not getattr(self, "_is_monitor_tab_built", lambda: True)():
             cfg = getattr(self, "monitor_config", None)
@@ -872,10 +897,15 @@ class PersistenceMixin:
         # Keep the in-memory config and background services in sync with
         # what was just persisted.
         if hasattr(self, "monitor_config"):
-            self.monitor_config = config
+            state_lock = getattr(self, "_state_lock", None)
+            if state_lock is not None:
+                with state_lock:
+                    self.monitor_config = config
+            else:
+                self.monitor_config = config
             if getattr(self, "_watcher", None) is not None:
                 self._watcher.config = config
-            if hasattr(self, "_configure_monitor_activation"):
+            if reactivate and hasattr(self, "_configure_monitor_activation"):
                 self._configure_monitor_activation()
 
     def _probe_keyring(self) -> bool:
@@ -909,7 +939,8 @@ class PersistenceMixin:
     def _secrets_file_has_key(self) -> bool:
         from core.config_manager import load_secrets
 
-        return bool(load_secrets().get("api_key"))
+        prof = getattr(self.app_config, "profile_name", "default")
+        return bool(load_secrets(default_secrets_path(prof)).get("api_key"))
 
     def _update_secret_status(self, *, api_val: str | None = None):
         """Shows whether secrets are in keyring or file fallback."""

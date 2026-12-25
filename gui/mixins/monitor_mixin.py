@@ -51,7 +51,9 @@ class MonitorMixin:
             self.monitor_config = self._load_monitor_config()
         self.monitor_state: MonitorState | None = None
         self._monitor_runner_state: RunnerState | None = None
-        self._monitor_signals = MonitorSignals()
+        parent = self if isinstance(self, QObject) else None
+        self._monitor_signals = MonitorSignals(parent)
+        self._monitor_shutdown = False
         self._monitor_thread: threading.Thread | None = None
         self._state_lock = threading.Lock()
         self._auto_pause_reason: str | None = None
@@ -113,6 +115,22 @@ class MonitorMixin:
         if hasattr(self, "folder_list"):
             self.folder_list.folder_added.connect(self._on_monitor_folder_changed)
             self.folder_list.folder_removed.connect(self._on_monitor_folder_changed)
+        if hasattr(self, "schedule_group"):
+            self.schedule_group.schedule_changed.connect(self._schedule_monitor_save)
+        if hasattr(self, "concurrency_spin"):
+            self.concurrency_spin.valueChanged.connect(self._schedule_monitor_save)
+        if hasattr(self, "days_back_spin"):
+            self.days_back_spin.valueChanged.connect(self._schedule_monitor_save)
+        if hasattr(self, "debounce_spin"):
+            self.debounce_spin.valueChanged.connect(self._schedule_monitor_save)
+        if hasattr(self, "network_policy_combo"):
+            self.network_policy_combo.currentIndexChanged.connect(
+                self._schedule_monitor_save
+            )
+        if hasattr(self, "ssid_input"):
+            self.ssid_input.textChanged.connect(self._schedule_monitor_save)
+        if hasattr(self, "start_minimized_check"):
+            self.start_minimized_check.toggled.connect(self._schedule_monitor_save)
         if hasattr(self, "btn_monitor_run"):
             self.btn_monitor_run.clicked.connect(self._on_run_now)
         if hasattr(self, "btn_monitor_full"):
@@ -121,6 +139,43 @@ class MonitorMixin:
             self.btn_monitor_pause.clicked.connect(self._on_toggle_pause)
         if hasattr(self, "btn_monitor_cancel"):
             self.btn_monitor_cancel.clicked.connect(self._on_cancel)
+
+    def _schedule_monitor_save(self, *_args) -> None:
+        """Debounce monitor settings persistence so rapid edits do not spam disk."""
+        if getattr(self, "_is_closing", False) or getattr(
+            self, "_monitor_shutdown", False
+        ):
+            return
+        timer = getattr(self, "_monitor_save_debounce", None)
+        if timer is None:
+            parent = self if isinstance(self, QObject) else None
+            timer = QTimer(parent)
+            timer.setSingleShot(True)
+            timer.setInterval(300)
+            timer.timeout.connect(self._flush_monitor_save)
+            self._monitor_save_debounce = timer
+        timer.start()
+
+    def _flush_monitor_save(self) -> None:
+        if getattr(self, "_is_closing", False) or getattr(
+            self, "_monitor_shutdown", False
+        ):
+            return
+        if hasattr(self, "_save_monitor_state"):
+            self._save_monitor_state()
+
+    def _has_monitor_widget(self, name: str) -> bool:
+        """Check whether a lazy Monitor widget exists without materializing the tab."""
+        return bool(
+            getattr(self, "_is_monitor_tab_built", lambda: True)()
+            and hasattr(self, name)
+        )
+
+    def _is_monitor_inactive(self) -> bool:
+        return bool(
+            getattr(self, "_is_closing", False)
+            or getattr(self, "_monitor_shutdown", False)
+        )
 
     def _ensure_monitor_backends(self) -> None:
         if getattr(self, "monitor_state", None) is None:
@@ -235,13 +290,19 @@ class MonitorMixin:
 
     def _on_file_watcher_toggled(self, enabled: bool) -> None:
         self.monitor_config.file_watcher_enabled = enabled
-        self._save_monitor_config()
-        self._configure_monitor_activation()
+        if hasattr(self, "_save_monitor_state"):
+            self._save_monitor_state()
+        else:
+            self._save_monitor_config()
+            self._configure_monitor_activation()
 
     def _on_monitor_folder_changed(self, *_args) -> None:
         self._sync_folders_from_ui()
-        self._save_monitor_config()
-        self._configure_monitor_activation()
+        if hasattr(self, "_save_monitor_state"):
+            self._save_monitor_state()
+        else:
+            self._save_monitor_config()
+            self._configure_monitor_activation()
 
     def _start_scheduler(self) -> None:
         """Start the scheduler timer."""
@@ -307,50 +368,75 @@ class MonitorMixin:
 
     def _on_watcher_batch_ready(self, files: list[str]) -> None:
         """Called when the watcher debounce window fires."""
-        if not files:
+        if not files or self._is_monitor_inactive():
             return
+        signals = getattr(self, "_monitor_signals", None)
         if self._auto_pause_reason:
-            self._monitor_signals.log_entry.emit(
-                "",
-                f"Deferred {len(files)} changed files (paused: {self._auto_pause_reason})",
-                "warn",
-            )
+            if signals is not None:
+                try:
+                    signals.log_entry.emit(
+                        "",
+                        f"Deferred {len(files)} changed files (paused: {self._auto_pause_reason})",
+                        "warn",
+                    )
+                except RuntimeError:
+                    pass
             return
 
-        self._monitor_signals.log_entry.emit(
-            "",
-            f"File watcher detected {len(files)} changed files — queuing upload",
-            "info",
-        )
+        if signals is not None:
+            try:
+                signals.log_entry.emit(
+                    "",
+                    f"File watcher detected {len(files)} changed files — queuing upload",
+                    "info",
+                )
+            except RuntimeError:
+                pass
 
-        # Queue files by folder
+        # Queue files by folder using a locked snapshot so this worker thread
+        # never initializes Qt/monitor backends or races a profile reload.
         from collections import defaultdict
 
         from core.folder_filters import is_within_folder
         from core.monitor_state import MonitorStateStore
 
-        self._ensure_monitor_backends()
-        assert self.monitor_state is not None
+        with self._state_lock:
+            state = self.monitor_state
+            folders = list(self.monitor_config.folders)
+            profile = self._monitor_profile_name()
+
+        if state is None or not folders or self._is_monitor_inactive():
+            return
+
         by_folder: defaultdict[str, list[str]] = defaultdict(list)
         for f in files:
             # Find which watched folder this file belongs to (boundary-safe:
             # "photos_backup" must not match a watch on "photos").
-            for wf in self.monitor_config.folders:
+            for wf in folders:
                 resolved = str(Path(wf).resolve())
                 if is_within_folder(resolved, f):
                     by_folder[resolved].append(f)
                     break
 
+        if not by_folder:
+            return
+
         with self._state_lock:
+            if self._is_monitor_inactive():
+                return
             for folder, folder_files in by_folder.items():
-                folder_state = self.monitor_state.get_folder_state(folder)
+                folder_state = state.get_folder_state(folder)
                 folder_state.pending_files.extend(folder_files)
-            MonitorStateStore.save(self.monitor_state, self._monitor_profile_name())
+            MonitorStateStore.save(state, profile)
 
         # The debounce callback runs on threading.Timer's worker thread.
         # Request the run through a Qt signal so _start_run executes on the
         # GUI thread rather than mutating widgets from the watcher thread.
-        self._monitor_signals.run_requested.emit(False, "watcher")
+        if signals is not None and not self._is_monitor_inactive():
+            try:
+                signals.run_requested.emit(False, "watcher")
+            except RuntimeError:
+                pass
 
     # ── Scheduler ──────────────────────────────────────────
 
@@ -451,13 +537,24 @@ class MonitorMixin:
 
     def _on_network_tick(self) -> None:
         """Check network status off the GUI thread to avoid UI stalls."""
+        if self._is_monitor_inactive():
+            return
         self._ensure_monitor_backends()
-        if not getattr(self, "_network_monitor", None):
+        network_monitor = getattr(self, "_network_monitor", None)
+        signals = getattr(self, "_monitor_signals", None)
+        if network_monitor is None or signals is None:
             return
 
         def _check_task():
-            status = self._network_monitor.check_status()
-            self._monitor_signals.network_status_checked.emit(status)
+            if self._is_monitor_inactive():
+                return
+            status = network_monitor.check_status()
+            if self._is_monitor_inactive():
+                return
+            try:
+                signals.network_status_checked.emit(status)
+            except RuntimeError:
+                pass
 
         t = threading.Thread(target=_check_task, daemon=True)
         t.start()
@@ -475,6 +572,8 @@ class MonitorMixin:
 
     def _on_network_status_checked(self, status: NetworkStatus) -> None:
         """Process network status result on the main GUI thread."""
+        if self._is_monitor_inactive():
+            return
         from core.network_awareness import NetworkStatus
 
         if status == NetworkStatus.ALLOWED:
@@ -497,6 +596,8 @@ class MonitorMixin:
 
     def _on_activity_changed(self, active: bool, reason: str) -> None:
         """Handle activity monitor pause/resume events on the GUI thread."""
+        if self._is_monitor_inactive():
+            return
         if active:
             self._activity_pause_reason = f"Activity paused: {reason}"
             self._sync_auto_pause_state()
@@ -508,14 +609,19 @@ class MonitorMixin:
 
     def _sync_folders_from_ui(self) -> None:
         """Sync the folder list from the UI widget into monitor_config."""
-        if hasattr(self, "folder_list"):
+        if self._has_monitor_widget("folder_list"):
             folders = self.folder_list.get_folders()
             # Pick up a path typed into the input box but not yet "Add"ed so
             # Run Now doesn't falsely report "no folders configured".
             pending = self.folder_list.pending_text()
             if pending and pending not in folders:
                 folders.append(pending)
-            self.monitor_config.folders = folders
+            lock = getattr(self, "_state_lock", None)
+            if lock is not None:
+                with lock:
+                    self.monitor_config.folders = list(folders)
+            else:
+                self.monitor_config.folders = list(folders)
 
     def _on_run_now(self) -> None:
         """Manual 'Run Now' button."""
@@ -616,16 +722,16 @@ class MonitorMixin:
         self._monitor_runner_state.set_paused(True)
         self._monitor_runner_state.pause_event.clear()
         self._monitor_signals.paused_reason.emit(reason)
-        if hasattr(self, "btn_monitor_pause"):
+        if self._has_monitor_widget("btn_monitor_pause"):
             self.btn_monitor_pause.setText("Resume")
 
     def _resume_uploads(self) -> None:
         """Resume upload activity."""
         self._monitor_runner_state.set_paused(False)
         self._monitor_runner_state.pause_event.set()
-        if hasattr(self, "btn_monitor_pause"):
+        if self._has_monitor_widget("btn_monitor_pause"):
             self.btn_monitor_pause.setText("Pause")
-        if hasattr(self, "progress_card"):
+        if self._has_monitor_widget("progress_card"):
             self.progress_card.set_running(
                 self._monitor_runner_state.get_current_folder(),
                 self._monitor_runner_state.get_completed_folders(),
@@ -644,6 +750,8 @@ class MonitorMixin:
 
     def _start_run(self, full_rescan: bool = False, trigger: str = "manual") -> None:
         """Start a batch upload run across all folders."""
+        if self._is_monitor_inactive():
+            return
         self._ensure_monitor_backends()
         assert self._monitor_runner_state is not None
         if self._monitor_runner_state.get_running():
@@ -679,20 +787,20 @@ class MonitorMixin:
         )
 
         # Progress card
-        if hasattr(self, "progress_card"):
+        if self._has_monitor_widget("progress_card"):
             self.progress_card.set_running(
                 os.path.basename(folders[0]) or folders[0], 0, len(folders)
             )
 
         # Enable controls
-        if hasattr(self, "btn_monitor_pause"):
+        if self._has_monitor_widget("btn_monitor_pause"):
             self.btn_monitor_pause.setEnabled(True)
             self.btn_monitor_pause.setText("Pause")
-        if hasattr(self, "btn_monitor_cancel"):
+        if self._has_monitor_widget("btn_monitor_cancel"):
             self.btn_monitor_cancel.setEnabled(True)
-        if hasattr(self, "btn_monitor_run"):
+        if self._has_monitor_widget("btn_monitor_run"):
             self.btn_monitor_run.setEnabled(False)
-        if hasattr(self, "btn_monitor_full"):
+        if self._has_monitor_widget("btn_monitor_full"):
             self.btn_monitor_full.setEnabled(False)
 
         # Resolve credentials on the GUI thread — Qt widgets must never be
@@ -984,7 +1092,9 @@ class MonitorMixin:
 
     def _on_monitor_log(self, folder: str, message: str, level: str = "info") -> None:
         """Handle a log entry from the monitor."""
-        if hasattr(self, "activity_feed"):
+        if self._is_monitor_inactive():
+            return
+        if self._has_monitor_widget("activity_feed"):
             self.activity_feed.add_entry(folder, message, level)
 
     def _on_progress_update(
@@ -998,9 +1108,11 @@ class MonitorMixin:
         failed: int,
     ) -> None:
         """Handle a progress update."""
+        if self._is_monitor_inactive():
+            return
         self._monitor_runner_state.set_current_folder(folder)
         self._monitor_runner_state.set_current_file(current_file)
-        if hasattr(self, "progress_card"):
+        if self._has_monitor_widget("progress_card"):
             self.progress_card.set_running(
                 folder,
                 completed,
@@ -1012,8 +1124,10 @@ class MonitorMixin:
 
     def _on_monitor_state_changed(self, new_state: str) -> None:
         """Handle state changes from the monitor."""
+        if self._is_monitor_inactive():
+            return
         if new_state == "idle":
-            if hasattr(self, "progress_card"):
+            if self._has_monitor_widget("progress_card"):
                 self.progress_card.set_idle()
         elif new_state == "running":
             if hasattr(self, "tray_manager"):
@@ -1024,7 +1138,7 @@ class MonitorMixin:
         elif new_state == "complete":
             rs = self._monitor_runner_state
             uploaded, skipped, _errored, failed = rs.get_aggregate_counters()
-            if hasattr(self, "progress_card"):
+            if self._has_monitor_widget("progress_card"):
                 # Always reset the card away from "Running" on completion,
                 # including after a cancel.
                 if uploaded or failed or skipped:
@@ -1032,27 +1146,52 @@ class MonitorMixin:
                 else:
                     self.progress_card.set_idle()
             # Reset controls
-            if hasattr(self, "btn_monitor_run"):
+            if self._has_monitor_widget("btn_monitor_run"):
                 self.btn_monitor_run.setEnabled(True)
-            if hasattr(self, "btn_monitor_full"):
+            if self._has_monitor_widget("btn_monitor_full"):
                 self.btn_monitor_full.setEnabled(True)
-            if hasattr(self, "btn_monitor_pause"):
+            if self._has_monitor_widget("btn_monitor_pause"):
                 self.btn_monitor_pause.setEnabled(False)
                 self.btn_monitor_pause.setText("Pause")
-            if hasattr(self, "btn_monitor_cancel"):
+            if self._has_monitor_widget("btn_monitor_cancel"):
                 self.btn_monitor_cancel.setEnabled(False)
             if hasattr(self, "tray_manager"):
                 self.tray_manager.set_status("Idle")
 
     def _on_paused_reason(self, reason: str) -> None:
         """Handle auto-pause reason."""
-        if hasattr(self, "progress_card"):
+        if self._is_monitor_inactive():
+            return
+        if self._has_monitor_widget("progress_card"):
             self.progress_card.set_paused(reason)
 
     # ── Shutdown ───────────────────────────────────────────
 
     def shutdown_monitor(self) -> None:
         """Clean shutdown of the monitor subsystem."""
+        save_timer = getattr(self, "_monitor_save_debounce", None)
+        if save_timer is not None and save_timer.isActive():
+            save_timer.stop()
+            if hasattr(self, "_save_monitor_state"):
+                self._save_monitor_state(reactivate=False)
+        already_shutdown = bool(getattr(self, "_monitor_shutdown", False))
+        self._monitor_shutdown = True
+        signals = getattr(self, "_monitor_signals", None)
+        if not already_shutdown and signals is not None:
+            for sig in (
+                signals.log_entry,
+                signals.progress_update,
+                signals.state_changed,
+                signals.paused_reason,
+                signals.activity_changed,
+                signals.network_status_checked,
+                signals.retry_requested,
+                signals.run_requested,
+            ):
+                try:
+                    sig.disconnect()
+                except (RuntimeError, TypeError):
+                    pass
         if getattr(self, "_monitor_runner_state", None) is not None:
             self._monitor_runner_state.cancel_event.set()
             self._monitor_runner_state.pause_event.set()
