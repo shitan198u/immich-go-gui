@@ -28,7 +28,7 @@ def normalize_server_url(url: str) -> str:
     url = url.strip()
     if not url:
         return ""
-    if not (url.startswith(("http://", "https://"))):
+    if "://" not in url:
         url = "http://" + url
     return url.rstrip("/")
 

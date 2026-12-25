@@ -48,9 +48,7 @@ def _redact_diagnostics_toml(text: str) -> str:
 
 class DiagnosticsMixin:
     def open_config_folder(self):
-        from core.profile_manager import active_profile_name
-
-        cfg_dir = profile_dir(active_profile_name())
+        cfg_dir = profile_dir(self._session_profile_name())
         cfg_dir.mkdir(parents=True, exist_ok=True)
         QDesktopServices.openUrl(QUrl.fromLocalFile(str(cfg_dir)))
 

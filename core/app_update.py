@@ -26,7 +26,12 @@ def __getattr__(name: str):
 _log = logging.getLogger(__name__)
 
 _GUI_RELEASE_PREFIXES = ("immich-go-gui-v", "immich-go-gui-", "v")
-_SEMVER_PATTERN = re.compile(r"(\d+\.\d+\.\d+(?:[-+][\w.]+)?)")
+_SEMVER_PATTERN = re.compile(
+    r"(\d+\.\d+\.\d+(?:-[A-Za-z0-9.-]+)?(?:\+[A-Za-z0-9.-]+)?)"
+)
+
+# Maximum accepted GUI update download size (512 MiB).
+MAX_GUI_UPDATE_BYTES = 512 * 1024 * 1024
 
 
 def clean_gui_release_version(tag: str) -> str:
@@ -243,13 +248,16 @@ def download_file(
     cancel_check: Callable[[], bool] | None = None,
     timeout: int = 60,
     file_obj: BinaryIO | None = None,
+    max_bytes: int = MAX_GUI_UPDATE_BYTES,
 ) -> bool:
     """Stream *url* to *dest* (or *file_obj*) in 1 MiB chunks.
 
-    False on any error/cancel. Callers pass a ``*.part`` path and delete
-    it on failure. Progress is reported as percent (0-100) when a
-    content-length is available. When *file_obj* is given, chunks are
-    written into it and ownership (open/close) stays with the caller.
+    False on any error/cancel or when the response exceeds *max_bytes*.
+    Callers pass a ``*.part`` path and delete it on failure; partial *dest*
+    files created here are also removed on size overflow. Progress is
+    reported as percent (0-100) when a content-length is available. When
+    *file_obj* is given, chunks are written into it and ownership
+    (open/close) stays with the caller.
     """
     try:
         req = globals().get("requests")
@@ -259,8 +267,22 @@ def download_file(
             globals()["requests"] = req
         with req.get(url, stream=True, timeout=timeout) as res:
             res.raise_for_status()
-            total = int(res.headers.get("content-length", 0) or 0)
+            raw_len = res.headers.get("content-length")
+            try:
+                total = int(str(raw_len).strip()) if raw_len not in (None, "") else 0
+            except (TypeError, ValueError):
+                total = 0
+            total = max(total, 0)
+            if total > max_bytes:
+                _log.warning(
+                    "Download of %s rejected: content-length %d exceeds limit %d",
+                    url,
+                    total,
+                    max_bytes,
+                )
+                return False
             downloaded = 0
+            overflowed = False
             with contextlib.ExitStack() as stack:
                 if file_obj is not None:
                     sink = file_obj
@@ -273,9 +295,22 @@ def download_file(
                     if not chunk:
                         continue
                     downloaded += len(chunk)
+                    if downloaded > max_bytes:
+                        _log.warning(
+                            "Download of %s aborted: received %d bytes (limit %d)",
+                            url,
+                            downloaded,
+                            max_bytes,
+                        )
+                        overflowed = True
+                        break
                     sink.write(chunk)
                     if total > 0 and progress_cb:
                         progress_cb(min(100, int(downloaded * 100 / total)))
+            if overflowed:
+                if file_obj is None and dest is not None:
+                    dest.unlink(missing_ok=True)
+                return False
         return True
     except Exception as exc:
         _log.warning("Download of %s failed: %s", url, exc)

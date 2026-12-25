@@ -674,6 +674,115 @@ def test_run_folder_upload_masks_secrets_and_streams_logs(tmp_path, monkeypatch)
     assert any("********" in line for line in logs)
 
 
+def test_run_folder_upload_does_not_redact_benign_env_values(tmp_path, monkeypatch):
+    from core import folder_runner
+    from core.folder_runner import RunnerState, run_folder_upload
+    from core.models import CommandPlan
+
+    api_key = "primary_api_key_99999"
+    admin_secret = "immich_admin_secret_88888"
+    short_secret = "abc"
+    benign_path = "/usr/local/bin:/usr/bin"
+    benign_home = "/home/example-user"
+    benign_user = "example-user"
+    plan = CommandPlan()
+    plan.argv = [
+        "-c",
+        (
+            f"print('api={api_key}')\n"
+            f"print('admin={admin_secret}')\n"
+            f"print('short={short_secret}')\n"
+            f"print('path={benign_path}')\n"
+            f"print('home={benign_home}')\n"
+            f"print('user={benign_user}')\n"
+        ),
+    ]
+    plan.env = {
+        "IMMICH_GO_UPLOAD_API_KEY": api_key,
+        "IMMICH_GO_UPLOAD_ADMIN_API_KEY": admin_secret,
+        "IMMICH_GO_UPLOAD_SHORT_KEY": short_secret,
+        "PATH": benign_path,
+        "HOME": benign_home,
+        "USER": benign_user,
+    }
+
+    monkeypatch.setattr(folder_runner, "_resolve_binary_path", lambda: sys.executable)
+    monkeypatch.setattr(folder_runner, "_build_upload_plan", lambda *a, **k: plan)
+
+    state = RunnerState()
+    state.reset()
+    logs = []
+
+    result = run_folder_upload(
+        folder=str(tmp_path),
+        config=MonitorConfig(),
+        server_url="http://localhost:2283",
+        api_key=api_key,
+        since_utc=datetime.now(UTC) - timedelta(days=1),
+        log_dir=str(tmp_path / "logs"),
+        state=state,
+        on_log=lambda f, msg: logs.append(msg),
+    )
+
+    assert result.success is True
+    log_content = Path(result.log_file).read_text(encoding="utf-8")
+    assert api_key not in log_content
+    assert admin_secret not in log_content
+    assert "api=********" in log_content
+    assert "admin=********" in log_content
+    assert f"short={short_secret}" in log_content
+    assert f"path={benign_path}" in log_content
+    assert f"home={benign_home}" in log_content
+    assert f"user={benign_user}" in log_content
+    assert any(f"user={benign_user}" in line for line in logs)
+
+
+def test_run_folder_upload_masks_credential_bearing_proxy_from_logs(
+    tmp_path, monkeypatch
+):
+    from core import folder_runner
+    from core.folder_runner import RunnerState, run_folder_upload
+    from core.models import CommandPlan
+
+    proxy_url = "http://proxy-user:proxy-password@proxy.example:8080"
+    benign_proxy = "http://proxy.example:3128"
+    plan = CommandPlan()
+    plan.argv = [
+        "-c",
+        (f"print('proxy={proxy_url}')\nprint('benign={benign_proxy}')\n"),
+    ]
+    plan.env = {
+        "HTTP_PROXY": proxy_url,
+        "HTTPS_PROXY": benign_proxy,
+        "PATH": "/usr/local/bin:/usr/bin",
+    }
+
+    monkeypatch.setattr(folder_runner, "_resolve_binary_path", lambda: sys.executable)
+    monkeypatch.setattr(folder_runner, "_build_upload_plan", lambda *a, **k: plan)
+
+    state = RunnerState()
+    state.reset()
+    logs = []
+    result = run_folder_upload(
+        folder=str(tmp_path),
+        config=MonitorConfig(),
+        server_url="http://localhost:2283",
+        api_key="primary_api_key_99999",
+        since_utc=datetime.now(UTC) - timedelta(days=1),
+        log_dir=str(tmp_path / "logs"),
+        state=state,
+        on_log=lambda f, msg: logs.append(msg),
+    )
+
+    assert result.success is True
+    log_content = Path(result.log_file).read_text(encoding="utf-8")
+    assert proxy_url not in log_content
+    assert "proxy=********" in log_content
+    assert all(proxy_url not in line for line in logs)
+    assert any("proxy=********" in line for line in logs)
+    assert f"benign={benign_proxy}" in log_content
+
+
 def test_network_awareness_ssid_helpers(monkeypatch):
     from core.monitor_config import NetworkPolicy
     from core.network_awareness import (

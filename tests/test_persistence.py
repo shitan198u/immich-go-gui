@@ -251,6 +251,35 @@ def test_config_roundtrip(tmp_path, monkeypatch):
     assert loaded.allow_untested_updates is True
 
 
+def test_load_config_resolves_profile_once(tmp_path, monkeypatch):
+    from core.profile_manager import profile_config_path
+
+    monkeypatch.delenv("IMMICH_GO_GUI_CONFIG", raising=False)
+    monkeypatch.setattr(
+        "core.config_manager.default_config_dir", lambda: tmp_path / "config"
+    )
+    alpha_cfg = profile_config_path("alpha")
+    alpha_cfg.parent.mkdir(parents=True, exist_ok=True)
+    alpha_cfg.write_text(
+        '[server]\nurl = "http://alpha.example:2283"\n', encoding="utf-8"
+    )
+    implicit_lookups = []
+
+    def fake_resolve(profile_name=None, config=None):
+        if profile_name:
+            return profile_name
+        implicit_lookups.append(1)
+        return "alpha" if len(implicit_lookups) == 1 else "beta"
+
+    monkeypatch.setattr("core.config_manager.resolve_profile_name", fake_resolve)
+
+    cfg = load_config()
+
+    assert cfg.profile_name == "alpha"
+    assert cfg.server_url == "http://alpha.example:2283"
+    assert len(implicit_lookups) <= 1
+
+
 def test_keyring_disabled_warns_shadows_stale_keyring_and_blocks_copy(
     tmp_path, monkeypatch, gui
 ):

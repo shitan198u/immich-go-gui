@@ -54,6 +54,7 @@ from core.appimage_detect import (
     read_appimage_update_info,
     restore_appimage_ld_library_path,
 )
+from core.binary_manager import scrub_sensitive_env
 
 _log = logging.getLogger(__name__)
 
@@ -190,7 +191,7 @@ def _run_delta_update(
             # threads below must drain both pipes without blocking.
             proc = subprocess.Popen(
                 args,
-                env=restore_appimage_ld_library_path(),
+                env=restore_appimage_ld_library_path(scrub_sensitive_env()),
                 stdout=subprocess.PIPE,
                 stderr=subprocess.PIPE,
             )

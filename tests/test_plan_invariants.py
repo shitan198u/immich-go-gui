@@ -174,13 +174,32 @@ def test_validate_state_and_light_agree_on_errors(tab_key):
     assert full.field_errors == light.field_errors
 
 
-def test_upload_immich_requires_explicit_source_url_scheme():
-    """Bare source URLs without http:// or https:// must be rejected before preflight."""
+def test_upload_immich_normalizes_source_url_before_validation():
+    """Scheme-less source URLs must normalize before validation; malformed URLs fail."""
     from core.command_builder import validate_state, validate_state_light
 
     cfg = {"server": "https://dest.example", "api_key": "dest-key"}
-    tab = {"from-server": "src.example:2283", "from-api-key": "src-key"}
     for validator in (validate_state, validate_state_light):
-        res = validator("upload-immich", cfg, tab)
-        assert not res.is_valid
-        assert res.errors
+        normalized_res = validator(
+            "upload-immich",
+            cfg,
+            {"from-server": "photos.example.com:2283", "from-api-key": "src-key"},
+        )
+        assert normalized_res.is_valid
+        assert normalized_res.errors == []
+
+        invalid_res = validator(
+            "upload-immich",
+            cfg,
+            {"from-server": "http://host name", "from-api-key": "src-key"},
+        )
+        assert not invalid_res.is_valid
+        assert invalid_res.errors
+
+        bad_scheme_res = validator(
+            "upload-immich",
+            cfg,
+            {"from-server": "ftp://src.example:2283", "from-api-key": "src-key"},
+        )
+        assert not bad_scheme_res.is_valid
+        assert bad_scheme_res.errors
