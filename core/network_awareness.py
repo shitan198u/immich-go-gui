@@ -98,9 +98,7 @@ class NetworkMonitor:
 
         try:
             parts = urlsplit(
-                server_url
-                if server_url.startswith(("http://", "https://"))
-                else f"http://{server_url}"
+                server_url if "://" in server_url else f"http://{server_url}"
             )
             host = parts.hostname
             if not host:
@@ -243,7 +241,7 @@ def _get_ssid_linux() -> str | None:
             check=False,
         )
         for line in result.stdout.splitlines():
-            if "ESSID:" in line:
+            if 'ESSID:"' in line:
                 ssid = line.split('ESSID:"', 1)[1].rstrip('"')
                 if ssid and ssid != "off/any":
                     return ssid

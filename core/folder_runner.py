@@ -362,6 +362,7 @@ def run_folder_upload(
             stderr=subprocess.PIPE,
             text=True,
             encoding="utf-8",
+            errors="replace",
             bufsize=1,
             creationflags=subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0,
             env=env,
@@ -598,7 +599,7 @@ def _build_upload_plan(
     effective_advanced = (
         dict(advanced_state) if isinstance(advanced_state, dict) else {}
     )
-    folder_filter = config.folder_filters.get(folder)
+    folder_filter = config.get_folder_filter(folder)
     if folder_filter is not None:
         if folder_filter.include_extensions and not effective_advanced.get(
             "include-ext", {}

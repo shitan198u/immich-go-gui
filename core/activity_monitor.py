@@ -49,14 +49,15 @@ class ActivityMonitor:
 
     def start(self) -> None:
         """Start periodic activity monitoring."""
-        if self._running:
-            return
-        if not self._config.enabled:
-            _log.info("Activity monitor disabled by config")
-            return
+        with self._lock:
+            if self._running:
+                return
+            if not self._config.enabled:
+                _log.info("Activity monitor disabled by config")
+                return
 
-        self._running = True
-        self._schedule_next_check()
+            self._running = True
+            self._schedule_next_check_unlocked()
         _log.info(
             "Activity monitor started (methods: %s)",
             [m.value for m in self._config.detection_methods],
@@ -64,24 +65,35 @@ class ActivityMonitor:
 
     def stop(self) -> None:
         """Stop monitoring."""
-        self._running = False
-        if self._timer:
-            self._timer.cancel()
+        with self._lock:
+            self._running = False
+            timer = self._timer
             self._timer = None
+        if timer:
+            timer.cancel()
         _log.info("Activity monitor stopped")
+
+    def _schedule_next_check_unlocked(self) -> None:
+        """Schedule the next activity check (caller must hold self._lock)."""
+        if not self._running:
+            return
+        if self._timer is not None:
+            self._timer.cancel()
+        timer = threading.Timer(self._check_interval, self._check_activity)
+        timer.daemon = True
+        self._timer = timer
+        timer.start()
 
     def _schedule_next_check(self) -> None:
         """Schedule the next activity check."""
-        if not self._running:
-            return
-        self._timer = threading.Timer(self._check_interval, self._check_activity)
-        self._timer.daemon = True
-        self._timer.start()
+        with self._lock:
+            self._schedule_next_check_unlocked()
 
     def _check_activity(self) -> None:
         """Run all enabled detection methods and update state."""
-        if not self._running:
-            return
+        with self._lock:
+            if not self._running:
+                return
 
         try:
             active = False
@@ -114,7 +126,11 @@ class ActivityMonitor:
                         break
 
             now = datetime.now(UTC).timestamp()
+            start_callback: Callable[[str], None] | None = None
+            end_callback: Callable[[], None] | None = None
             with self._lock:
+                if not self._running:
+                    return
                 if active:
                     # Measure the resume grace period from the END of
                     # activity, not from before it started.
@@ -126,8 +142,7 @@ class ActivityMonitor:
                         if self._current_state != ActivityState.ACTIVE:
                             self._current_state = ActivityState.ACTIVE
                             _log.info("Activity detected: %s", reason)
-                            if self._on_activity_start:
-                                self._on_activity_start(reason)
+                            start_callback = self._on_activity_start
                 else:
                     self._active_since = None
                     if self._idle_since is None:
@@ -137,8 +152,12 @@ class ActivityMonitor:
                         if self._current_state == ActivityState.ACTIVE:
                             self._current_state = ActivityState.IDLE
                             _log.info("Activity ended — resuming uploads")
-                            if self._on_activity_end:
-                                self._on_activity_end()
+                            end_callback = self._on_activity_end
+
+            if start_callback:
+                start_callback(reason)
+            elif end_callback:
+                end_callback()
 
         except Exception:
             _log.debug("Activity check error", exc_info=True)

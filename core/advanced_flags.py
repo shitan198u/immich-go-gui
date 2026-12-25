@@ -43,10 +43,20 @@ def advanced_flag_args(def_: AdvancedFlagDef, value: Any) -> list[str]:
         return [f"--{flag}={text}"]
 
     if def_.kind == "int":
-        return [f"--{flag}={int(value)}"]
+        if isinstance(value, bool):
+            return []
+        try:
+            return [f"--{flag}={int(value)}"]
+        except (TypeError, ValueError):
+            return []
 
     if def_.kind == "duration_minutes":
-        return [f"--{flag}={int(value)}m"]
+        if isinstance(value, bool):
+            return []
+        try:
+            return [f"--{flag}={int(value)}m"]
+        except (TypeError, ValueError):
+            return []
 
     if def_.kind == "date_range":
         cleaned = clean_date_range(str(value))
@@ -141,6 +151,24 @@ def validate_advanced_state(tab_key: str, advanced_state: dict) -> ValidationRes
                 ok, err = _validate_date_range(text)
                 if not ok:
                     res.errors.append(f"Invalid {def_.label}: {err}")
+
+        elif def_.kind in ("int", "duration_minutes"):
+            if isinstance(value, bool):
+                res.errors.append(f"Invalid {def_.label}: must be an integer.")
+                continue
+            try:
+                int_val = int(value)
+            except (TypeError, ValueError):
+                res.errors.append(f"Invalid {def_.label}: must be an integer.")
+                continue
+            if def_.min_val is not None and int_val < def_.min_val:
+                res.errors.append(
+                    f"Invalid {def_.label}: must be at least {def_.min_val}."
+                )
+            elif def_.max_val is not None and int_val > def_.max_val:
+                res.errors.append(
+                    f"Invalid {def_.label}: must be at most {def_.max_val}."
+                )
 
         elif def_.kind in ("text", "extensions", "csv_repeat", "lines_repeat"):
             text = str(value or "").strip()

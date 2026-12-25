@@ -11,13 +11,14 @@ import shutil
 import sys
 import threading
 import tomllib
+import uuid
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 
 import tomli_w
 
-from .config_manager import SecretStore, _atomic_write_text
+from .config_manager import SecretStore, _atomic_write_text, _keyring_disabled
 
 _log = logging.getLogger(__name__)
 
@@ -31,6 +32,23 @@ class ProfileInfo:
 
 
 _PROFILE_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9 _-]{0,63}$")
+_WINDOWS_RESERVED_NAMES = frozenset(
+    {
+        "CON",
+        "PRN",
+        "AUX",
+        "NUL",
+        *(f"COM{i}" for i in range(1, 10)),
+        *(f"LPT{i}" for i in range(1, 10)),
+    }
+)
+
+
+def _same_path(a: Path, b: Path) -> bool:
+    try:
+        return a.samefile(b)
+    except OSError:
+        return False
 
 
 def profiles_root() -> Path:
@@ -90,6 +108,9 @@ def validate_profile_name(
             "Profile name must start with an alphanumeric character and contain "
             "only letters, numbers, spaces, hyphens, or underscores (max 64 chars)."
         )
+
+    if clean_name.split(".", 1)[0].upper() in _WINDOWS_RESERVED_NAMES:
+        return False, f"Profile name '{clean_name}' is reserved by Windows."
 
     if existing_names:
         norm_existing = [n.strip().lower() for n in existing_names]
@@ -520,7 +541,11 @@ def create_profile(name: str, copy_from: str | None = None) -> ProfileInfo:
                         profile_secrets_path(clean_copy_from),
                         profile_secrets_path(clean_name),
                     )
-                    copied_ok = SecretStore.copy_secrets(clean_copy_from, clean_name)
+                    copied_ok = (
+                        True
+                        if _keyring_disabled()
+                        else SecretStore.copy_secrets(clean_copy_from, clean_name)
+                    )
                 except BaseException:
                     _rollback_copied_files()
                     raise
@@ -576,20 +601,43 @@ def rename_profile(old_name: str, new_name: str) -> None:
 
     old_p_dir = profile_dir(clean_old)
     new_p_dir = profile_dir(clean_new)
+    case_only = clean_old.lower() == clean_new.lower()
     renamed_dir = False
+    used_two_step_rename = False
     secrets_copied = False
     index_updated = False
 
+    def _two_step_rename(src: Path, dst: Path) -> None:
+        tmp_dir = profiles_root() / f".rename-{os.getpid()}-{uuid.uuid4().hex}"
+        src.rename(tmp_dir)
+        try:
+            tmp_dir.rename(dst)
+        except BaseException:
+            try:
+                tmp_dir.rename(src)
+            except OSError:
+                pass
+            raise
+
     try:
-        if not SecretStore.copy_secrets(clean_old, clean_new):
-            raise RuntimeError("Failed to copy secrets to renamed profile.")
-        secrets_copied = True
+        if not _keyring_disabled():
+            if not SecretStore.copy_secrets(clean_old, clean_new):
+                raise RuntimeError("Failed to copy secrets to renamed profile.")
+            secrets_copied = True
 
         if old_p_dir.exists():
             if new_p_dir.exists():
-                raise RuntimeError(f"Profile directory '{clean_new}' already exists.")
-            old_p_dir.rename(new_p_dir)
-            renamed_dir = True
+                if case_only and _same_path(old_p_dir, new_p_dir):
+                    _two_step_rename(old_p_dir, new_p_dir)
+                    used_two_step_rename = True
+                    renamed_dir = True
+                else:
+                    raise RuntimeError(
+                        f"Profile directory '{clean_new}' already exists."
+                    )
+            else:
+                old_p_dir.rename(new_p_dir)
+                renamed_dir = True
 
         with _profiles_index_lock():
             idx_data = _load_profiles_index(force_reload=True)
@@ -609,8 +657,9 @@ def rename_profile(old_name: str, new_name: str) -> None:
 
         rebase_run_history_profile(clean_old, clean_new)
 
-        SecretStore.clear_secret(clean_old, "api_key")
-        SecretStore.clear_secret(clean_old, "admin_api_key")
+        if not case_only:
+            SecretStore.clear_secret(clean_old, "api_key")
+            SecretStore.clear_secret(clean_old, "admin_api_key")
     except Exception:
         if index_updated:
             try:
@@ -624,12 +673,15 @@ def rename_profile(old_name: str, new_name: str) -> None:
                     _save_profiles_index(idx_data)
             except Exception:
                 pass
-        if renamed_dir and new_p_dir.exists() and not old_p_dir.exists():
+        if renamed_dir and new_p_dir.exists():
             try:
-                new_p_dir.rename(old_p_dir)
+                if used_two_step_rename and _same_path(new_p_dir, old_p_dir):
+                    _two_step_rename(new_p_dir, old_p_dir)
+                elif not old_p_dir.exists():
+                    new_p_dir.rename(old_p_dir)
             except OSError:
                 pass
-        if secrets_copied:
+        if secrets_copied and not case_only:
             SecretStore.clear_secret(clean_new, "api_key")
             SecretStore.clear_secret(clean_new, "admin_api_key")
         raise
@@ -643,13 +695,23 @@ def delete_profile(name: str) -> None:
     if clean_name == "default":
         raise ValueError("The 'default' profile cannot be deleted.")
 
-    existing = [p.name for p in list_profiles()]
-    if clean_name not in existing:
-        return
+    from .run_history import profile_has_live_run
 
-    active = active_profile_name()
-    if active == clean_name:
-        set_active_profile_name("default")
+    with _profiles_index_lock():
+        idx_data = _load_profiles_index(force_reload=True)
+        p_list = idx_data.get("profiles", [])
+        if not any(isinstance(p, dict) and p.get("name") == clean_name for p in p_list):
+            return
+        if profile_has_live_run(clean_name):
+            raise RuntimeError(
+                "Cannot delete a profile while one of its runs is still active."
+            )
+        idx_data["profiles"] = [
+            p for p in p_list if isinstance(p, dict) and p.get("name") != clean_name
+        ]
+        if idx_data.get("active_profile") == clean_name:
+            idx_data["active_profile"] = "default"
+        _save_profiles_index(idx_data)
 
     p_dir = profile_dir(clean_name)
     if p_dir.exists():
@@ -657,13 +719,3 @@ def delete_profile(name: str) -> None:
 
     SecretStore.clear_secret(clean_name, "api_key")
     SecretStore.clear_secret(clean_name, "admin_api_key")
-
-    with _profiles_index_lock():
-        idx_data = _load_profiles_index(force_reload=True)
-        p_list = idx_data.get("profiles", [])
-        idx_data["profiles"] = [
-            p for p in p_list if isinstance(p, dict) and p.get("name") != clean_name
-        ]
-        if idx_data.get("active_profile") == clean_name:
-            idx_data["active_profile"] = "default"
-        _save_profiles_index(idx_data)

@@ -305,7 +305,7 @@ def clear_run_history(profile_name: str | None = None) -> int:
     if not history_file_path(target_profile).is_file():
         return 0
     with _profile_history_lock(target_profile):
-        records = load_run_history(target_profile)
+        records = load_run_history(target_profile, strict=True)
         kept = [
             rec
             for rec in records

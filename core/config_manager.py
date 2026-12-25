@@ -181,7 +181,10 @@ class SecretStore:
         to_copy: list[tuple[str, str]] = []
         previous: dict[str, str] = {}
         for k in ("api_key", "admin_api_key"):
-            val = SecretStore.get_secret(src_profile, k)
+            try:
+                val = SecretStore._get_secret_strict(src_profile, k)
+            except Exception:
+                return False
             if not val:
                 continue
             try:
@@ -408,21 +411,46 @@ def load_config(path: Path | None = None, profile_name: str | None = None) -> Ap
         )
         return cfg
 
-    schema_version = data.get("schema_version", 2)
+    raw_schema = data.get("schema_version", 2)
+    if isinstance(raw_schema, bool) or not isinstance(raw_schema, int):
+        _log.warning(
+            "Invalid schema_version %r in %s; defaulting to 2", raw_schema, path
+        )
+        schema_version = 2
+    else:
+        schema_version = raw_schema
     cfg.schema_version = schema_version
     migrated = False
 
     gen = data.get("general", {})
+    if not isinstance(gen, dict):
+        gen = {}
     cfg.theme_mode = gen.get("theme", "system")
     cfg.advanced_mode = gen.get("advanced_mode", False)
     cfg.allow_untested_updates = gen.get("allow_untested_updates", False)
 
     srv = data.get("server", {})
+    if not isinstance(srv, dict):
+        srv = {}
     cfg.server_url = srv.get("url", "")
     cfg.skip_ssl = srv.get("skip_ssl", False)
-    cfg.client_timeout_minutes = int(srv.get("client_timeout_minutes", 60))
+    raw_timeout = srv.get("client_timeout_minutes", 60)
+    if isinstance(raw_timeout, bool):
+        cfg.client_timeout_minutes = 60
+    else:
+        try:
+            cfg.client_timeout_minutes = int(raw_timeout)
+        except (TypeError, ValueError):
+            _log.warning(
+                "Invalid client_timeout_minutes %r in %s; defaulting to 60",
+                raw_timeout,
+                path,
+            )
+            cfg.client_timeout_minutes = 60
 
     sec = data.get("secrets", {})
+    if not isinstance(sec, dict):
+        sec = {}
     cfg.secrets_provider = sec.get("provider", "keyring")
 
     if schema_version < 3:

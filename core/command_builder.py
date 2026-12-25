@@ -253,7 +253,7 @@ def build_environment(
         env[srv_key] = server
 
     from_srv_key = mapping.get("from_server")
-    target_srv = from_server or server
+    target_srv = from_server if tab_key == "upload-immich" else (from_server or server)
     if from_srv_key and target_srv:
         env[from_srv_key] = target_srv
 
@@ -262,7 +262,9 @@ def build_environment(
         env[api_key_name] = api_key
 
     from_api_key_name = mapping.get("from_api_key")
-    target_api_key = from_api_key or api_key
+    target_api_key = (
+        from_api_key if tab_key == "upload-immich" else (from_api_key or api_key)
+    )
     if from_api_key_name and target_api_key:
         env[from_api_key_name] = target_api_key
 
@@ -456,7 +458,11 @@ def collect_safety_warnings(
     ).strip():
         user_opted_out = False
         if isinstance(advanced_state, dict):
-            pause_entry = advanced_state.get("pause-immich-jobs", {})
+            pause_entry = (
+                advanced_state.get("pause-jobs")
+                or advanced_state.get("pause-immich-jobs")
+                or {}
+            )
             if (
                 isinstance(pause_entry, dict)
                 and pause_entry.get("enabled")
@@ -477,6 +483,8 @@ def collect_safety_warnings(
         from_admin_key = _resolve_from_admin_api_key(
             config_state, tab_state, advanced_state
         )
+        if not from_admin_key and tab_key == "archive-immich":
+            from_admin_key = str(config_state.get("admin_api_key", "") or "").strip()
         if (
             isinstance(from_pause_entry, dict)
             and from_pause_entry.get("enabled")
@@ -604,7 +612,9 @@ def build_plan_from_state(
     path_opt = _collect_path_positional_args(tab_state)
 
     # ── 6. Safety: pause-jobs without admin key ────────────────
-    if (tab_key in UPLOAD_TABS or tab_key == "stack") and not admin_api_key:
+    if (tab_key in UPLOAD_TABS or tab_key == "stack") and not str(
+        admin_api_key or ""
+    ).strip():
         pause_opts = [
             o
             for o in emitter.opts
@@ -615,6 +625,12 @@ def build_plan_from_state(
             o
             for o in emitter.opts
             if emitter._flag_name_from_arg(o) != "pause-immich-jobs"
+        ]
+        plan.emission_log = [
+            entry
+            for entry in plan.emission_log
+            if emitter._flag_name_from_arg(str(entry.get("flag", "")))
+            != "pause-immich-jobs"
         ]
         emitter.add_bool_val("pause-immich-jobs", False, source="safety")
         if not user_set_false:

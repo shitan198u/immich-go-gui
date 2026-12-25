@@ -1,0 +1,640 @@
+"""Regression tests for PR B core audit bug fixes."""
+
+from __future__ import annotations
+
+from datetime import UTC, datetime
+from pathlib import Path
+from unittest.mock import MagicMock
+
+import pytest
+
+from core.activity_monitor import ActivityMonitor
+from core.advanced_flags import advanced_flag_args, validate_advanced_state
+from core.binary_manager import BinaryManager, parse_version_output
+from core.command_builder import (
+    build_environment,
+    build_plan_from_state,
+    collect_safety_warnings,
+)
+from core.config_manager import SecretStore, load_config
+from core.flag_registry import FlagDef
+from core.folder_runner import _build_upload_plan, run_folder_upload
+from core.models import RunRecord, RunStatus
+from core.monitor_config import ActivityConfig, MonitorConfig
+from core.network import ConnectionTestResult, check_preflight_server_connection
+from core.network_awareness import NetworkMonitor, _get_ssid_linux
+from core.profile_manager import (
+    clear_profiles_cache,
+    create_profile,
+    delete_profile,
+    profile_config_path,
+    profile_dir,
+    profile_secrets_path,
+    rename_profile,
+    validate_profile_name,
+)
+from core.run_engine import RunController
+from core.run_history import clear_run_history, history_file_path
+from core.validation import validate_date_range
+
+# ── 1. core/command_builder.py ──────────────────────────────────────
+
+
+def test_build_environment_no_dest_fallback_on_upload_immich():
+    env = build_environment(
+        tab_key="upload-immich",
+        server="https://dest.example",
+        api_key="dest-key",
+        from_server="",
+        from_api_key="",
+        base_env={},
+    )
+    assert env["IMMICH_GO_UPLOAD_SERVER"] == "https://dest.example"
+    assert env["IMMICH_GO_UPLOAD_API_KEY"] == "dest-key"
+    assert "IMMICH_GO_UPLOAD_FROM_IMMICH_FROM_SERVER" not in env
+    assert "IMMICH_GO_UPLOAD_FROM_IMMICH_FROM_API_KEY" not in env
+
+
+def test_build_environment_keeps_dest_fallback_on_archive_immich():
+    env = build_environment(
+        tab_key="archive-immich",
+        server="https://src.example",
+        api_key="src-key",
+        from_server="",
+        from_api_key="",
+        base_env={},
+    )
+    assert env["IMMICH_GO_ARCHIVE_FROM_IMMICH_FROM_SERVER"] == "https://src.example"
+    assert env["IMMICH_GO_ARCHIVE_FROM_IMMICH_FROM_API_KEY"] == "src-key"
+
+
+def test_collect_safety_warnings_honors_pause_jobs_key():
+    warnings = collect_safety_warnings(
+        tab_key="upload-folder",
+        config_state={"server": "http://localhost:2283", "api_key": "k"},
+        advanced_state={"pause-jobs": {"enabled": True, "value": False}},
+    )
+    assert not any("Admin API Key" in w for w in warnings)
+
+
+def test_collect_safety_warnings_archive_immich_accepts_config_admin_key():
+    warnings = collect_safety_warnings(
+        tab_key="archive-immich",
+        config_state={
+            "server": "http://localhost:2283",
+            "api_key": "k",
+            "admin_api_key": "  cfg-admin-secret  ",
+        },
+        advanced_state={"from-pause-jobs": {"enabled": True, "value": True}},
+    )
+    assert not any("Source job pausing enabled" in w for w in warnings)
+
+
+def test_build_plan_whitespace_admin_key_and_emission_log_dedup():
+    plan = build_plan_from_state(
+        tab_key="upload-folder",
+        config_state={
+            "server": "http://localhost:2283",
+            "api_key": "k",
+            "admin_api_key": "   ",
+        },
+        tab_state={"path": "/photos"},
+        advanced_state={"pause-jobs": {"enabled": True, "value": True}},
+        binary_path="./immich-go",
+    )
+    assert "--pause-immich-jobs=false" in plan.argv
+    assert "--pause-immich-jobs" not in plan.argv
+    assert any("Admin API Key" in w for w in plan.warnings)
+
+    pause_log_entries = [
+        e
+        for e in plan.emission_log
+        if str(e.get("flag", "")).lstrip("-").split("=", 1)[0] == "pause-immich-jobs"
+    ]
+    assert len(pause_log_entries) == 1
+    assert pause_log_entries[0]["source"] == "safety"
+    assert pause_log_entries[0]["flag"] == "--pause-immich-jobs=false"
+
+
+# ── 2. core/network.py ──────────────────────────────────────────────
+
+
+def test_preflight_propagates_global_skip_ssl_and_respects_advanced(monkeypatch):
+    calls: list[tuple[str, bool]] = []
+
+    def _fake_test(url, api_key, *, skip_ssl=False, timeout=3.0, allow_local=True):
+        calls.append((url, skip_ssl))
+        return ConnectionTestResult(ok=True, message="ok")
+
+    monkeypatch.setattr("core.network.test_immich_connection", _fake_test)
+
+    cfg = {"server": "https://dest.example", "api_key": "dk", "skip-ssl": True}
+    tab = {"from-server": "https://src.example", "from-api-key": "sk"}
+
+    # Propagates global skip-ssl=True
+    check_preflight_server_connection("upload-immich", cfg, tab)
+    assert calls == [("https://dest.example", True), ("https://src.example", True)]
+
+    # Explicit tab_state override False
+    calls.clear()
+    check_preflight_server_connection(
+        "upload-immich", cfg, {**tab, "from-skip-ssl": False}
+    )
+    assert calls == [("https://dest.example", True), ("https://src.example", False)]
+
+    # Enabled advanced_state override False
+    calls.clear()
+    check_preflight_server_connection(
+        "upload-immich",
+        cfg,
+        tab,
+        advanced_state={"from-skip-ssl": {"enabled": True, "value": False}},
+    )
+    assert calls == [("https://dest.example", True), ("https://src.example", False)]
+
+    # Enabled advanced_state override True when global skip-ssl is False
+    calls.clear()
+    check_preflight_server_connection(
+        "upload-immich",
+        {**cfg, "skip-ssl": False},
+        tab,
+        advanced_state={"from-skip-ssl": {"enabled": True, "value": True}},
+    )
+    assert calls == [("https://dest.example", False), ("https://src.example", True)]
+
+
+# ── 3. core/profile_manager.py ──────────────────────────────────────
+
+
+@pytest.mark.parametrize(
+    "name",
+    ["CON", "con", "PRN", "AUX", "NUL", "COM1", "com9", "LPT1", "lpt9"],
+)
+def test_validate_profile_name_rejects_windows_reserved(name):
+    valid, err = validate_profile_name(name)
+    assert valid is False
+    assert err and "Windows" in err
+
+
+def test_profile_copy_and_rename_succeed_with_keyring_disabled(tmp_path, monkeypatch):
+    cfg_dir = tmp_path / "cfg"
+    monkeypatch.setenv("IMMICH_GO_GUI_CONFIG", str(cfg_dir / "config.toml"))
+    monkeypatch.setenv("IMMICH_GO_GUI_NO_KEYRING", "1")
+    clear_profiles_cache()
+
+    create_profile("alpha")
+    profile_config_path("alpha").write_text('server = "http://a"\n', encoding="utf-8")
+    profile_secrets_path("alpha").write_text('api_key = "secret-a"\n', encoding="utf-8")
+
+    # Should not call SecretStore.copy_secrets when keyring is disabled
+    monkeypatch.setattr(
+        SecretStore,
+        "copy_secrets",
+        staticmethod(lambda _s, _d: (_ for _ in ()).throw(AssertionError("called"))),
+    )
+
+    create_profile("beta", copy_from="alpha")
+    assert (
+        profile_secrets_path("beta").read_text(encoding="utf-8")
+        == 'api_key = "secret-a"\n'
+    )
+
+    rename_profile("beta", "gamma")
+    assert not profile_dir("beta").exists()
+    assert (
+        profile_secrets_path("gamma").read_text(encoding="utf-8")
+        == 'api_key = "secret-a"\n'
+    )
+
+
+def test_rename_profile_case_only_uses_two_step_and_preserves_secrets(
+    tmp_path, monkeypatch
+):
+    cfg_dir = tmp_path / "cfg"
+    monkeypatch.setenv("IMMICH_GO_GUI_CONFIG", str(cfg_dir / "config.toml"))
+    monkeypatch.delenv("IMMICH_GO_GUI_NO_KEYRING", raising=False)
+    clear_profiles_cache()
+
+    create_profile("work")
+    old_dir = profile_dir("work")
+    old_dir.mkdir(parents=True, exist_ok=True)
+    # Track rename operations to verify temp intermediate step
+    renames: list[tuple[str, str]] = []
+    orig_rename = Path.rename
+
+    def _spy_rename(self: Path, target):
+        renames.append((self.name, Path(target).name))
+        return orig_rename(self, target)
+
+    # Simulate case-insensitive filesystem where work and Work are samefile
+    orig_exists = Path.exists
+
+    def _fake_exists(self: Path) -> bool:
+        if self.name == "Work" and self.parent == old_dir.parent:
+            return True
+        return orig_exists(self)
+
+    cleared: list[tuple[str, str]] = []
+    monkeypatch.setattr(Path, "exists", _fake_exists)
+    monkeypatch.setattr(
+        "core.profile_manager._same_path",
+        lambda a, b: {a.name, b.name} == {"work", "Work"},
+    )
+    monkeypatch.setattr(Path, "rename", _spy_rename)
+    monkeypatch.setattr(SecretStore, "copy_secrets", staticmethod(lambda _s, _d: True))
+    monkeypatch.setattr(
+        SecretStore,
+        "clear_secret",
+        staticmethod(lambda p, k: cleared.append((p, k))),
+    )
+
+    rename_profile("work", "Work")
+    assert len(renames) == 2
+    assert renames[0][0] == "work"
+    assert renames[0][1].startswith(".rename-")
+    assert renames[1][0].startswith(".rename-")
+    assert renames[1][1] == "Work"
+    assert cleared == []
+
+
+def test_rename_profile_case_only_rollback_never_clears_secrets(tmp_path, monkeypatch):
+    cfg_dir = tmp_path / "cfg"
+    monkeypatch.setenv("IMMICH_GO_GUI_CONFIG", str(cfg_dir / "config.toml"))
+    monkeypatch.delenv("IMMICH_GO_GUI_NO_KEYRING", raising=False)
+    clear_profiles_cache()
+
+    create_profile("work")
+    cleared: list[tuple[str, str]] = []
+    monkeypatch.setattr(SecretStore, "copy_secrets", staticmethod(lambda _s, _d: True))
+    monkeypatch.setattr(
+        SecretStore,
+        "clear_secret",
+        staticmethod(lambda p, k: cleared.append((p, k))),
+    )
+    monkeypatch.setattr(
+        "core.run_history.rebase_run_history_profile",
+        lambda _o, _n: (_ for _ in ()).throw(RuntimeError("rebase boom")),
+    )
+
+    with pytest.raises(RuntimeError, match="rebase boom"):
+        rename_profile("work", "Work")
+    assert cleared == []
+
+
+def test_delete_profile_blocks_live_run_and_updates_index_first(tmp_path, monkeypatch):
+    cfg_dir = tmp_path / "cfg"
+    monkeypatch.setenv("IMMICH_GO_GUI_CONFIG", str(cfg_dir / "config.toml"))
+    clear_profiles_cache()
+
+    create_profile("work")
+    pdir = profile_dir("work")
+    (pdir / "config.toml").write_text("x = 1\n", encoding="utf-8")
+
+    monkeypatch.setattr("core.run_history.profile_has_live_run", lambda _p: True)
+    with pytest.raises(RuntimeError, match="active"):
+        delete_profile("work")
+    assert pdir.exists()
+
+    monkeypatch.setattr("core.run_history.profile_has_live_run", lambda _p: False)
+    monkeypatch.setattr(
+        "core.profile_manager._save_profiles_index",
+        lambda _d: (_ for _ in ()).throw(OSError("disk full")),
+    )
+    cleared: list[str] = []
+    monkeypatch.setattr(
+        SecretStore, "clear_secret", staticmethod(lambda p, _k: cleared.append(p))
+    )
+    with pytest.raises(OSError, match="disk full"):
+        delete_profile("work")
+    # Neither directory nor secrets were destroyed when index update failed
+    assert pdir.exists()
+    assert cleared == []
+
+
+# ── 4. core/run_history.py ──────────────────────────────────────────
+
+
+def test_clear_run_history_strict_on_corrupt_file(tmp_path, monkeypatch):
+    cfg_dir = tmp_path / "cfg"
+    monkeypatch.setenv("IMMICH_GO_GUI_CONFIG", str(cfg_dir / "config.toml"))
+    clear_profiles_cache()
+
+    hpath = history_file_path("default")
+    hpath.parent.mkdir(parents=True, exist_ok=True)
+    corrupt = "not valid toml [[["
+    hpath.write_text(corrupt, encoding="utf-8")
+
+    with pytest.raises(OSError, match="Failed to read run history"):
+        clear_run_history("default")
+    assert hpath.read_text(encoding="utf-8") == corrupt
+
+
+# ── 5. core/folder_runner.py ────────────────────────────────────────
+
+
+def test_run_folder_upload_passes_errors_replace(tmp_path, monkeypatch):
+    captured: dict = {}
+
+    class _FakeStream:
+        def readline(self):
+            return ""
+
+    class _FakeProc:
+        pid = 99999
+        stdout = _FakeStream()
+        stderr = _FakeStream()
+        returncode = 0
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            return False
+
+        def poll(self):
+            return 0
+
+        def wait(self, timeout=None):
+            return 0
+
+    def _fake_popen(*args, **kwargs):
+        captured.update(kwargs)
+        return _FakeProc()
+
+    monkeypatch.setattr("core.folder_runner.subprocess.Popen", _fake_popen)
+    monkeypatch.setattr("core.folder_runner._resolve_binary_path", lambda: "immich-go")
+
+    from core.folder_runner import RunnerState
+
+    state = RunnerState()
+    state.reset()
+    run_folder_upload(
+        folder=str(tmp_path),
+        config=MonitorConfig(folders=[str(tmp_path)]),
+        server_url="http://localhost:2283",
+        api_key="test-key-12345",
+        since_utc=datetime(2025, 1, 1, tzinfo=UTC),
+        log_dir=str(tmp_path / "logs"),
+        state=state,
+    )
+    assert captured.get("errors") == "replace"
+
+
+def test_build_upload_plan_applies_default_folder_filter(tmp_path):
+    cfg = MonitorConfig(folders=[str(tmp_path)])
+    plan = _build_upload_plan(
+        str(tmp_path),
+        cfg,
+        "http://localhost:2283",
+        "key",
+        datetime.now(UTC),
+    )
+    assert "--ban-file=/@eaDir/" in plan.argv
+    assert "--ban-file=/@__thumb/" in plan.argv
+
+
+# ── 6. core/network_awareness.py ────────────────────────────────────
+
+
+def test_get_ssid_linux_skips_unquoted_off_any(monkeypatch):
+    def _fake_run(cmd, **kwargs):
+        res = MagicMock()
+        if cmd[0] == "nmcli":
+            res.stdout = ""
+        else:
+            res.stdout = (
+                "wlan0     IEEE 802.11  ESSID:off/any\n"
+                'wlan1     IEEE 802.11  ESSID:"MyHomeWifi"\n'
+            )
+        return res
+
+    monkeypatch.setattr("core.network_awareness.subprocess.run", _fake_run)
+    assert _get_ssid_linux() == "MyHomeWifi"
+
+
+def test_is_server_reachable_handles_uppercase_scheme(monkeypatch):
+    seen: list[tuple[str, int]] = []
+
+    class _DummySock:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            return False
+
+    def _fake_create(addr, timeout=3):
+        seen.append(addr)
+        return _DummySock()
+
+    monkeypatch.setattr("socket.create_connection", _fake_create)
+    assert NetworkMonitor._is_server_reachable("HTTPS://immich.local:8443") is True
+    assert seen == [("immich.local", 8443)]
+
+
+# ── 7. core/validation.py ───────────────────────────────────────────
+
+
+@pytest.mark.parametrize(
+    ("raw", "expected_ok"),
+    [
+        ("2024-05,2024", True),
+        ("2024-05-15,2024-05", True),
+        ("2024-02-29,2024-02", True),
+        ("2024-05,2023", False),
+        ("2024-05-15,2024-04", False),
+    ],
+)
+def test_validate_date_range_mixed_precision(raw, expected_ok):
+    ok, _err = validate_date_range(raw)
+    assert ok is expected_ok
+
+
+# ── 8. Low core correctness fixes ───────────────────────────────────
+
+
+def test_parse_version_output_does_not_chop_trailing_hyphen():
+    result = parse_version_output("immich-go version 0.32.0-")
+    assert result != "0.32.0"
+    assert parse_version_output("immich-go version 0.32.0abc") == ""
+    assert parse_version_output("immich-go version 0.33.0-rc-1") == "0.33.0-rc-1"
+
+
+def test_download_and_install_matches_uppercase_archive_name_with_query(
+    tmp_path, monkeypatch
+):
+    bm = BinaryManager(base_dir=str(tmp_path))
+    monkeypatch.setattr(
+        bm,
+        "get_release_asset_url",
+        lambda _v: (
+            "https://github.com/simulot/immich-go/releases/download/v0.32.0/IMMICH-GO.ZIP?sig=1"
+        ),
+    )
+
+    class _FakeResp:
+        headers = {}
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            return False
+
+        def raise_for_status(self):
+            return None
+
+        def iter_content(self, chunk_size=0):
+            yield b"fake-zip"
+
+    monkeypatch.setattr(
+        "core.binary_manager.github_safe_get", lambda *a, **k: _FakeResp()
+    )
+    monkeypatch.setattr(bm, "fetch_checksums", lambda _v: {"IMMICH-GO.ZIP": "deadbeef"})
+    monkeypatch.setattr(bm, "verify_archive_checksum", lambda _p, _h: True)
+
+    ok, msg = bm.download_and_install("0.32.0")
+    assert ok is False
+    # Reached the zip extraction branch rather than "Unsupported archive format"
+    assert "Unsupported archive format" not in msg
+
+
+def test_load_config_handles_malformed_types(tmp_path):
+    cfg_path = tmp_path / "config.toml"
+    cfg_path.write_text(
+        'schema_version = "bad"\n'
+        'general = "not-a-table"\n'
+        'secrets = ["not-a-table"]\n\n'
+        "[server]\n"
+        'url = "https://immich.example"\n'
+        'client_timeout_minutes = "not-an-int"\n',
+        encoding="utf-8",
+    )
+    cfg = load_config(path=cfg_path, profile_name="default")
+    assert cfg.server_url == "https://immich.example"
+    assert cfg.client_timeout_minutes == 60
+    assert cfg.schema_version == 3
+
+
+def test_copy_secrets_returns_false_on_source_read_error(monkeypatch):
+    def _boom(_p, _k):
+        raise RuntimeError("keyring unavailable")
+
+    monkeypatch.setattr(SecretStore, "_get_secret_strict", staticmethod(_boom))
+    monkeypatch.setattr("core.config_manager._keyring_disabled", lambda: False)
+    assert SecretStore.copy_secrets("src", "dst") is False
+
+
+def test_activity_monitor_callbacks_run_outside_lock():
+    started = []
+    ended = []
+    monitor_ref: list[ActivityMonitor] = []
+
+    def _on_start(reason: str):
+        # Must not deadlock when acquiring the monitor's own lock inside callback
+        assert monitor_ref[0]._lock.acquire(blocking=False)
+        monitor_ref[0]._lock.release()
+        started.append(reason)
+
+    def _on_end():
+        assert monitor_ref[0]._lock.acquire(blocking=False)
+        monitor_ref[0]._lock.release()
+        ended.append(True)
+
+    cfg = ActivityConfig(
+        enabled=True,
+        activity_grace_seconds=0,
+        resume_grace_seconds=0,
+    )
+    mon = ActivityMonitor(cfg, on_activity_start=_on_start, on_activity_end=_on_end)
+    monitor_ref.append(mon)
+    mon._running = True
+    mon._check_processes = lambda: "obs64.exe"
+    mon._schedule_next_check = lambda: None
+
+    mon._check_activity()
+    assert started == ["obs64.exe"]
+
+    mon._check_processes = lambda: None
+    mon._check_activity()
+    assert ended == [True]
+
+
+def test_run_controller_cancel_populates_start_time(monkeypatch):
+    captured: dict = {}
+
+    session = MagicMock()
+    session.process_id.return_value = 4242
+
+    def _fake_snapshot(pid, start_time):
+        captured["pid"] = pid
+        captured["start_time"] = start_time
+        return []
+
+    monkeypatch.setattr("core.run_engine.process_start_time", lambda p: 12345.5)
+    monkeypatch.setattr("core.run_engine._snapshot_process_tree", _fake_snapshot)
+
+    record = RunRecord(
+        run_id="r1",
+        profile_name="default",
+        tab_key="upload-folder",
+        dry_run=True,
+        status=RunStatus.RUNNING,
+        display_command="immich-go",
+        started_at="2025-01-01T00:00:00+00:00",
+    )
+    ctrl = RunController(
+        session=session,
+        record=record,
+        secret_values=[],
+        monotonic_start=0.0,
+    )
+    ctrl._child_pid = None
+    ctrl._child_start_time = None
+    ctrl.poll = lambda: record  # type: ignore[method-assign]
+
+    ctrl.cancel()
+    assert captured == {"pid": 4242, "start_time": 12345.5}
+
+
+def test_advanced_flags_int_and_duration_validation_and_safe_args():
+    int_def = FlagDef(
+        key="concurrent-tasks",
+        flag="concurrent-tasks",
+        label="Concurrent tasks",
+        kind="int",
+        min_val=1,
+        max_val=20,
+    )
+    dur_def = FlagDef(
+        key="client-timeout",
+        flag="client-timeout",
+        label="Client timeout",
+        kind="duration_minutes",
+        min_val=1,
+        max_val=120,
+    )
+    assert advanced_flag_args(int_def, "") == []
+    assert advanced_flag_args(int_def, "abc") == []
+    assert advanced_flag_args(int_def, True) == []
+    assert advanced_flag_args(int_def, "8") == ["--concurrent-tasks=8"]
+    assert advanced_flag_args(dur_def, "bad") == []
+    assert advanced_flag_args(dur_def, False) == []
+    assert advanced_flag_args(dur_def, "30") == ["--client-timeout=30m"]
+
+    res_low = validate_advanced_state(
+        "upload-folder",
+        {"concurrent-tasks": {"enabled": True, "value": 0}},
+    )
+    assert res_low.errors and "at least" in res_low.errors[0]
+
+    res_high = validate_advanced_state(
+        "upload-folder",
+        {"concurrent-tasks": {"enabled": True, "value": 999}},
+    )
+    assert res_high.errors and "at most" in res_high.errors[0]
+
+    res_bad = validate_advanced_state(
+        "upload-folder",
+        {"concurrent-tasks": {"enabled": True, "value": "nope"}},
+    )
+    assert res_bad.errors and "integer" in res_bad.errors[0]

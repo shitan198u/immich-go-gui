@@ -430,6 +430,7 @@ def test_secret_copy_success_verification(monkeypatch):
 
     monkeypatch.setattr(SecretStore, "set_secret", mock_set)
     monkeypatch.setattr(SecretStore, "get_secret", mock_get)
+    monkeypatch.setattr(SecretStore, "_get_secret_strict", mock_get)
 
     secrets_db[("src", "api_key")] = "my-secret-key"
     res = SecretStore.copy_secrets("src", "dst")
