@@ -39,7 +39,7 @@ def _release(assets=None):
     return GuiReleaseInfo(
         tag="v1.2.0",
         version="1.2.0",
-        html_url="https://example.invalid/releases/v1.2.0",
+        html_url="https://github.com/shitan198u/immich-go-gui/releases/tag/v1.2.0",
         assets=assets or [],
     )
 
@@ -47,7 +47,8 @@ def _release(assets=None):
 def _asset(name, url=None):
     return GuiReleaseAsset(
         name=name,
-        browser_download_url=url or f"https://example.invalid/{name}",
+        browser_download_url=url
+        or f"https://github.com/shitan198u/immich-go-gui/releases/download/v1.2.0/{name}",
     )
 
 
@@ -101,12 +102,39 @@ def test_fetch_linux_checksum_manifest_missing_asset():
 
 def test_fetch_linux_checksum_manifest_parses_response():
     release = _release([_asset("Immich-Go-GUI-1.2.0-linux-SHA256SUMS.txt")])
-    fake = MagicMock()
+    fake = MagicMock(status_code=200, headers={})
     fake.raise_for_status.return_value = None
-    fake.text = f"{'d' * 64} *{APPIMAGE_NAME}\n"
+    fake.iter_content.return_value = [f"{'d' * 64} *{APPIMAGE_NAME}\n".encode("utf-8")]
+    fake.__enter__.return_value = fake
     with patch("core.app_update.requests") as mock_requests:
         mock_requests.get.return_value = fake
         assert fetch_linux_checksum_manifest(release) == {APPIMAGE_NAME: "d" * 64}
+
+
+def test_fetch_linux_checksum_manifest_rejects_oversized_response(monkeypatch):
+    from core import app_update
+
+    monkeypatch.setattr(app_update, "MAX_CHECKSUM_MANIFEST_BYTES", 16)
+    release = _release([_asset("Immich-Go-GUI-1.2.0-linux-SHA256SUMS.txt")])
+    fake = MagicMock(status_code=200, headers={})
+    fake.raise_for_status.return_value = None
+    fake.iter_content.return_value = [b"a" * 64]
+    fake.__enter__.return_value = fake
+    with patch("core.app_update.requests") as mock_requests:
+        mock_requests.get.return_value = fake
+        assert fetch_linux_checksum_manifest(release) == {}
+
+
+def test_delta_update_info_rejects_pipe_injection():
+    from core.appimage_update import _delta_update_info
+
+    bad_release = GuiReleaseInfo(
+        tag="v1.2.0|https://evil.example/payload",
+        version="1.2.0",
+        html_url="https://github.com/shitan198u/immich-go-gui/releases/tag/v1.2.0",
+    )
+    with pytest.raises(ValueError, match="Invalid release tag"):
+        _delta_update_info(bad_release, _asset(APPIMAGE_NAME))
 
 
 # ── verify_sha256_file ─────────────────────────────────────────────────────
@@ -1140,10 +1168,15 @@ def test_download_file_rejects_oversized_content_length(tmp_path):
     dest = tmp_path / "download.part"
     with patch("core.app_update.requests.get") as get:
         response = get.return_value.__enter__.return_value
+        response.status_code = 200
         response.headers = {"content-length": "100"}
         response.iter_content.return_value = iter([b"x" * 10])
 
-        assert not download_file("https://example.invalid/too-big", dest, max_bytes=16)
+        assert not download_file(
+            "https://github.com/shitan198u/immich-go-gui/releases/download/v1.2.0/too-big",
+            dest,
+            max_bytes=16,
+        )
 
     assert not dest.exists()
     response.iter_content.assert_not_called()
@@ -1153,11 +1186,14 @@ def test_download_file_aborts_and_removes_dest_on_stream_overflow(tmp_path):
     dest = tmp_path / "download.part"
     with patch("core.app_update.requests.get") as get:
         response = get.return_value.__enter__.return_value
+        response.status_code = 200
         response.headers = {"content-length": "8"}
         response.iter_content.return_value = iter([b"12345", b"67890", b"more"])
 
         assert not download_file(
-            "https://example.invalid/lying-length", dest, max_bytes=8
+            "https://github.com/shitan198u/immich-go-gui/releases/download/v1.2.0/lying-length",
+            dest,
+            max_bytes=8,
         )
 
     assert not dest.exists()
@@ -1169,11 +1205,12 @@ def test_download_file_handles_empty_or_invalid_content_length(tmp_path, raw_len
     progress = []
     with patch("core.app_update.requests.get") as get:
         response = get.return_value.__enter__.return_value
+        response.status_code = 200
         response.headers = {"content-length": raw_length}
         response.iter_content.return_value = iter([b"ab", b"cd"])
 
         assert download_file(
-            "https://example.invalid/weird-header",
+            "https://github.com/shitan198u/immich-go-gui/releases/download/v1.2.0/weird-header",
             dest,
             progress_cb=progress.append,
             max_bytes=16,
@@ -1193,11 +1230,14 @@ def test_download_file_streams_to_path(tmp_path, headers, expected_progress):
     progress = []
     with patch("core.app_update.requests.get") as get:
         response = get.return_value.__enter__.return_value
+        response.status_code = 200
         response.headers = headers
         response.iter_content.return_value = iter([b"a", b"", b"bcd"])
 
         assert download_file(
-            "https://example.invalid/file", dest, progress_cb=progress.append
+            "https://github.com/shitan198u/immich-go-gui/releases/download/v1.2.0/file",
+            dest,
+            progress_cb=progress.append,
         )
 
     assert dest.read_bytes() == b"abcd"
@@ -1222,11 +1262,12 @@ def test_download_file_stops_on_failure_and_leaves_stream_open(failure):
 
     with io.BytesIO() as dest, patch("core.app_update.requests.get") as get:
         response = get.return_value.__enter__.return_value
+        response.status_code = 200
         response.headers = {"content-length": "11"}
         response.iter_content.return_value = chunks()
 
         assert not download_file(
-            "https://example.invalid/file",
+            "https://github.com/shitan198u/immich-go-gui/releases/download/v1.2.0/file",
             file_obj=dest,
             progress_cb=cancel_after_first_chunk,
             cancel_check=lambda: cancelled,
@@ -1276,11 +1317,48 @@ def test_download_file_does_not_create_dest_on_http_error(tmp_path):
     dest = tmp_path / "download.part"
     with patch("core.app_update.requests.get") as get:
         response = get.return_value.__enter__.return_value
+        response.status_code = 404
         response.raise_for_status.side_effect = ConnectionError("404 Not Found")
 
-        assert not download_file("https://example.invalid/missing", dest)
+        assert not download_file(
+            "https://github.com/shitan198u/immich-go-gui/releases/download/v1.2.0/missing",
+            dest,
+        )
 
     assert not dest.exists()
+
+
+@pytest.mark.skipif(os.name != "posix", reason="POSIX file mode semantics")
+def test_full_download_update_stages_with_0600_then_chmod_0755(tmp_path):
+    target = tmp_path / "installed.AppImage"
+    target.write_bytes(b"old")
+    candidate = b"new-appimage"
+    release = _release([_asset(APPIMAGE_NAME)])
+    seen_modes: list[int] = []
+    real_open = os.open
+
+    def _spy_open(path, flags, mode=0o777, *args, **kwargs):
+        if str(path).endswith(".part"):
+            seen_modes.append(mode)
+        return real_open(path, flags, mode, *args, **kwargs)
+
+    def _download(_url, *, file_obj, **_kwargs):
+        file_obj.write(candidate)
+        return True
+
+    with (
+        patch("core.appimage_update.os.open", side_effect=_spy_open),
+        patch("core.appimage_update.download_file", side_effect=_download),
+        patch(
+            "core.appimage_update.fetch_linux_checksum_manifest",
+            return_value={APPIMAGE_NAME: hashlib.sha256(candidate).hexdigest()},
+        ),
+    ):
+        result = update_appimage(release, environ={"APPIMAGE": str(target)})
+
+    assert result.ok is True
+    assert seen_modes == [0o600]
+    assert stat.S_IMODE(target.stat().st_mode) == 0o755
 
 
 def test_update_appimage_delta_cancel_after_exit_blocks_commit(tmp_path, monkeypatch):

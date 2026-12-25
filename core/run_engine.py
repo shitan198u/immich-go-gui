@@ -73,6 +73,14 @@ def _value_has_url_credentials(value: str) -> bool:
     return bool(parsed.username or parsed.password)
 
 
+def is_secret_env_entry(key: str, value: str) -> bool:
+    """Return True when an env var name or URL value carries credentials."""
+    upper = key.upper()
+    if "KEY" in upper or "TOKEN" in upper or "SECRET" in upper or "PASSWORD" in upper:
+        return True
+    return bool(value) and _value_has_url_credentials(value)
+
+
 def extract_secret_env_values(env: dict[str, str] | None) -> list[str]:
     """Return unique non-empty secret values from *env* for transcript redaction."""
     if not env:
@@ -82,17 +90,9 @@ def extract_secret_env_values(env: dict[str, str] | None) -> list[str]:
     for key, val in env.items():
         if not val:
             continue
-        upper = key.upper()
-        if (
-            "KEY" in upper
-            or "TOKEN" in upper
-            or "SECRET" in upper
-            or "PASSWORD" in upper
-            or _value_has_url_credentials(val)
-        ):
-            if val not in seen:
-                seen.add(val)
-                values.append(val)
+        if is_secret_env_entry(key, val) and val not in seen:
+            seen.add(val)
+            values.append(val)
     return values
 
 

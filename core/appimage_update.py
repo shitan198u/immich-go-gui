@@ -46,6 +46,7 @@ from core.app_update import (
     download_file,
     fetch_linux_checksum_manifest,
     find_appimage_asset,
+    is_valid_release_tag,
     verify_sha256_file,
 )
 from core.appimage_detect import (
@@ -146,6 +147,8 @@ def _delta_update_info(release: GuiReleaseInfo, asset: GuiReleaseAsset) -> str:
     embedded info resolves to. Callers must resolve the asset first and
     skip the delta path entirely when it is absent (fail-closed).
     """
+    if not is_valid_release_tag(release.tag):
+        raise ValueError(f"Invalid release tag for delta update: {release.tag!r}")
     owner, repo = GITHUB_REPO.split("/", 1)
     return f"gh-releases-zsync|{owner}|{repo}|{release.tag}|{asset.name}.zsync"
 
@@ -385,7 +388,7 @@ def _full_download_update(
     for _ in range(10):
         tmp = info_path.parent / f".immich-go-gui-update-{secrets.token_hex(8)}.part"
         try:
-            fd = os.open(tmp, os.O_RDWR | os.O_CREAT | os.O_EXCL, 0o755)
+            fd = os.open(tmp, os.O_RDWR | os.O_CREAT | os.O_EXCL, 0o600)
             break
         except FileExistsError:
             continue

@@ -11,6 +11,8 @@ from collections.abc import Callable
 from datetime import UTC, datetime
 from enum import Enum
 
+from .appimage_detect import restore_appimage_ld_library_path
+from .binary_manager import scrub_sensitive_env
 from .monitor_config import ActivityConfig, ActivityPauseMethod
 
 _log = logging.getLogger(__name__)
@@ -169,6 +171,7 @@ class ActivityMonitor:
 
             result = subprocess.run(
                 ["tasklist", "/FO", "CSV", "/NH"],
+                env=restore_appimage_ld_library_path(scrub_sensitive_env()),
                 capture_output=True,
                 text=True,
                 timeout=5,
@@ -211,6 +214,7 @@ class ActivityMonitor:
                     "--query-gpu=utilization.gpu",
                     "--format=csv,noheader,nounits",
                 ],
+                env=restore_appimage_ld_library_path(scrub_sensitive_env()),
                 capture_output=True,
                 text=True,
                 timeout=5,

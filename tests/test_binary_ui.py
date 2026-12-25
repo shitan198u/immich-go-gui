@@ -140,11 +140,20 @@ def test_binary_manager_get_release_asset_url(monkeypatch):
 
     bm = BinaryManager(os_name="linux", arch="x86_64")
 
+    import json
+
     class MockResponse:
         status_code = 200
+        headers: dict = {}
 
-        def json(self):
-            return {
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+        def iter_content(self, chunk_size=65536):
+            payload = {
                 "assets": [
                     {
                         "name": "immich-go_0.32.0_linux_x86_64.tar.gz",
@@ -152,10 +161,14 @@ def test_binary_manager_get_release_asset_url(monkeypatch):
                     }
                 ]
             }
+            yield json.dumps(payload).encode("utf-8")
 
     monkeypatch.delenv("GITHUB_TOKEN", raising=False)
     monkeypatch.delenv("GH_TOKEN", raising=False)
-    monkeypatch.setattr("requests.get", lambda url, timeout=10: MockResponse())
+    monkeypatch.setattr(
+        "requests.get",
+        lambda url, timeout=10, allow_redirects=False, stream=False: MockResponse(),
+    )
     url = bm.get_release_asset_url("0.32.0")
     assert "immich-go_0.32.0_linux_x86_64.tar.gz" in url
 
@@ -184,11 +197,19 @@ def test_binary_manager_sends_github_token_when_present(monkeypatch):
 
     class MockResponse:
         status_code = 200
+        headers: dict = {}
 
-        def json(self):
-            return {"assets": []}
+        def __enter__(self):
+            return self
 
-    def _fake_get(_url, timeout=10, headers=None):
+        def __exit__(self, *args):
+            return False
+
+        def iter_content(self, chunk_size=65536):
+            yield b'{"assets": []}'
+
+    def _fake_get(_url, timeout=10, headers=None, allow_redirects=False, stream=False):
+        assert allow_redirects is False
         seen_headers.append(headers)
         return MockResponse()
 
@@ -197,6 +218,58 @@ def test_binary_manager_sends_github_token_when_present(monkeypatch):
     bm = BinaryManager(os_name="linux", arch="x86_64")
     bm._fetch_release_json("0.32.0")
     assert seen_headers and seen_headers[0]["Authorization"] == "Bearer ghp_test_token"
+
+
+def test_binary_manager_strips_auth_header_on_cross_host_redirect(monkeypatch):
+    from core.binary_manager import GITHUB_DOWNLOAD_HOSTS, github_safe_get
+
+    seen: list[tuple[str, dict | None]] = []
+
+    class _Redirect:
+        status_code = 302
+        headers = {"Location": "https://objects.githubusercontent.com/asset"}
+
+        def close(self):
+            pass
+
+    class _Final:
+        status_code = 200
+        headers = {}
+
+    def _fake_get(url, timeout=15, headers=None, allow_redirects=False, stream=False):
+        assert allow_redirects is False
+        seen.append((url, headers))
+        return _Redirect() if len(seen) == 1 else _Final()
+
+    res = github_safe_get(
+        "https://github.com/simulot/immich-go/releases/download/v0.32.0/a",
+        allowed_hosts=GITHUB_DOWNLOAD_HOSTS,
+        http_get=_fake_get,
+        headers={
+            "Authorization": "Bearer secret",
+            "Accept": "application/octet-stream",
+        },
+    )
+    assert res.status_code == 200
+    assert seen[0][1] is not None and "Authorization" in seen[0][1]
+    assert seen[1][1] is not None and "Authorization" not in seen[1][1]
+
+
+def test_binary_manager_chmod_no_follow_rejects_symlink(tmp_path):
+    import os
+
+    from core.binary_manager import _chmod_no_follow
+
+    if os.name != "posix":
+        pytest.skip("POSIX symlink test")
+    target = tmp_path / "real"
+    target.write_text("x", encoding="utf-8")
+    target.chmod(0o644)
+    link = tmp_path / "link"
+    link.symlink_to(target)
+    with pytest.raises(OSError):
+        _chmod_no_follow(str(link), 0o755)
+    assert (target.stat().st_mode & 0o777) == 0o644
 
 
 def test_binary_manager_verify_extracted_binary(tmp_path):
@@ -213,9 +286,11 @@ def test_binary_manager_download_and_install_cancellation(tmp_path):
 
     bm = BinaryManager(base_dir=str(tmp_path))
 
-    # Mock get_release_asset_url to return a dummy URL
+    # Mock get_release_asset_url to return a valid GitHub URL
     with patch.object(
-        bm, "get_release_asset_url", return_value="https://example.com/immich-go.tar.gz"
+        bm,
+        "get_release_asset_url",
+        return_value="https://github.com/simulot/immich-go/releases/download/v0.32.0/immich-go.tar.gz",
     ):
         # Mock requests.get to return a streaming dummy response
         mock_res = MagicMock()
@@ -255,7 +330,9 @@ def test_binary_manager_checksum_verification_pass(tmp_path):
 
     archive_bytes = _make_tar_gz_archive()
     archive_name = "immich-go_0.32.0_linux_x86_64.tar.gz"
-    url = f"https://example.com/{archive_name}"
+    url = (
+        f"https://github.com/simulot/immich-go/releases/download/v0.32.0/{archive_name}"
+    )
     checksums = {archive_name: calculate_sha256(archive_bytes)}
 
     bm = BinaryManager(base_dir=str(tmp_path), os_name="linux", arch="x86_64")
@@ -281,7 +358,9 @@ def test_binary_manager_checksum_verification_fail(tmp_path):
 
     archive_bytes = _make_tar_gz_archive()
     archive_name = "immich-go_0.32.0_linux_x86_64.tar.gz"
-    url = f"https://example.com/{archive_name}"
+    url = (
+        f"https://github.com/simulot/immich-go/releases/download/v0.32.0/{archive_name}"
+    )
     checksums = {
         archive_name: "0000000000000000000000000000000000000000000000000000000000000000"
     }
@@ -308,7 +387,9 @@ def test_binary_manager_checksum_missing_checksums_txt(tmp_path):
 
     archive_bytes = _make_tar_gz_archive()
     archive_name = "immich-go_0.32.0_linux_x86_64.tar.gz"
-    url = f"https://example.com/{archive_name}"
+    url = (
+        f"https://github.com/simulot/immich-go/releases/download/v0.32.0/{archive_name}"
+    )
 
     bm = BinaryManager(base_dir=str(tmp_path), os_name="linux", arch="x86_64")
 
@@ -333,7 +414,9 @@ def test_binary_manager_checksum_tampered_archive(tmp_path):
     good_bytes = _make_tar_gz_archive(b"good binary")
     tampered_bytes = _make_tar_gz_archive(b"tampered binary")
     archive_name = "immich-go_0.32.0_linux_x86_64.tar.gz"
-    url = f"https://example.com/{archive_name}"
+    url = (
+        f"https://github.com/simulot/immich-go/releases/download/v0.32.0/{archive_name}"
+    )
     checksums = {archive_name: calculate_sha256(good_bytes)}
 
     bm = BinaryManager(base_dir=str(tmp_path), os_name="linux", arch="x86_64")
@@ -565,7 +648,9 @@ def test_download_and_install_rejects_wrong_version(tmp_path):
 
     archive_bytes = _make_tar_gz_archive()
     archive_name = "immich-go_0.32.0_linux_x86_64.tar.gz"
-    url = f"https://example.com/{archive_name}"
+    url = (
+        f"https://github.com/simulot/immich-go/releases/download/v0.32.0/{archive_name}"
+    )
     checksums = {archive_name: calculate_sha256(archive_bytes)}
 
     bm = BinaryManager(base_dir=str(tmp_path), os_name="linux", arch="x86_64")
@@ -594,7 +679,9 @@ def test_download_and_install_ignores_planted_download_tmp_symlink(tmp_path):
 
     archive_bytes = _make_tar_gz_archive()
     archive_name = "immich-go_0.32.0_linux_x86_64.tar.gz"
-    url = f"https://example.com/{archive_name}"
+    url = (
+        f"https://github.com/simulot/immich-go/releases/download/v0.32.0/{archive_name}"
+    )
     checksums = {archive_name: calculate_sha256(archive_bytes)}
 
     bm = BinaryManager(base_dir=str(tmp_path), os_name="linux", arch="x86_64")
@@ -638,7 +725,9 @@ def test_download_and_install_rejects_oversized_archive(tmp_path, monkeypatch):
 
     with (
         patch.object(
-            bm, "get_release_asset_url", return_value="https://example.com/a.tar.gz"
+            bm,
+            "get_release_asset_url",
+            return_value="https://github.com/simulot/immich-go/releases/download/v0.32.0/a.tar.gz",
         ),
         patch("requests.get", return_value=mock_res),
     ):
@@ -730,7 +819,9 @@ def test_download_and_install_streaming_chunk_and_extract_caps(tmp_path, monkeyp
 
     archive_bytes = _make_tar_gz_archive(b"#!/bin/sh\necho 0.32.0\n" + b"#" * 64)
     archive_name = "immich-go_0.32.0_linux_x86_64.tar.gz"
-    url = f"https://example.com/{archive_name}"
+    url = (
+        f"https://github.com/simulot/immich-go/releases/download/v0.32.0/{archive_name}"
+    )
     checksums = {archive_name: calculate_sha256(archive_bytes)}
 
     bm = BinaryManager(base_dir=str(tmp_path), os_name="linux", arch="x86_64")

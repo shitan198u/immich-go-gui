@@ -43,25 +43,39 @@ def _profile_history_lock(profile_name: str | None = None) -> Iterator[None]:
     """Serialize per-profile history read-modify-write across threads and processes."""
     lock_path = ensure_profile_runs_dir(profile_name) / ".history.lock"
     thread_lock = _thread_lock_for_path(lock_path)
-    with thread_lock, lock_path.open("a+b") as fh:
-        if sys.platform.startswith("win"):
-            import msvcrt
+    open_flags = (
+        os.O_RDWR
+        | os.O_CREAT
+        | getattr(os, "O_NOFOLLOW", 0)
+        | getattr(os, "O_BINARY", 0)
+    )
+    with thread_lock:
+        fd = os.open(lock_path, open_flags, 0o600)
+        try:
+            fh = os.fdopen(fd, "a+b")
+            fd = -1
+        except BaseException:
+            os.close(fd)
+            raise
+        with fh:
+            if sys.platform.startswith("win"):
+                import msvcrt
 
-            fh.seek(0)
-            msvcrt.locking(fh.fileno(), msvcrt.LK_LOCK, 1)
-            try:
-                yield
-            finally:
                 fh.seek(0)
-                msvcrt.locking(fh.fileno(), msvcrt.LK_UNLCK, 1)
-        else:
-            import fcntl
+                msvcrt.locking(fh.fileno(), msvcrt.LK_LOCK, 1)
+                try:
+                    yield
+                finally:
+                    fh.seek(0)
+                    msvcrt.locking(fh.fileno(), msvcrt.LK_UNLCK, 1)
+            else:
+                import fcntl
 
-            fcntl.flock(fh.fileno(), fcntl.LOCK_EX)
-            try:
-                yield
-            finally:
-                fcntl.flock(fh.fileno(), fcntl.LOCK_UN)
+                fcntl.flock(fh.fileno(), fcntl.LOCK_EX)
+                try:
+                    yield
+                finally:
+                    fcntl.flock(fh.fileno(), fcntl.LOCK_UN)
 
 
 def profile_runs_dir(profile_name: str | None = None) -> Path:
@@ -226,6 +240,14 @@ def save_run_log(
     text = content.rstrip("\r\n") + ("\n" if content else "")
     _atomic_write_text(log_path, text, mode=0o600)
     return log_path
+
+
+def is_inside_profile_runs_dir(path: Path, profile_name: str | None = None) -> bool:
+    """True when *path* resolves inside the profile's runs directory.
+
+    Pure path check: never creates the directory.
+    """
+    return _is_inside_profile_runs_dir(path, profile_name)
 
 
 def _is_inside_profile_runs_dir(path: Path, profile_name: str | None = None) -> bool:

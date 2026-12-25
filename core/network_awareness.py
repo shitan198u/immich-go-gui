@@ -11,6 +11,8 @@ import sys
 from enum import Enum
 from urllib.parse import urlsplit
 
+from .appimage_detect import restore_appimage_ld_library_path
+from .binary_manager import scrub_sensitive_env
 from .monitor_config import NetworkPolicy
 
 _log = logging.getLogger(__name__)
@@ -137,6 +139,7 @@ def _get_ssid_macos() -> str | None:
         try:
             result = subprocess.run(
                 [airport_bin, "-I"],
+                env=restore_appimage_ld_library_path(scrub_sensitive_env()),
                 capture_output=True,
                 text=True,
                 timeout=5,
@@ -154,6 +157,7 @@ def _get_ssid_macos() -> str | None:
     try:
         result = subprocess.run(
             ["networksetup", "-getairportnetwork", "en0"],
+            env=restore_appimage_ld_library_path(scrub_sensitive_env()),
             capture_output=True,
             text=True,
             timeout=5,
@@ -169,6 +173,7 @@ def _get_ssid_macos() -> str | None:
     try:
         result = subprocess.run(
             ["ipconfig", "getsummary", "en0"],
+            env=restore_appimage_ld_library_path(scrub_sensitive_env()),
             capture_output=True,
             text=True,
             timeout=5,
@@ -191,6 +196,7 @@ def _get_ssid_windows() -> str | None:
     try:
         result = subprocess.run(
             ["netsh", "wlan", "show", "interfaces"],
+            env=restore_appimage_ld_library_path(scrub_sensitive_env()),
             capture_output=True,
             text=True,
             timeout=10,
@@ -214,6 +220,7 @@ def _get_ssid_linux() -> str | None:
     try:
         result = subprocess.run(
             ["nmcli", "-t", "-f", "ACTIVE,SSID", "dev", "wifi"],
+            env=restore_appimage_ld_library_path(scrub_sensitive_env()),
             capture_output=True,
             text=True,
             timeout=5,
@@ -229,6 +236,7 @@ def _get_ssid_linux() -> str | None:
     try:
         result = subprocess.run(
             ["iwconfig"],
+            env=restore_appimage_ld_library_path(scrub_sensitive_env()),
             capture_output=True,
             text=True,
             timeout=5,

@@ -1398,3 +1398,30 @@ def test_force_close_cancels_active_appimage_update(gui, monkeypatch) -> None:
     finally:
         gui._force_close = orig_force
         gui._is_closing = orig_closing
+
+
+def test_runs_page_blocks_opening_log_outside_profile_runs_dir(
+    gui, tmp_path, monkeypatch
+) -> None:
+    from PySide6.QtGui import QDesktopServices
+
+    outside = tmp_path / "outside.log"
+    outside.write_text("not in runs dir", encoding="utf-8")
+    rec = RunRecord(
+        run_id="escape_1",
+        profile_name=gui.app_config.profile_name,
+        tab_key="upload-folder",
+        dry_run=True,
+        status=RunStatus.SUCCEEDED,
+        display_command="immich-go upload",
+        started_at="2026-01-01T12:00:00+00:00",
+        finished_at="2026-01-01T12:00:01+00:00",
+        log_path=str(outside),
+    )
+    opened: list[object] = []
+    monkeypatch.setattr(QDesktopServices, "openUrl", lambda url: opened.append(url))
+
+    gui.runs_page.show_record(rec)
+    assert gui.runs_page.btn_open_log.isEnabled() is False
+    gui.runs_page._on_open_log()
+    assert opened == []

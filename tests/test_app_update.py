@@ -78,26 +78,28 @@ def test_is_update_available_dev_build_never_reports_update():
 
 @patch("core.app_update.requests.get")
 def test_get_latest_gui_release_parses_release_please_tag(mock_get):
-    mock_get.return_value = MagicMock(
-        status_code=200,
-        json=lambda: {
-            "tag_name": "immich-go-gui-v1.2.0",
-            "html_url": "https://github.com/shitan198u/immich-go-gui/releases/tag/immich-go-gui-v1.2.0",
-            "assets": [
-                {
-                    "name": "Immich-Go-GUI-1.2.0-x86_64.AppImage",
-                    "browser_download_url": "https://example.invalid/Immich-Go-GUI-1.2.0-x86_64.AppImage",
-                    "size": 12345,
-                },
-                {
-                    "name": "Immich-Go-GUI-1.2.0-linux-SHA256SUMS.txt",
-                    "browser_download_url": "https://example.invalid/Immich-Go-GUI-1.2.0-linux-SHA256SUMS.txt",
-                    "size": 512,
-                },
-            ],
-        },
-    )
-    mock_get.return_value.raise_for_status = MagicMock()
+    import json
+
+    payload = {
+        "tag_name": "immich-go-gui-v1.2.0",
+        "html_url": "https://github.com/shitan198u/immich-go-gui/releases/tag/immich-go-gui-v1.2.0",
+        "assets": [
+            {
+                "name": "Immich-Go-GUI-1.2.0-x86_64.AppImage",
+                "browser_download_url": "https://github.com/shitan198u/immich-go-gui/releases/download/immich-go-gui-v1.2.0/Immich-Go-GUI-1.2.0-x86_64.AppImage",
+                "size": 12345,
+            },
+            {
+                "name": "Immich-Go-GUI-1.2.0-linux-SHA256SUMS.txt",
+                "browser_download_url": "https://objects.githubusercontent.com/Immich-Go-GUI-1.2.0-linux-SHA256SUMS.txt",
+                "size": 512,
+            },
+        ],
+    }
+    resp = MagicMock(status_code=200, headers={})
+    resp.iter_content.return_value = [json.dumps(payload).encode("utf-8")]
+    resp.raise_for_status = MagicMock()
+    mock_get.return_value.__enter__.return_value = resp
 
     release = get_latest_gui_release()
     assert release is not None
@@ -260,7 +262,7 @@ def test_check_for_application_updates_opens_download_page(qapp, monkeypatch):
         "gui.mixins.app_update._gui_version",
         lambda: "1.1.0",
     )
-    release_url = "https://example.com/release"
+    release_url = "https://github.com/shitan198u/immich-go-gui/releases/tag/v1.2.0"
     monkeypatch.setattr(
         "gui.mixins.app_update.get_latest_gui_release",
         lambda: GuiReleaseInfo(
@@ -285,6 +287,38 @@ def test_check_for_application_updates_opens_download_page(qapp, monkeypatch):
     host.check_for_application_updates()
     _drain_update_check()
     open_mock.assert_called_once_with(release_url)
+
+
+def test_check_for_application_updates_refuses_untrusted_download_page(
+    qapp, monkeypatch
+):
+    host = _UpdateHost()
+    monkeypatch.setattr("gui.mixins.app_update._gui_version", lambda: "1.1.0")
+    monkeypatch.setattr(
+        "gui.mixins.app_update.get_latest_gui_release",
+        lambda: GuiReleaseInfo(
+            tag="v1.2.0",
+            version="1.2.0",
+            html_url="https://github.com.evil.example/releases/tag/v1.2.0",
+        ),
+    )
+    open_mock = MagicMock()
+    monkeypatch.setattr("gui.mixins.app_update.webbrowser.open", open_mock)
+
+    msgbox_mock = MagicMock()
+    msgbox_mock.ButtonRole = QMessageBox.ButtonRole
+    msgbox_mock.StandardButton = QMessageBox.StandardButton
+    msg = MagicMock()
+    open_btn = MagicMock()
+    msg.addButton.return_value = open_btn
+    msg.clickedButton.return_value = open_btn
+    msgbox_mock.return_value = msg
+    monkeypatch.setattr("gui.mixins.app_update.QMessageBox", msgbox_mock)
+
+    host.check_for_application_updates()
+    _drain_update_check()
+    open_mock.assert_not_called()
+    msgbox_mock.warning.assert_called_once()
 
 
 def test_check_for_application_updates_offers_appimage_update(
@@ -537,8 +571,10 @@ def test_launch_pending_restart_restores_ld_library_path(qapp, monkeypatch):
 
 @patch("core.app_update.requests.get")
 def test_get_latest_gui_release_retains_usable_assets_from_mixed_metadata(mock_get):
-    url = "https://example.invalid/download"
-    mock_get.return_value.json.return_value = {
+    import json
+
+    url = "https://github.com/shitan198u/immich-go-gui/releases/download/v1.2.0/app.AppImage"
+    payload = {
         "tag_name": "v1.2.0",
         "assets": [
             None,
@@ -550,8 +586,20 @@ def test_get_latest_gui_release_retains_usable_assets_from_mixed_metadata(mock_g
                 "size": "42",
             },
             {"name": "checksums.txt", "browser_download_url": url, "size": "unknown"},
+            {
+                "name": "evil-host.AppImage",
+                "browser_download_url": "https://github.com.evil.example/evil.AppImage",
+            },
+            {
+                "name": "http-downgrade.AppImage",
+                "browser_download_url": "http://github.com/shitan198u/immich-go-gui/releases/download/v1.2.0/a",
+            },
         ],
     }
+    resp = MagicMock(status_code=200, headers={})
+    resp.iter_content.return_value = [json.dumps(payload).encode("utf-8")]
+    resp.raise_for_status = MagicMock()
+    mock_get.return_value.__enter__.return_value = resp
 
     release = get_latest_gui_release()
 
@@ -589,3 +637,107 @@ def test_successful_appimage_update_restarts_only_with_consent(
         host._relaunch_and_quit.assert_called_once_with(command)
     else:
         host._relaunch_and_quit.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    ("url", "expected"),
+    [
+        ("https://github.com/shitan198u/immich-go-gui/releases/tag/v1.0.0", True),
+        ("https://objects.githubusercontent.com/abc/def", True),
+        ("https://release-assets.githubusercontent.com/abc/def", True),
+        ("http://github.com/shitan198u/immich-go-gui", False),
+        ("https://github.com.evil.example/a", False),
+        ("https://evilgithub.com/a", False),
+        ("https://github.com./a", False),
+        ("https://user@github.com/a", False),
+        ("https://github.com:8443/a", False),
+        ("https://api.github.com/repos/a/b", False),
+    ],
+)
+def test_is_allowed_github_url_strict_allowlist(url, expected):
+    from core.binary_manager import GITHUB_DOWNLOAD_HOSTS, is_allowed_github_url
+
+    assert is_allowed_github_url(url, allowed_hosts=GITHUB_DOWNLOAD_HOSTS) is expected
+
+
+@pytest.mark.parametrize(
+    ("tag", "expected"),
+    [
+        ("v1.2.3", True),
+        ("immich-go-gui-v1.2.3-rc.1+build.4", True),
+        ("", False),
+        ("v1.2.3|evil", False),
+        ("v1..2.3", False),
+        ("v1.2.3\n", False),
+        ("v1.2.3 extra", False),
+        ("../v1.2.3", False),
+    ],
+)
+def test_is_valid_release_tag(tag, expected):
+    from core.app_update import is_valid_release_tag
+
+    assert is_valid_release_tag(tag) is expected
+
+
+@patch("core.app_update.requests.get")
+def test_get_latest_gui_release_rejects_injected_tag_and_untrusted_html_url(mock_get):
+    import json
+
+    for payload in (
+        {"tag_name": "v1.2.0|injected", "html_url": "https://github.com/a/b"},
+        {"tag_name": "v1.2.0", "html_url": "https://evil.example/releases/v1.2.0"},
+        {"tag_name": "v1.2.0", "html_url": "http://github.com/a/b"},
+    ):
+        resp = MagicMock(status_code=200, headers={})
+        resp.iter_content.return_value = [json.dumps(payload).encode("utf-8")]
+        resp.raise_for_status = MagicMock()
+        mock_get.return_value.__enter__.return_value = resp
+        assert get_latest_gui_release() is None
+
+
+def test_get_latest_gui_release_rejects_oversized_api_response(monkeypatch):
+    from core import app_update
+
+    monkeypatch.setattr(app_update, "MAX_GITHUB_API_BYTES", 32)
+    resp = MagicMock(status_code=200, headers={})
+    resp.iter_content.return_value = [b'{"tag_name":"v1.2.0","pad":"' + b"x" * 64]
+    resp.raise_for_status = MagicMock()
+    with patch("core.app_update.requests.get") as mock_get:
+        mock_get.return_value.__enter__.return_value = resp
+        assert get_latest_gui_release() is None
+
+
+def test_download_file_rejects_redirect_downgrade_and_allows_github_cdn(tmp_path):
+    from core.app_update import download_file
+
+    dest = tmp_path / "dl.part"
+    redir_http = MagicMock(
+        status_code=302,
+        headers={"Location": "http://objects.githubusercontent.com/file"},
+    )
+    with patch("core.app_update.requests.get", return_value=redir_http) as mock_get:
+        assert not download_file(
+            "https://github.com/shitan198u/immich-go-gui/releases/download/v1.0.0/a",
+            dest,
+        )
+        assert mock_get.call_args.kwargs["allow_redirects"] is False
+    assert not dest.exists()
+
+    redir_ok = MagicMock(
+        status_code=302,
+        headers={"Location": "https://objects.githubusercontent.com/file"},
+    )
+    final_ok = MagicMock(status_code=200, headers={"content-length": "3"})
+    final_ok.iter_content.return_value = [b"abc"]
+    final_ok.__enter__.return_value = final_ok
+    with patch(
+        "core.app_update.requests.get", side_effect=[redir_ok, final_ok]
+    ) as mock_get:
+        assert download_file(
+            "https://github.com/shitan198u/immich-go-gui/releases/download/v1.0.0/a",
+            dest,
+        )
+        assert mock_get.call_count == 2
+        assert mock_get.call_args_list[0].kwargs["allow_redirects"] is False
+        assert mock_get.call_args_list[1].kwargs["allow_redirects"] is False
+    assert dest.read_bytes() == b"abc"

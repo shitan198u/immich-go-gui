@@ -307,3 +307,26 @@ def test_read_appimage_update_info_rejects_oversized_elf_ranges(tmp_path, field)
     path.write_bytes(bytes(data))
 
     assert read_appimage_update_info(path) is None
+
+
+def test_read_appimage_update_info_enforces_in_bounds_section_caps(tmp_path):
+    """Oversized in-bounds strtab (>1 MiB) and .upd_info (>64 KiB) return None."""
+    from core import appimage_detect
+
+    path = _make_minimal_appimage(
+        tmp_path / "capped.AppImage",
+        "zsync|https://github.com/a/b/releases/download/v1/app.AppImage.zsync",
+    )
+    assert read_appimage_update_info(path) is not None
+
+    orig_strtab = appimage_detect._MAX_STRTAB_BYTES
+    orig_upd = appimage_detect._MAX_UPD_INFO_BYTES
+    try:
+        appimage_detect._MAX_STRTAB_BYTES = 4
+        assert read_appimage_update_info(path) is None
+        appimage_detect._MAX_STRTAB_BYTES = orig_strtab
+        appimage_detect._MAX_UPD_INFO_BYTES = 4
+        assert read_appimage_update_info(path) is None
+    finally:
+        appimage_detect._MAX_STRTAB_BYTES = orig_strtab
+        appimage_detect._MAX_UPD_INFO_BYTES = orig_upd

@@ -19,6 +19,7 @@ from PySide6.QtWidgets import (
 
 from core import SERVER_REQUIRED_TABS
 from core.network import check_preflight_server_connection
+from core.run_engine import is_secret_env_entry
 from gui.widgets import make_banner
 from theme import load_themed_icon
 
@@ -188,10 +189,8 @@ class ConfirmDialogMixin:
             d_lay.addWidget(lbl_env)
 
             env_lines = []
-            secret_env_keys = {"API_KEY", "FROM_API_KEY", "ADMIN_API_KEY"}
             for k, v in sorted(immich_env.items()):
-                is_secret = any(s in k for s in secret_env_keys)
-                display_v = "********" if is_secret else v
+                display_v = "********" if is_secret_env_entry(k, v) else v
                 env_lines.append(f"{k}={display_v}")
 
             env_block = QPlainTextEdit()

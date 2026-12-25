@@ -7,7 +7,8 @@ import subprocess
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from .binary_manager import TESTED_IMMICH_GO_VERSION
+from .appimage_detect import restore_appimage_ld_library_path
+from .binary_manager import TESTED_IMMICH_GO_VERSION, scrub_sensitive_env
 from .cli_help import (
     help_name_for_tab,
     load_help_fixture,
@@ -109,7 +110,12 @@ def collect_bool_defaults_from_binary(binary_path: Path) -> dict[str, dict[str, 
         cmd = [str(binary_path)] + args + ["--help"]
         try:
             res = subprocess.run(
-                cmd, capture_output=True, text=True, timeout=5, check=False
+                cmd,
+                env=restore_appimage_ld_library_path(scrub_sensitive_env()),
+                capture_output=True,
+                text=True,
+                timeout=5,
+                check=False,
             )
             text = res.stdout if res.stdout else res.stderr
             result[tab_key] = parse_help_bool_defaults(text)
@@ -141,7 +147,12 @@ def check_binary_help(
         cmd = [str(binary_path)] + args + ["--help"]
         try:
             res = subprocess.run(
-                cmd, capture_output=True, text=True, timeout=5, check=False
+                cmd,
+                env=restore_appimage_ld_library_path(scrub_sensitive_env()),
+                capture_output=True,
+                text=True,
+                timeout=5,
+                check=False,
             )
             text = res.stdout if res.stdout else res.stderr
             binary_flags = parse_help_flags(text)

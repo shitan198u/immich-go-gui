@@ -1199,3 +1199,22 @@ def test_history_delete_clear_prune_ignore_poisoned_profile_name(
     # Invalid profile names and null-byte paths return False instead of raising.
     assert _is_inside_profile_runs_dir(victim_log, "../escape") is False
     assert _is_inside_profile_runs_dir(Path("/tmp/a\x00b"), "default") is False
+
+
+def test_profile_history_lock_rejects_symlink(tmp_path: Path, monkeypatch) -> None:
+    import os
+
+    from core.run_history import _profile_history_lock, ensure_profile_runs_dir
+
+    if os.name != "posix":
+        pytest.skip("POSIX O_NOFOLLOW test")
+    monkeypatch.setenv("IMMICH_GO_GUI_CONFIG", str(tmp_path / "config.toml"))
+    runs_dir = ensure_profile_runs_dir("default")
+    victim = tmp_path / "victim.txt"
+    victim.write_text("keep", encoding="utf-8")
+    (runs_dir / ".history.lock").symlink_to(victim)
+
+    with pytest.raises(OSError):
+        with _profile_history_lock("default"):
+            pass
+    assert victim.read_text(encoding="utf-8") == "keep"

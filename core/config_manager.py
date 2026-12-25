@@ -364,6 +364,11 @@ def _quarantine_corrupt_file(path: Path) -> None:
     corrupt_path = path.with_suffix(path.suffix + f".corrupt-{stamp}")
     try:
         path.rename(corrupt_path)
+        if path.name == "secrets.toml" and os.name == "posix":
+            try:
+                os.chmod(corrupt_path, 0o600)
+            except OSError:
+                pass
     except OSError:
         pass
 
@@ -549,7 +554,7 @@ def load_secrets(path: Path | None = None) -> dict:
         content = path.read_text(encoding="utf-8")
         return tomllib.loads(content)
     except Exception as exc:
-        _log.warning("Failed to parse secrets %s: %s", path, exc)
+        _log.warning("Failed to parse secrets %s: %s", path, type(exc).__name__)
         _quarantine_corrupt_file(path)
         return {}
 

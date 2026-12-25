@@ -219,6 +219,36 @@ def count_pending_files(
     return count
 
 
+def _open_upload_log(log_dir: str, safe_folder_key: str) -> tuple[str, Any]:
+    """Exclusively create a private (0o600) upload log without following symlinks."""
+    if not os.path.exists(log_dir):
+        os.makedirs(log_dir, exist_ok=True)
+        if os.name == "posix":
+            try:
+                os.chmod(log_dir, 0o700)
+            except OSError:
+                pass
+    stamp = datetime.now(UTC).strftime("%Y-%m-%d-%H%M%S")
+    flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0)
+    for suffix in ("", *tuple(f"-{i}" for i in range(1, 100))):
+        candidate = os.path.join(
+            log_dir, f"upload-{stamp}-{safe_folder_key}{suffix}.log"
+        )
+        try:
+            fd = os.open(candidate, flags, 0o600)
+        except FileExistsError:
+            continue
+        try:
+            return candidate, os.fdopen(fd, "w", encoding="utf-8")
+        except BaseException:
+            try:
+                os.close(fd)
+            except OSError:
+                pass
+            raise
+    raise FileExistsError("Could not allocate unique upload log filename")
+
+
 def run_folder_upload(
     folder: str,
     config: MonitorConfig,
@@ -259,21 +289,36 @@ def run_folder_upload(
     )
     state.set_current_folder(folder_key)
 
-    log_file = os.path.join(
-        log_dir,
-        f"upload-{datetime.now(UTC).strftime('%Y-%m-%d-%H%M%S')}-{safe_folder_key}.log",
-    )
-
-    result = UploadResult(folder=folder, success=False, log_file=log_file)
+    log_file = ""
     log_handle = None
     try:
-        os.makedirs(os.path.dirname(log_file), exist_ok=True)
-        log_handle = open(log_file, "w", encoding="utf-8")  # noqa: SIM115
+        log_file, log_handle = _open_upload_log(log_dir, safe_folder_key)
         log_handle.write(f"Folder: {folder}\n")
         log_handle.write(f"Since: {since_utc.isoformat()}\n\n")
         log_handle.flush()
     except OSError:
-        log_handle = None
+        if log_handle is not None:
+            try:
+                log_handle.close()
+            except OSError:
+                pass
+            log_handle = None
+        log_file = ""
+
+    result = UploadResult(folder=folder, success=False, log_file=log_file)
+
+    secret_candidates: list[str] = [api_key]
+    secrets = sorted(
+        {s for s in secret_candidates if s and len(s) > 3},
+        key=len,
+        reverse=True,
+    )
+
+    def _mask_text(text: str) -> str:
+        masked = text
+        for sec in secrets:
+            masked = masked.replace(sec, "********")
+        return masked
 
     if on_log:
         on_log(folder_key, f"Starting upload: {folder}")
@@ -304,18 +349,12 @@ def run_folder_upload(
         # restore pre-AppImage LD_LIBRARY_PATH when running inside an AppImage.
         env = restore_appimage_ld_library_path(scrub_sensitive_env(plan.env))
 
-        secret_candidates = [api_key] + extract_secret_env_values(plan.env)
+        secret_candidates.extend(extract_secret_env_values(plan.env))
         secrets = sorted(
             {s for s in secret_candidates if s and len(s) > 3},
             key=len,
             reverse=True,
         )
-
-        def _mask_text(text: str) -> str:
-            masked = text
-            for sec in secrets:
-                masked = masked.replace(sec, "********")
-            return masked
 
         with subprocess.Popen(
             [binary] + args,
@@ -445,9 +484,9 @@ def run_folder_upload(
             on_log(folder_key, f"[error] {result.message}")
     except Exception as exc:
         result.success = False
-        result.message = str(exc)
+        result.message = _mask_text(str(exc))
         if on_log:
-            on_log(folder_key, f"[error] {exc}")
+            on_log(folder_key, f"[error] {result.message}")
 
     if log_handle is not None:
         try:
@@ -526,13 +565,22 @@ def _build_upload_plan(
         CommandPlan with .argv, .env, .errors, .warnings
     """
     from .command_builder import build_plan_from_state
+    from .network import normalize_server_url
+    from .validation import validate_server_url
+
+    normalized_url = normalize_server_url(server_url)
+    url_ok, url_err = validate_server_url(normalized_url)
+    if not url_ok:
+        msg = url_err or "Invalid server URL"
+        _log.warning("Invalid monitor server URL: %s", msg)
+        raise ValueError(msg)
 
     date_range = (
         f"{since_utc.strftime('%Y-%m-%d')},{datetime.now(UTC).strftime('%Y-%m-%d')}"
     )
 
     config_state = {
-        "server": server_url,
+        "server": normalized_url,
         "api_key": api_key,
         "skip-ssl": skip_ssl,
         "client_timeout_minutes": client_timeout_minutes,
@@ -668,10 +716,10 @@ def _tally_report_line(line: str, result: UploadResult) -> None:
         if m:
             result.files_uploaded = int(m.group(1))
         # Asset Tracking Report lifecycle lines (count then size in parens).
-        m = re.search(r"uploaded successfully\s*:?\s*(\d+)", line)
+        m = re.search(r"uploaded successfully(?:\s*:\s*|\s+)(\d+)", line)
         if m:
             result.files_uploaded = int(m.group(1))
-        m = re.search(r"server has duplicate\s*:?\s*(\d+)", line)
+        m = re.search(r"server has duplicate(?:\s*:\s*|\s+)(\d+)", line)
         if m:
             result.files_skipped = int(m.group(1))
         # Regular per-file progress like "Uploading file=..." is ignored;
