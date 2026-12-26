@@ -70,21 +70,47 @@ def test_monitor_settings_signals_trigger_debounced_save(gui, monkeypatch):
         gui._flush_monitor_save()
         assert saved == [True]
 
-    _trigger_and_flush(lambda: gui.concurrency_spin.setValue(6))
-    _trigger_and_flush(lambda: gui.days_back_spin.setValue(14))
-    _trigger_and_flush(lambda: gui.debounce_spin.setValue(45))
-    _trigger_and_flush(lambda: gui.network_policy_combo.setCurrentIndex(1))
-    _trigger_and_flush(lambda: gui.ssid_input.setText("HomeWiFi"))
+    def _next_spin(spin):
+        return spin.value() + 1 if spin.value() < spin.maximum() else spin.value() - 1
+
+    _trigger_and_flush(
+        lambda: gui.concurrency_spin.setValue(_next_spin(gui.concurrency_spin))
+    )
+    _trigger_and_flush(
+        lambda: gui.days_back_spin.setValue(_next_spin(gui.days_back_spin))
+    )
+    _trigger_and_flush(
+        lambda: gui.debounce_spin.setValue(_next_spin(gui.debounce_spin))
+    )
+    _trigger_and_flush(
+        lambda: gui.network_policy_combo.setCurrentIndex(
+            (gui.network_policy_combo.currentIndex() + 1)
+            % gui.network_policy_combo.count()
+        )
+    )
+    _trigger_and_flush(
+        lambda: gui.ssid_input.setText(
+            "OfficeWiFi" if gui.ssid_input.text() == "HomeWiFi" else "HomeWiFi"
+        )
+    )
     _trigger_and_flush(
         lambda: gui.start_minimized_check.setChecked(
             not gui.start_minimized_check.isChecked()
         )
     )
-    _trigger_and_flush(lambda: gui.schedule_group.set_values({"weekly_hour": 5}))
+    next_hour = (gui.schedule_group.get_values()["weekly_hour"] + 1) % 24
+    _trigger_and_flush(
+        lambda: gui.schedule_group.set_values({"weekly_hour": next_hour})
+    )
 
     # Applying config to widgets must keep signals blocked and NOT schedule a save.
     gui._monitor_save_debounce.stop()
-    gui._apply_monitor_config_to_widgets(MonitorConfig(concurrency=2, days_back=3))
+    gui._apply_monitor_config_to_widgets(
+        MonitorConfig(
+            concurrency=_next_spin(gui.concurrency_spin),
+            days_back=_next_spin(gui.days_back_spin),
+        )
+    )
     assert not gui._monitor_save_debounce.isActive()
 
 
