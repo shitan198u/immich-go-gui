@@ -268,9 +268,10 @@ def read_response_bytes_capped(res: Any, max_bytes: int) -> bytes:
 def _chmod_no_follow(path: str, mode: int) -> None:
     """Set POSIX mode on *path* without following symlinks or requiring read access."""
     o_nofollow = getattr(os, "O_NOFOLLOW", 0)
+    o_nonblock = getattr(os, "O_NONBLOCK", 0)
     if o_nofollow and hasattr(os, "fchmod"):
         try:
-            fd = os.open(path, os.O_RDONLY | o_nofollow)
+            fd = os.open(path, os.O_RDONLY | o_nofollow | o_nonblock)
         except PermissionError:
             # Owned regular files with mode 0000/0200 cannot be opened O_RDONLY.
             # On Linux, O_PATH|O_NOFOLLOW pins the inode without reading it, and

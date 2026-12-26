@@ -232,6 +232,7 @@ def test_export_diagnostics_redacts_secret_spanning_tail_boundary(
 
 
 def test_open_monitor_log_folder_uses_profile_logs_or_custom(tmp_path, monkeypatch):
+    import sys
     from pathlib import Path
     from types import SimpleNamespace
 
@@ -256,9 +257,19 @@ def test_open_monitor_log_folder_uses_profile_logs_or_custom(tmp_path, monkeypat
 
     host = _Host()
     host.open_monitor_log_folder()
-    assert Path(opened[-1]) == profile_dir("work") / "logs"
+    default_logs = profile_dir("work") / "logs"
+    assert Path(opened[-1]) == default_logs
+    if not sys.platform.startswith("win"):
+        assert (default_logs.stat().st_mode & 0o777) == 0o700
 
     custom = tmp_path / "custom-logs"
     host.monitor_config = SimpleNamespace(log_dir=str(custom))
     host.open_monitor_log_folder()
     assert Path(opened[-1]) == custom
+
+    if not sys.platform.startswith("win"):
+        spaced = tmp_path / "monitor-logs "
+        host.monitor_config = SimpleNamespace(log_dir=str(spaced))
+        host.open_monitor_log_folder()
+        assert Path(opened[-1]) == spaced
+        assert spaced.is_dir()

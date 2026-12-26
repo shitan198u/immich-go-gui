@@ -309,6 +309,15 @@ def test_binary_manager_repairs_unreadable_owned_binary_permissions(
             bm.verify_extracted_binary(str(binary), expected_version="0.32.0") is True
         )
         assert stat.S_IMODE(binary.stat().st_mode) == 0o755
+
+        # FIFO must fail fast without blocking on open
+        if initial_mode == 0o000 and hasattr(os, "mkfifo"):
+            from core.binary_manager import _chmod_no_follow
+
+            fifo = tmp_path / "named_pipe"
+            os.mkfifo(fifo, 0o600)
+            with pytest.raises(OSError, match="non-regular"):
+                _chmod_no_follow(str(fifo), 0o755)
     finally:
         if binary.exists():
             os.chmod(binary, 0o755)

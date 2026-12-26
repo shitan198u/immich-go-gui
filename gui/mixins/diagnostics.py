@@ -84,13 +84,13 @@ class DiagnosticsMixin:
 
     def open_monitor_log_folder(self):
         cfg = getattr(self, "monitor_config", None)
-        custom = (getattr(cfg, "log_dir", "") or "").strip() if cfg is not None else ""
+        custom = (getattr(cfg, "log_dir", "") or "") if cfg is not None else ""
         log_dir = (
             Path(custom)
             if custom
             else profile_dir(self._session_profile_name()) / "logs"
         )
-        log_dir.mkdir(parents=True, exist_ok=True)
+        log_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
         QDesktopServices.openUrl(QUrl.fromLocalFile(str(log_dir)))
 
     def export_diagnostics(self):
