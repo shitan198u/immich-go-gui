@@ -205,6 +205,15 @@ def _reset_shared_config(request):
         return
     gui = request.getfixturevalue("gui")
     gui._is_closing = False
+    gui._monitor_shutdown = False
+    if getattr(gui, "app_config", None) is not None:
+        gui.app_config.profile_name = "default"
+    _save_timer = getattr(gui, "_monitor_save_debounce", None)
+    if _save_timer is not None:
+        try:
+            _save_timer.stop()
+        except Exception:
+            pass
     cfg = gui.inputs["config"]
     cfg["skip-ssl"].setChecked(False)
     if cfg.get("server"):

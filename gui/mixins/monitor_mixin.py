@@ -1174,10 +1174,13 @@ class MonitorMixin:
             save_timer.stop()
             if hasattr(self, "_save_monitor_state"):
                 self._save_monitor_state(reactivate=False)
-        already_shutdown = bool(getattr(self, "_monitor_shutdown", False))
         self._monitor_shutdown = True
         signals = getattr(self, "_monitor_signals", None)
-        if not already_shutdown and signals is not None:
+        if (
+            not getattr(self, "_monitor_signals_disconnected", False)
+            and signals is not None
+        ):
+            self._monitor_signals_disconnected = True
             for sig in (
                 signals.log_entry,
                 signals.progress_update,
