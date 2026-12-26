@@ -357,9 +357,17 @@ _secret_store_lock = threading.RLock()
 
 
 def _atomic_replace_with_retry(
-    src: Path, dst: Path, *, mode: int | None = None
+    src: Path,
+    dst: Path,
+    *,
+    mode: int | None = None,
+    only_if_missing: bool = False,
 ) -> None:
-    """Set optional POSIX *mode* on *src* and atomically replace *dst*."""
+    """Set optional POSIX *mode* on *src* and atomically move it to *dst*.
+
+    When *only_if_missing* is True, refuse to overwrite an existing *dst* on
+    every retry attempt (raising ``FileExistsError``).
+    """
     if mode is not None and os.name == "posix":
         try:
             os.chmod(src, mode)
@@ -368,7 +376,28 @@ def _atomic_replace_with_retry(
 
     for attempt in range(5):
         try:
-            os.replace(src, dst)
+            if only_if_missing:
+                if os.path.lexists(dst):
+                    raise FileExistsError(f"Destination already exists: {dst}")
+                try:
+                    os.link(src, dst)
+                except (FileExistsError, PermissionError):
+                    raise
+                except OSError as exc:
+                    if os.path.lexists(dst):
+                        raise FileExistsError(
+                            f"Destination already exists: {dst}"
+                        ) from exc
+                    if sys.platform != "win32":
+                        raise
+                    os.rename(src, dst)
+                else:
+                    try:
+                        src.unlink(missing_ok=True)
+                    except OSError:
+                        pass
+            else:
+                os.replace(src, dst)
             break
         except PermissionError:
             if sys.platform != "win32" or attempt == 4:

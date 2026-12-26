@@ -402,7 +402,9 @@ def _migrate_legacy_config_file(
         )
 
 
-def _copy_secret_file_0600(src_path: Path, dst_path: Path) -> None:
+def _copy_secret_file_0600(
+    src_path: Path, dst_path: Path, *, only_if_missing: bool = False
+) -> None:
     """Copy a secrets file without a world-readable window on POSIX."""
     import tempfile
 
@@ -420,7 +422,7 @@ def _copy_secret_file_0600(src_path: Path, dst_path: Path) -> None:
             shutil.copyfileobj(src_fh, dst_fh)
         if os.name == "posix":
             os.chmod(tmp_path, 0o600)
-        _atomic_replace_with_retry(tmp_path, dst_path)
+        _atomic_replace_with_retry(tmp_path, dst_path, only_if_missing=only_if_missing)
     except BaseException:
         try:
             tmp_path.unlink(missing_ok=True)
@@ -458,7 +460,7 @@ def migrate_single_config_to_default() -> None:
 
     if old_secrets.exists() and not default_sec.exists():
         try:
-            _copy_secret_file_0600(old_secrets, default_sec)
+            _copy_secret_file_0600(old_secrets, default_sec, only_if_missing=True)
             if not default_sec.exists():
                 _log.error(
                     "Profile migration failed: secrets copy did not create target file"
@@ -472,6 +474,11 @@ def migrate_single_config_to_default() -> None:
                 except OSError:
                     pass
             _log.info("Migrated legacy secrets to default profile")
+        except FileExistsError:
+            _log.info(
+                "Skipping legacy secrets migration because %s already exists",
+                default_sec,
+            )
         except Exception as exc:
             _log.error(
                 "Profile migration failed copying secrets to default profile: %s",

@@ -904,3 +904,48 @@ def test_download_and_install_streaming_chunk_and_extract_caps(tmp_path, monkeyp
     assert success is False
     assert "Extracted binary exceeds" in msg
     assert list((tmp_path / "0.32.0").glob(".*")) == []
+
+
+def test_fetch_checksums_preserves_paths_and_rejects_conflicting_entries(tmp_path):
+    from core.app_update import parse_sha256_manifest
+    from core.binary_manager import BinaryManager
+
+    exact_hash = "a" * 64
+    sub_hash = "b" * 64
+    alt_hash = "c" * 64
+    archive = "immich-go_Linux_x86_64.tar.gz"
+    manifest = (
+        f"{exact_hash}  {archive}\n"
+        f"{sub_hash}  sub/{archive}\n"
+        f"{alt_hash}  conflict.tar.gz\n"
+        f"{sub_hash}  ./conflict.tar.gz\n"
+        f"{sub_hash}  only_sub/nested.tar.gz\n"
+    )
+
+    bm = BinaryManager(base_dir=str(tmp_path), os_name="linux", arch="x86_64")
+    mock_res = MagicMock()
+    mock_res.headers = {"content-length": str(len(manifest))}
+    mock_res.iter_content.return_value = [manifest.encode("utf-8")]
+    mock_res.__enter__.return_value = mock_res
+
+    with (
+        patch.object(
+            bm,
+            "get_checksums_url",
+            return_value="https://github.com/simulot/immich-go/releases/download/v0.32.0/checksums.txt",
+        ),
+        patch("requests.get", return_value=mock_res),
+    ):
+        checksums = bm.fetch_checksums("0.32.0")
+
+    assert checksums[archive] == exact_hash
+    assert checksums[f"sub/{archive}"] == sub_hash
+    assert "conflict.tar.gz" not in checksums
+    assert "nested.tar.gz" not in checksums
+    assert checksums["only_sub/nested.tar.gz"] == sub_hash
+
+    # Default basename mode (AppImage) also rejects conflicting basenames.
+    basename_entries = parse_sha256_manifest(
+        f"{exact_hash}  {archive}\n{sub_hash}  sub/{archive}\n"
+    )
+    assert archive not in basename_entries

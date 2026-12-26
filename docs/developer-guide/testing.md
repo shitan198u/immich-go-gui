@@ -1,6 +1,6 @@
 # Testing
 
-The test suite lives in `tests/` (945 tests across 38 modules) using `pytest` and `pytest-qt`.
+The test suite lives in `tests/` (947 tests across 38 modules) using `pytest` and `pytest-qt`.
 
 ## Running Tests
 

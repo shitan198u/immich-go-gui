@@ -239,13 +239,22 @@ def find_checksum_manifest_asset(
     return None
 
 
-def parse_sha256_manifest(content: str) -> dict[str, str]:
-    """Parse ``sha256sum`` output into ``basename -> lowercase_hex``.
+def parse_sha256_manifest(
+    content: str, *, basename_only: bool = True
+) -> dict[str, str]:
+    """Parse ``sha256sum`` output into ``entry_or_basename -> lowercase_hex``.
+
+    When *basename_only* is True (AppImage default), directory prefixes are
+    stripped via ``Path(...).name``. When False, full entry paths are preserved
+    (leading ``./`` removed) so distinct path-qualified entries cannot shadow
+    exact archive filenames. Duplicate entries with conflicting digests are
+    rejected for both modes.
 
     Mirrors scripts/verify_release_assets.py:parse_sha256_manifest (kept
     separate: scripts must not be imported from core/).
     """
     entries: dict[str, str] = {}
+    ambiguous: set[str] = set()
     for raw_line in content.splitlines():
         line = raw_line.strip()
         if not line:
@@ -253,7 +262,21 @@ def parse_sha256_manifest(content: str) -> dict[str, str]:
         match = _SHA256_LINE_RE.match(line)
         if not match:
             continue
-        entries[Path(match.group(2)).name] = match.group(1).lower()
+        digest = match.group(1).lower()
+        raw_name = match.group(2).strip()
+        key = Path(raw_name).name if basename_only else raw_name.removeprefix("./")
+        if key in ambiguous:
+            continue
+        if key in entries:
+            if entries[key] != digest:
+                _log.warning(
+                    "Conflicting SHA-256 entries for %r in manifest — rejecting key",
+                    key,
+                )
+                del entries[key]
+                ambiguous.add(key)
+            continue
+        entries[key] = digest
     return entries
 
 

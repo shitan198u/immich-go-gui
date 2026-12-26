@@ -878,7 +878,7 @@ class BinaryManager:
                 text = read_response_bytes_capped(
                     res, MAX_CHECKSUM_MANIFEST_BYTES
                 ).decode("utf-8", errors="replace")
-            return parse_sha256_manifest(text)
+            return parse_sha256_manifest(text, basename_only=False)
         except Exception as exc:
             _log.warning("Failed to fetch checksums for v%s: %s", version, exc)
             return {}
