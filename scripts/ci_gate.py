@@ -75,6 +75,7 @@ SMOKE_LINUX_PREFIXES = ("packaging/linux/", "scripts/e2e/")
 SMOKE_LINUX_FILES = {
     "scripts/verify_packaged_linux.sh",
     "scripts/collect_appimage_libs.py",
+    "scripts/build_flatpak.sh",
 }
 SMOKE_WINDOWS_PREFIXES = ("packaging/windows/",)
 SMOKE_MACOS_PREFIXES = ("packaging/macos/",)

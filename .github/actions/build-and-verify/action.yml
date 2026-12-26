@@ -20,10 +20,18 @@ inputs:
     description: 'appimagetool release version'
     required: false
     default: '1.9.1'
+  appimagetool-sha256:
+    description: 'SHA-256 digest for appimagetool-x86_64.AppImage'
+    required: false
+    default: 'ed4ce84f0d9caff66f50bcca6ff6f35aae54ce8135408b3fa33abfc3cb384eb0'
   nfpm-version:
     description: 'nFPM release version'
     required: false
     default: '2.47.0'
+  nfpm-sha256:
+    description: 'SHA-256 digest for nfpm Linux x86_64 tarball'
+    required: false
+    default: '0660ca602b2d2d2ae4781a06c692b3eeb9d437ffea05b831d76e41f4a3188783'
   screenshot-dir:
     description: 'Directory where rendered GUI smoke screenshots are saved'
     required: false
@@ -155,7 +163,7 @@ runs:
         BUILD_VERSION: ${{ inputs.version }}
       run: |
         if (-not (Test-Path "C:\Program Files (x86)\Inno Setup 6\ISCC.exe")) {
-          choco install innosetup -y
+          choco install innosetup --version=6.7.1 -y
         }
         $NUMERIC_VER = if ($env:BUILD_VERSION -match '^([0-9]+\.[0-9]+\.[0-9]+)') { "$($Matches[1]).0" } else { "1.0.0.0" }
         & "C:\Program Files (x86)\Inno Setup 6\ISCC.exe" /DMyAppVersion="$env:BUILD_VERSION" /DMyNumericVersion="$NUMERIC_VER" /DMyOutputFilename="Immich-Go-GUI-$env:BUILD_VERSION-Windows-x86_64-Setup" packaging/windows/installer.iss
@@ -391,7 +399,9 @@ runs:
       env:
         BUILD_VERSION: ${{ inputs.version }}
         APPIMAGETOOL_VERSION: ${{ inputs.appimagetool-version }}
+        APPIMAGETOOL_SHA256: ${{ inputs.appimagetool-sha256 }}
       run: |
+        set -euo pipefail
         mkdir -p AppDir/usr/share/metainfo AppDir/usr/share/applications AppDir/usr/share/icons/hicolor/512x512/apps
 
         cp immich-go-gui.png AppDir/
@@ -415,8 +425,13 @@ runs:
         EOF
         chmod +x AppDir/AppRun
 
-        wget -q "https://github.com/AppImage/appimagetool/releases/download/${APPIMAGETOOL_VERSION}/appimagetool-x86_64.AppImage" -O appimagetool
-        chmod +x appimagetool
+        APPIMAGETOOL_TMP="$(mktemp)"
+        trap 'rm -f "$APPIMAGETOOL_TMP"' EXIT
+        curl -fsSL "https://github.com/AppImage/appimagetool/releases/download/${APPIMAGETOOL_VERSION}/appimagetool-x86_64.AppImage" -o "$APPIMAGETOOL_TMP"
+        printf '%s  %s\n' "$APPIMAGETOOL_SHA256" "$APPIMAGETOOL_TMP" | sha256sum -c -
+        install -m 0755 "$APPIMAGETOOL_TMP" ./appimagetool
+        rm -f "$APPIMAGETOOL_TMP"
+        trap - EXIT
         # Embed zsync update info so the GUI can self-update in place via
         # appimageupdatetool. gh-releases-zsync resolves /releases/latest
         # and picks the newest matching asset, so an image built as 1.7.0
@@ -472,9 +487,16 @@ runs:
       shell: bash
       env:
         NFPM_VERSION: ${{ inputs.nfpm-version }}
+        NFPM_SHA256: ${{ inputs.nfpm-sha256 }}
       run: |
-        curl -sL "https://github.com/goreleaser/nfpm/releases/download/v${NFPM_VERSION}/nfpm_${NFPM_VERSION}_Linux_x86_64.tar.gz" | tar xz nfpm
-        sudo mv nfpm /usr/local/bin/
+        set -euo pipefail
+        NFPM_TMP_DIR="$(mktemp -d)"
+        trap 'rm -rf "$NFPM_TMP_DIR"' EXIT
+        NFPM_ARCHIVE="$NFPM_TMP_DIR/nfpm_${NFPM_VERSION}_Linux_x86_64.tar.gz"
+        curl -fsSL "https://github.com/goreleaser/nfpm/releases/download/v${NFPM_VERSION}/nfpm_${NFPM_VERSION}_Linux_x86_64.tar.gz" -o "$NFPM_ARCHIVE"
+        printf '%s  %s\n' "$NFPM_SHA256" "$NFPM_ARCHIVE" | sha256sum -c -
+        tar -xzf "$NFPM_ARCHIVE" -C "$NFPM_TMP_DIR" nfpm
+        sudo install -m 0755 "$NFPM_TMP_DIR/nfpm" /usr/local/bin/nfpm
 
     - name: Build DEB and RPM
       if: inputs.os-name == 'linux'
@@ -560,6 +582,7 @@ runs:
       env:
         E2E_INSTALL_DIR: ${{ runner.temp }}/immich-gui-e2e-server
         GITHUB_TOKEN: ${{ inputs.github-token }}
+        BUILD_VERSION: ${{ inputs.version }}
       run: |
         set -euo pipefail
         set -a
@@ -569,7 +592,7 @@ runs:
         export IMMICH_GO_GUI_HEADLESS=1
         QT_QPA_PLATFORM=offscreen app.dist/Immich-Go-GUI --smoke-test-e2e
 
-        FLATPAK_BUNDLE="Immich-Go-GUI-${{ inputs.version }}-Linux-x86_64.flatpak"
+        FLATPAK_BUNDLE="Immich-Go-GUI-${BUILD_VERSION}-Linux-x86_64.flatpak"
         FLATPAK_ID="io.github.shitan198u.immich-go-gui"
         if flatpak info --user "$FLATPAK_ID" >/dev/null 2>&1; then
           echo "ERROR: $FLATPAK_ID is already installed for --user; refusing to overwrite existing installation." >&2
