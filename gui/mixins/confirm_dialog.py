@@ -70,8 +70,13 @@ class ConfirmDialogMixin:
         if plan.tab_key in SERVER_REQUIRED_TABS:
             config_state = self._collect_config_state()
             tab_state = self._collect_tab_state(plan.tab_key)
+            advanced_state = self._collect_advanced_state(plan.tab_key)
             conn_res = check_preflight_server_connection(
-                plan.tab_key, config_state, tab_state, timeout=3.0
+                plan.tab_key,
+                config_state,
+                tab_state,
+                timeout=3.0,
+                advanced_state=advanced_state,
             )
             if not conn_res.ok:
                 reply = QMessageBox.warning(

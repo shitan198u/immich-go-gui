@@ -10,7 +10,7 @@ from .flag_registry import REGISTRY  # alias for compat
 from .flag_registry import FlagDef as AdvancedFlagDef
 from .models import CommandPlan, ValidationResult
 from .validation import (
-    clean_date_range,
+    normalize_date_range_for_cli,
     normalize_extensions_csv,
     normalize_list_csv,
 )
@@ -43,13 +43,23 @@ def advanced_flag_args(def_: AdvancedFlagDef, value: Any) -> list[str]:
         return [f"--{flag}={text}"]
 
     if def_.kind == "int":
-        return [f"--{flag}={int(value)}"]
+        if isinstance(value, bool):
+            return []
+        try:
+            return [f"--{flag}={int(value)}"]
+        except (TypeError, ValueError):
+            return []
 
     if def_.kind == "duration_minutes":
-        return [f"--{flag}={int(value)}m"]
+        if isinstance(value, bool):
+            return []
+        try:
+            return [f"--{flag}={int(value)}m"]
+        except (TypeError, ValueError):
+            return []
 
     if def_.kind == "date_range":
-        cleaned = clean_date_range(str(value))
+        cleaned = normalize_date_range_for_cli(str(value))
         if not cleaned:
             return []
         return [f"--{flag}={cleaned}"]
@@ -73,6 +83,21 @@ def advanced_flag_args(def_: AdvancedFlagDef, value: Any) -> list[str]:
         return args
 
     return []
+
+
+def _validate_int_flag(def_: AdvancedFlagDef, value: Any) -> str | None:
+    """Return a validation error message for an int/duration_minutes flag, or None."""
+    if isinstance(value, bool):
+        return f"Invalid {def_.label}: must be an integer."
+    try:
+        int_val = int(value)
+    except (TypeError, ValueError):
+        return f"Invalid {def_.label}: must be an integer."
+    if def_.min_val is not None and int_val < def_.min_val:
+        return f"Invalid {def_.label}: must be at least {def_.min_val}."
+    if def_.max_val is not None and int_val > def_.max_val:
+        return f"Invalid {def_.label}: must be at most {def_.max_val}."
+    return None
 
 
 def apply_advanced_flags_to_plan(
@@ -103,6 +128,12 @@ def apply_advanced_flags_to_plan(
             if value:
                 plan.env[def_.secret_env] = str(value).strip()
             continue
+
+        if def_.kind in ("int", "duration_minutes"):
+            int_err = _validate_int_flag(def_, value)
+            if int_err:
+                emitter.errors.append(int_err)
+                continue
 
         args = advanced_flag_args(def_, value)
         if not args:
@@ -141,6 +172,12 @@ def validate_advanced_state(tab_key: str, advanced_state: dict) -> ValidationRes
                 ok, err = _validate_date_range(text)
                 if not ok:
                     res.errors.append(f"Invalid {def_.label}: {err}")
+
+        elif def_.kind in ("int", "duration_minutes"):
+            int_err = _validate_int_flag(def_, value)
+            if int_err:
+                res.errors.append(int_err)
+                continue
 
         elif def_.kind in ("text", "extensions", "csv_repeat", "lines_repeat"):
             text = str(value or "").strip()

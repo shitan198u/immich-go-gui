@@ -623,6 +623,7 @@ class RunController:
                 raw_pid = None
             if raw_pid and int(raw_pid) > 0:
                 pid = int(raw_pid)
+                start_time = process_start_time(pid)
         captured_targets = _snapshot_process_tree(pid, start_time)
         try:
             self.session.terminate(grace_ms)

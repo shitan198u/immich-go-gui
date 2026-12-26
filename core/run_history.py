@@ -257,7 +257,9 @@ def _is_inside_profile_runs_dir(path: Path, profile_name: str | None = None) -> 
     """
     try:
         target = (profile_name or "").strip() or active_profile_name()
-        valid, _err = validate_profile_name(target)
+        valid, _err = validate_profile_name(
+            target, allow_reserved=not sys.platform.startswith("win")
+        )
         if not valid:
             return False
         base = (profile_dir(target) / "runs").resolve()
@@ -305,7 +307,7 @@ def clear_run_history(profile_name: str | None = None) -> int:
     if not history_file_path(target_profile).is_file():
         return 0
     with _profile_history_lock(target_profile):
-        records = load_run_history(target_profile)
+        records = load_run_history(target_profile, strict=True)
         kept = [
             rec
             for rec in records

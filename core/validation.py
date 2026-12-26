@@ -3,6 +3,7 @@
 Pure Python module, Qt-free.
 """
 
+import calendar
 import glob
 import os
 import re
@@ -59,14 +60,40 @@ def clean_date_range(text: str) -> str:
     return ",".join(parts)
 
 
+def normalize_date_range_for_cli(text: str) -> str:
+    """Normalize a date range string for immich-go CLI emission.
+
+    Single-segment inputs (``YYYY``, ``YYYY-MM``, ``YYYY-MM-DD``) remain
+    compact after whitespace stripping. Two-endpoint ranges (``start,end``)
+    expand partial endpoints to ``YYYY-MM-DD,YYYY-MM-DD`` (start of period
+    for the start endpoint, end of period for the end endpoint) because
+    immich-go requires full dates on two-endpoint ranges.
+    """
+    cleaned = clean_date_range(text)
+    if not cleaned:
+        return ""
+    parts = cleaned.split(",")
+    if len(parts) != 2:
+        return cleaned
+    dt_start, err_start = _parse_partial_date(parts[0], end_of_period=False)
+    dt_end, err_end = _parse_partial_date(parts[1], end_of_period=True)
+    if err_start or err_end or dt_start is None or dt_end is None:
+        return cleaned
+    return f"{dt_start.date().isoformat()},{dt_end.date().isoformat()}"
+
+
 _RE_YEAR = re.compile(r"^\d{4}$")
 _RE_YEAR_MONTH = re.compile(r"^\d{4}-\d{2}$")
 _RE_YEAR_MONTH_DAY = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 
 
-def _parse_partial_date(date_str: str) -> tuple[datetime | None, str | None]:
+def _parse_partial_date(
+    date_str: str, *, end_of_period: bool = False
+) -> tuple[datetime | None, str | None]:
     """Helper to parse YYYY, YYYY-MM, YYYY-MM-DD.
 
+    When ``end_of_period`` is True, returns the last calendar day of the
+    specified year or month so mixed-precision ranges compare accurately.
     Returns (datetime_obj, error_message).
     """
     s = date_str.strip()
@@ -75,13 +102,18 @@ def _parse_partial_date(date_str: str) -> tuple[datetime | None, str | None]:
 
     if _RE_YEAR.match(s):
         try:
-            return datetime(int(s), 1, 1, tzinfo=UTC), None
+            year = int(s)
+            if end_of_period:
+                return datetime(year, 12, 31, tzinfo=UTC), None
+            return datetime(year, 1, 1, tzinfo=UTC), None
         except ValueError as e:
             return None, str(e)
     elif _RE_YEAR_MONTH.match(s):
         try:
             parts = s.split("-")
-            return datetime(int(parts[0]), int(parts[1]), 1, tzinfo=UTC), None
+            year, month = int(parts[0]), int(parts[1])
+            day = calendar.monthrange(year, month)[1] if end_of_period else 1
+            return datetime(year, month, day, tzinfo=UTC), None
         except ValueError as e:
             return None, str(e)
     elif _RE_YEAR_MONTH_DAY.match(s):
@@ -133,7 +165,7 @@ def validate_date_range(text: str) -> tuple[bool, str | None]:
     if err_start:
         return False, f"Start date error: {err_start}"
 
-    dt_end, err_end = _parse_partial_date(parts[1])
+    dt_end, err_end = _parse_partial_date(parts[1], end_of_period=True)
     if err_end:
         return False, f"End date error: {err_end}"
 

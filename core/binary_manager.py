@@ -364,7 +364,9 @@ def parse_version_output(text: str) -> str:
     if not lines:
         return ""
     for line in lines:
-        match = re.search(r"v?(\d+\.\d+\.\d+(?:-[A-Za-z0-9.-]+)?)\b", line, re.ASCII)
+        match = re.search(
+            r"v?(\d+\.\d+\.\d+(?:-[A-Za-z0-9.-]+)?)(?=$|[\s,])", line, re.ASCII
+        )
         if match:
             return clean_version(match.group(1))
     return clean_version(lines[0])
@@ -1036,7 +1038,8 @@ class BinaryManager:
                     target.write(chunk)
                 return True
 
-            if url.endswith(".zip"):
+            archive_name_lower = archive_name.lower()
+            if archive_name_lower.endswith(".zip"):
                 with zipfile.ZipFile(temp_archive) as z:
                     found = False
                     for info in z.infolist():
@@ -1062,7 +1065,7 @@ class BinaryManager:
                             break
                     if not found:
                         return False, "Binary executable not found inside zip archive"
-            elif url.endswith((".tar.gz", ".tgz")):
+            elif archive_name_lower.endswith((".tar.gz", ".tgz")):
                 with tarfile.open(name=temp_archive, mode="r:gz") as tar:
                     found = False
                     for member in tar.getmembers():

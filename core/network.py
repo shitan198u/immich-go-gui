@@ -427,10 +427,14 @@ def check_preflight_server_connection(
     config_state: dict,
     tab_state: dict | None = None,
     timeout: float = 3.0,
+    advanced_state: dict | None = None,
 ) -> ConnectionTestResult:
     """Pre-flight check for server connectivity before execution.
 
-    Only runs if tab_key is in SERVER_REQUIRED_TABS.
+    Only runs if tab_key is in SERVER_REQUIRED_TABS. Callers that expose
+    advanced flags should pass *advanced_state* so an enabled
+    ``from-skip-ssl=false`` override enforces TLS verification on the
+    ``upload-immich`` source check even when global ``skip-ssl`` is enabled.
     """
     from core.cli_schema import SERVER_REQUIRED_TABS
 
@@ -452,7 +456,11 @@ def check_preflight_server_connection(
     if tab_key == "upload-immich" and tab_state:
         from_srv = tab_state.get("from-server", "")
         from_key = tab_state.get("from-api-key", "")
-        from_ssl = bool(tab_state.get("from-skip-ssl", False))
+        from_ssl = bool(tab_state.get("from-skip-ssl", skip_ssl))
+        if isinstance(advanced_state, dict):
+            adv_ssl = advanced_state.get("from-skip-ssl")
+            if isinstance(adv_ssl, dict) and adv_ssl.get("enabled"):
+                from_ssl = bool(adv_ssl.get("value", False))
         if from_srv and from_key:
             from_res = test_immich_connection(
                 from_srv,
