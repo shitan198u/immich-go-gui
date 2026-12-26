@@ -188,7 +188,9 @@ def test_profile_copy_and_rename_succeed_with_keyring_disabled(tmp_path, monkeyp
         'server = "http://a"\n\n[secrets]\nprovider = "config"\n',
         encoding="utf-8",
     )
-    profile_secrets_path("alpha").write_text('api_key = "secret-a"\n', encoding="utf-8")
+    profile_secrets_path("alpha").write_text(
+        'api_key = "secret-a"\nadmin_api_key = "admin-a"\n', encoding="utf-8"
+    )
 
     # Should not call SecretStore.copy_secrets for file-backed profile
     monkeypatch.setattr(
@@ -200,14 +202,14 @@ def test_profile_copy_and_rename_succeed_with_keyring_disabled(tmp_path, monkeyp
     create_profile("beta", copy_from="alpha")
     assert (
         profile_secrets_path("beta").read_text(encoding="utf-8")
-        == 'api_key = "secret-a"\n'
+        == 'api_key = "secret-a"\nadmin_api_key = "admin-a"\n'
     )
 
     rename_profile("beta", "gamma")
     assert not profile_dir("beta").exists()
     assert (
         profile_secrets_path("gamma").read_text(encoding="utf-8")
-        == 'api_key = "secret-a"\n'
+        == 'api_key = "secret-a"\nadmin_api_key = "admin-a"\n'
     )
 
 
@@ -251,18 +253,18 @@ def test_file_backed_profile_copy_and_rename_ignore_broken_keyring(
         staticmethod(lambda _s, _d: (_ for _ in ()).throw(RuntimeError("kr down"))),
     )
 
-    # provider = "file"
+    # provider = "file" with both keys concretely present in secrets.toml
     create_profile("fileprof")
     profile_config_path("fileprof").write_text(
         '[secrets]\nprovider = "file"\n', encoding="utf-8"
     )
     profile_secrets_path("fileprof").write_text(
-        'api_key = "file-key"\n', encoding="utf-8"
+        'api_key = "file-key"\nadmin_api_key = "file-admin"\n', encoding="utf-8"
     )
     create_profile("fileprof_copy", copy_from="fileprof")
     assert (
         profile_secrets_path("fileprof_copy").read_text(encoding="utf-8")
-        == 'api_key = "file-key"\n'
+        == 'api_key = "file-key"\nadmin_api_key = "file-admin"\n'
     )
     rename_profile("fileprof_copy", "fileprof_renamed")
     assert profile_dir("fileprof_renamed").exists()
@@ -1061,3 +1063,147 @@ def test_date_range_expands_mixed_precision_for_cli():
         binary_path="./immich-go",
     )
     assert "--from-date-range=2024-05-15,2024-05-31" in simple_plan.argv
+
+
+# ── Follow-up CodeRabbit regression tests ───────────────────────────
+
+
+def test_mixed_config_provider_missing_key_requires_keyring(tmp_path, monkeypatch):
+    cfg_dir = tmp_path / "cfg"
+    monkeypatch.setenv("IMMICH_GO_GUI_CONFIG", str(cfg_dir / "config.toml"))
+    monkeypatch.delenv("IMMICH_GO_GUI_API_KEY", raising=False)
+    monkeypatch.delenv("IMMICH_GO_GUI_ADMIN_API_KEY", raising=False)
+    clear_profiles_cache()
+
+    create_profile("mixed")
+    profile_config_path("mixed").write_text(
+        '[secrets]\nprovider = "config"\n', encoding="utf-8"
+    )
+    # Missing api_key and admin_api_key in secrets.toml -> keyring fallback still possible
+    monkeypatch.setenv("IMMICH_GO_GUI_NO_KEYRING", "1")
+    with pytest.raises(RuntimeError, match="keyring is disabled"):
+        create_profile("mixed_copy", copy_from="mixed")
+    assert not profile_dir("mixed_copy").exists()
+
+    with pytest.raises(RuntimeError, match="keyring is disabled"):
+        rename_profile("mixed", "mixed_renamed")
+    assert profile_dir("mixed").exists()
+
+    # When keyring is enabled, copy_secrets IS called for the mixed profile
+    monkeypatch.delenv("IMMICH_GO_GUI_NO_KEYRING", raising=False)
+    copied: list[tuple[str, str]] = []
+
+    def _spy_copy(src: str, dst: str) -> bool:
+        copied.append((src, dst))
+        return True
+
+    monkeypatch.setattr(SecretStore, "copy_secrets", staticmethod(_spy_copy))
+    create_profile("mixed_copy", copy_from="mixed")
+    assert copied == [("mixed", "mixed_copy")]
+
+
+def test_create_profile_copy_from_uses_copied_snapshot_not_live_source(
+    tmp_path, monkeypatch
+):
+    from core import profile_manager
+
+    cfg_dir = tmp_path / "cfg"
+    monkeypatch.setenv("IMMICH_GO_GUI_CONFIG", str(cfg_dir / "config.toml"))
+    monkeypatch.setenv("IMMICH_GO_GUI_NO_KEYRING", "1")
+    monkeypatch.delenv("IMMICH_GO_GUI_API_KEY", raising=False)
+    monkeypatch.delenv("IMMICH_GO_GUI_ADMIN_API_KEY", raising=False)
+    clear_profiles_cache()
+
+    create_profile("src")
+    src_cfg = profile_config_path("src")
+    src_sec = profile_secrets_path("src")
+    src_cfg.write_text('[secrets]\nprovider = "keyring"\n', encoding="utf-8")
+
+    # Mutate live source to fully file-backed right after files are copied,
+    # before the non-keyring check runs.
+    orig_copy2 = profile_manager.shutil.copy2
+
+    def _mutating_copy2(src, dst, *args, **kwargs):
+        res = orig_copy2(src, dst, *args, **kwargs)
+        src_cfg.write_text('[secrets]\nprovider = "config"\n', encoding="utf-8")
+        src_sec.write_text(
+            'api_key = "late-a"\nadmin_api_key = "late-b"\n', encoding="utf-8"
+        )
+        return res
+
+    monkeypatch.setattr(profile_manager.shutil, "copy2", _mutating_copy2)
+
+    # Decision must inspect the copied destination snapshot (still keyring-only)
+    # and fail closed instead of trusting the mutated live source.
+    with pytest.raises(RuntimeError, match="keyring is disabled"):
+        create_profile("dst", copy_from="src")
+    assert not profile_dir("dst").exists()
+
+
+def test_rename_profile_marker_unlink_failure_still_succeeds(tmp_path, monkeypatch):
+    from core.profile_manager import _rename_marker_path, list_profiles
+
+    cfg_dir = tmp_path / "cfg"
+    monkeypatch.setenv("IMMICH_GO_GUI_CONFIG", str(cfg_dir / "config.toml"))
+    monkeypatch.delenv("IMMICH_GO_GUI_NO_KEYRING", raising=False)
+    clear_profiles_cache()
+
+    create_profile("work")
+    old_dir = profile_dir("work")
+    old_dir.mkdir(parents=True, exist_ok=True)
+    marker = _rename_marker_path()
+
+    orig_exists = Path.exists
+
+    def _fake_exists(self: Path) -> bool:
+        if self.name == "Work" and self.parent == old_dir.parent:
+            return True
+        return orig_exists(self)
+
+    orig_unlink = Path.unlink
+
+    def _fail_marker_unlink(self: Path, missing_ok: bool = False) -> None:
+        if self == marker:
+            raise OSError("permission denied")
+        return orig_unlink(self, missing_ok=missing_ok)
+
+    monkeypatch.setattr(Path, "exists", _fake_exists)
+    monkeypatch.setattr(
+        "core.profile_manager._same_path",
+        lambda a, b: {a.name, b.name} == {"work", "Work"},
+    )
+    monkeypatch.setattr(Path, "unlink", _fail_marker_unlink)
+    monkeypatch.setattr(SecretStore, "copy_secrets", staticmethod(lambda _s, _d: True))
+    monkeypatch.setattr(SecretStore, "slots_alias", staticmethod(lambda _a, _b: True))
+
+    rename_profile("work", "Work")
+    names = [p.name for p in list_profiles()]
+    assert "Work" in names
+    assert "work" not in names
+
+
+def test_normalize_date_range_for_cli_pads_years_below_1000():
+    from core.validation import normalize_date_range_for_cli
+
+    assert (
+        normalize_date_range_for_cli("0999-01-01,0999-12-31") == "0999-01-01,0999-12-31"
+    )
+    assert normalize_date_range_for_cli("0050,0999") == "0050-01-01,0999-12-31"
+
+
+def test_create_profile_refuses_unindexed_leftover_dir(tmp_path, monkeypatch):
+    from core.profile_manager import list_profiles, profiles_root
+
+    cfg_dir = tmp_path / "cfg"
+    monkeypatch.setenv("IMMICH_GO_GUI_CONFIG", str(cfg_dir / "config.toml"))
+    clear_profiles_cache()
+
+    leftover = profiles_root() / "orphan"
+    leftover.mkdir(parents=True, exist_ok=True)
+    secret_file = leftover / "secrets.toml"
+    secret_file.write_text('api_key = "stale"\n', encoding="utf-8")
+
+    with pytest.raises(FileExistsError, match="already exists"):
+        create_profile("orphan")
+    assert "orphan" not in [p.name for p in list_profiles()]
+    assert secret_file.read_text(encoding="utf-8") == 'api_key = "stale"\n'

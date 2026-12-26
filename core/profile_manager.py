@@ -146,14 +146,14 @@ def _recover_interrupted_rename() -> None:
             _log.warning("Failed to recover interrupted rename %r: %s", data, exc)
             return
 
-    marker_path.unlink(missing_ok=True)
+    try:
+        marker_path.unlink(missing_ok=True)
+    except OSError as exc:
+        _log.warning("Failed to remove rename recovery marker %s: %s", marker_path, exc)
 
 
-def _profile_secrets_provider(
-    profile_name: str, *, allow_reserved: bool = False
-) -> str:
-    """Read ``[secrets].provider`` from a profile's config.toml (default 'keyring')."""
-    cfg_path = profile_config_path(profile_name, allow_reserved=allow_reserved)
+def _read_secrets_provider(cfg_path: Path) -> str:
+    """Read ``[secrets].provider`` from a config.toml snapshot (default 'keyring')."""
     if not cfg_path.is_file():
         return "keyring"
     try:
@@ -166,30 +166,37 @@ def _profile_secrets_provider(
     return str(sec.get("provider", "keyring") or "keyring").strip().lower()
 
 
-def _profile_secrets_authoritatively_non_keyring(
-    profile_name: str, *, allow_reserved: bool = False
-) -> bool:
-    """True when transferring secrets for *profile_name* does not require OS keyring.
+def _missing_non_keyring_secret_keys(cfg_path: Path, sec_path: Path) -> tuple[str, ...]:
+    """Return secret keys that may still depend on OS keyring for the given snapshot.
 
     Uses ``read_secrets_readonly`` so checking never quarantines or mutates
-    ``secrets.toml``.
+    ``secrets.toml``. Mirrors ``core.config_manager._get_secret_with_source()``:
+    - Env overrides (``IMMICH_GO_GUI_API_KEY`` / ``IMMICH_GO_GUI_ADMIN_API_KEY``)
+      always satisfy a key without keyring.
+    - When ``[secrets].provider`` is ``"config"`` or ``"file"``, a concrete
+      non-empty value in ``secrets.toml`` satisfies that key; missing keys
+      still fall back to keyring and are returned here.
+    - Otherwise (``provider == "keyring"``), only a non-empty value marked in
+      ``_file_override_keys`` satisfies a key without keyring.
     """
-    provider = _profile_secrets_provider(profile_name, allow_reserved=allow_reserved)
-    if provider in ("config", "file"):
-        return True
-
-    sec_path = profile_secrets_path(profile_name, allow_reserved=allow_reserved)
+    provider = _read_secrets_provider(cfg_path)
     secrets_data = read_secrets_readonly(sec_path)
     override_keys = _file_override_keys(secrets_data)
     env_map = {
         "api_key": "IMMICH_GO_GUI_API_KEY",
         "admin_api_key": "IMMICH_GO_GUI_ADMIN_API_KEY",
     }
-    return all(
-        bool(os.environ.get(env_map[k], "").strip())
-        or (k in override_keys and bool(str(secrets_data.get(k, "")).strip()))
-        for k in ("api_key", "admin_api_key")
-    )
+    missing: list[str] = []
+    for k in ("api_key", "admin_api_key"):
+        if os.environ.get(env_map[k], "").strip():
+            continue
+        file_val = str(secrets_data.get(k, "")).strip()
+        if provider in ("config", "file") and file_val:
+            continue
+        if k in override_keys and file_val:
+            continue
+        missing.append(k)
+    return tuple(missing)
 
 
 def profile_dir(name: str, *, allow_reserved: bool | None = None) -> Path:
@@ -644,6 +651,10 @@ def create_profile(name: str, copy_from: str | None = None) -> ProfileInfo:
 
         p_dir = profile_dir(clean_name, allow_reserved=False)
         p_dir_existed = p_dir.exists()
+        if p_dir_existed and not clean_copy_from:
+            raise FileExistsError(
+                f"Profile directory '{clean_name}' already exists on disk."
+            )
         p_dir.mkdir(parents=True, exist_ok=True)
 
         if clean_copy_from:
@@ -684,23 +695,25 @@ def create_profile(name: str, copy_from: str | None = None) -> ProfileInfo:
                         except OSError:
                             pass
 
+                dst_cfg = profile_config_path(clean_name, allow_reserved=False)
+                dst_sec = profile_secrets_path(clean_name, allow_reserved=False)
                 try:
                     _copy_with_rollback(
                         profile_config_path(
                             clean_copy_from, allow_reserved=allow_reserved
                         ),
-                        profile_config_path(clean_name, allow_reserved=False),
+                        dst_cfg,
                     )
                     _copy_with_rollback(
                         profile_secrets_path(
                             clean_copy_from, allow_reserved=allow_reserved
                         ),
-                        profile_secrets_path(clean_name, allow_reserved=False),
+                        dst_sec,
                     )
-                    non_keyring = _profile_secrets_authoritatively_non_keyring(
-                        clean_copy_from, allow_reserved=allow_reserved
-                    )
-                    if non_keyring:
+                    # Evaluate against the copied destination snapshot rather than
+                    # rereading the live source files to avoid a TOCTOU race.
+                    missing_keys = _missing_non_keyring_secret_keys(dst_cfg, dst_sec)
+                    if not missing_keys:
                         copied_ok = True
                     elif _keyring_disabled():
                         raise RuntimeError(
@@ -800,15 +813,23 @@ def rename_profile(old_name: str, new_name: str) -> None:
             except OSError:
                 pass
             raise
-        marker_path.unlink(missing_ok=True)
+        try:
+            marker_path.unlink(missing_ok=True)
+        except OSError as exc:
+            _log.warning(
+                "Rename completed but failed to remove recovery marker %s: %s",
+                marker_path,
+                exc,
+            )
 
     with _profiles_index_lock():
         _recover_interrupted_rename()
         try:
-            non_keyring = _profile_secrets_authoritatively_non_keyring(
-                clean_old, allow_reserved=allow_reserved
+            missing_keys = _missing_non_keyring_secret_keys(
+                profile_config_path(clean_old, allow_reserved=allow_reserved),
+                profile_secrets_path(clean_old, allow_reserved=allow_reserved),
             )
-            if not non_keyring:
+            if missing_keys:
                 if _keyring_disabled():
                     raise RuntimeError(
                         "Cannot rename profile while keyring is disabled because "

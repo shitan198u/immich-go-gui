@@ -79,7 +79,7 @@ def normalize_date_range_for_cli(text: str) -> str:
     dt_end, err_end = _parse_partial_date(parts[1], end_of_period=True)
     if err_start or err_end or dt_start is None or dt_end is None:
         return cleaned
-    return f"{dt_start.strftime('%Y-%m-%d')},{dt_end.strftime('%Y-%m-%d')}"
+    return f"{dt_start.date().isoformat()},{dt_end.date().isoformat()}"
 
 
 _RE_YEAR = re.compile(r"^\d{4}$")
