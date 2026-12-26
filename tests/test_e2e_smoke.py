@@ -15,9 +15,13 @@ from core.e2e_smoke import (
     create_sample_png,
     ensure_real_immich_go,
     execute_plan_via_pty_env,
+    execute_plan_via_run_controller,
     run_real_e2e_smoke,
     verify_immich_has_assets,
 )
+from core.models import CommandPlan, RunStatus
+from core.profile_manager import profile_dir
+from core.run_engine import _default_session_factory as _real_pty_session_factory
 
 
 class _FakeResponse:
@@ -171,6 +175,18 @@ def test_run_real_e2e_smoke_end_to_end(tmp_path: Path, monkeypatch) -> None:
     monkeypatch.setenv("IMMICH_E2E_API_KEY", expected_key)
     monkeypatch.setenv("IMMICH_E2E_BINARY", str(fake_bin))
 
+    if os.name == "nt":
+        # Windows ConPTY requires cmd.exe /c to launch .cmd fake-binary wrappers.
+        def _win_cmd_session_factory(**kwargs):
+            argv = list(kwargs["argv"])
+            if argv and argv[0].lower().endswith((".cmd", ".bat")):
+                kwargs["argv"] = ["cmd.exe", "/c", *argv]
+            return _real_pty_session_factory(**kwargs)
+
+        monkeypatch.setattr(
+            "core.run_engine._default_session_factory", _win_cmd_session_factory
+        )
+
     run_real_e2e_smoke(
         server_url=url,
         api_key=expected_key,
@@ -182,12 +198,14 @@ def test_run_real_e2e_smoke_end_to_end(tmp_path: Path, monkeypatch) -> None:
         json.loads(line)["args"]
         for line in (tmp_path / "calls.jsonl").read_text(encoding="utf-8").splitlines()
     ]
-    assert len(calls) >= 4
+    assert len(calls) >= 5
     assert any(
         "--concurrent-tasks=2" in " ".join(c)
         or ("--concurrent-tasks" in c and "2" in c)
         for c in calls
     )
+    expected_profile_dir = profile_dir(f"immich-e2e-smoke-{os.getpid()}")
+    assert not expected_profile_dir.exists()
 
 
 def test_run_real_e2e_smoke_rejects_empty_media_dir(
@@ -334,3 +352,93 @@ def test_scrub_sensitive_env_strips_sensitive_keys_from_extra() -> None:
     assert "GITHUB_TOKEN" not in env
     assert "GH_TOKEN" not in env
     assert env["IMMICH_GO_API_KEY"] == "ok"
+
+
+def test_execute_plan_via_run_controller_runs_pty_and_redacts_secret(
+    tmp_path: Path, monkeypatch
+) -> None:
+    monkeypatch.setenv("IMMICH_GO_GUI_CONFIG", str(tmp_path / "cfg" / "config.toml"))
+    secret = "super-secret-pty-key-42"
+    script = (
+        "import os; "
+        "print('key=' + os.environ['IMMICH_GO_UPLOAD_API_KEY']); "
+        "print('pty-ok')"
+    )
+    plan = CommandPlan(
+        argv=["-c", script],
+        env={"IMMICH_GO_UPLOAD_API_KEY": secret},
+        display_argv=[sys.executable, "-c", "<check>"],
+        tab_key="upload-folder",
+        dry_run=True,
+        binary_path=sys.executable,
+    )
+
+    record, log_text = execute_plan_via_run_controller(
+        plan,
+        profile_name="immich-pty-test",
+        timeout=15.0,
+    )
+    assert record.status == RunStatus.SUCCEEDED
+    assert record.exit_code == 0
+    assert Path(record.log_path).is_file()
+    assert "pty-ok" in log_text
+    assert secret not in log_text
+    assert "***REDACTED***" in log_text
+
+
+def test_execute_plan_via_run_controller_reports_failure_redacted(
+    tmp_path: Path, monkeypatch
+) -> None:
+    import pytest
+
+    monkeypatch.setenv("IMMICH_GO_GUI_CONFIG", str(tmp_path / "cfg" / "config.toml"))
+    secret = "super-secret-fail-key-99"
+    script = (
+        "import os, sys; "
+        "print('boom=' + os.environ['IMMICH_GO_UPLOAD_API_KEY']); "
+        "sys.exit(7)"
+    )
+    plan = CommandPlan(
+        argv=["-c", script],
+        env={"IMMICH_GO_UPLOAD_API_KEY": secret},
+        display_argv=[sys.executable, "-c", "<fail>"],
+        tab_key="upload-folder",
+        dry_run=True,
+        binary_path=sys.executable,
+    )
+
+    with pytest.raises(RuntimeError) as exc_info:
+        execute_plan_via_run_controller(
+            plan,
+            profile_name="immich-pty-fail-test",
+            timeout=15.0,
+        )
+    msg = str(exc_info.value)
+    assert "status=failed" in msg
+    assert "exit_code=7" in msg
+    assert "boom=" in msg
+    assert secret not in msg
+    assert "***REDACTED***" in msg
+
+
+def test_execute_plan_via_run_controller_times_out_and_cancels(
+    tmp_path: Path, monkeypatch
+) -> None:
+    import pytest
+
+    monkeypatch.setenv("IMMICH_GO_GUI_CONFIG", str(tmp_path / "cfg" / "config.toml"))
+    plan = CommandPlan(
+        argv=["-c", "import time; time.sleep(30)"],
+        env={},
+        display_argv=[sys.executable, "-c", "<sleep>"],
+        tab_key="upload-folder",
+        dry_run=True,
+        binary_path=sys.executable,
+    )
+
+    with pytest.raises(RuntimeError, match="timed out"):
+        execute_plan_via_run_controller(
+            plan,
+            profile_name="immich-pty-timeout-test",
+            timeout=0.3,
+        )
