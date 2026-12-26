@@ -13,7 +13,9 @@ permissions:
 
 jobs:
   refresh:
-    if: github.event.pull_request.head.ref == 'release-please--branches--master'
+    if: >-
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      github.event.pull_request.head.ref == 'release-please--branches--master'
     runs-on: ubuntu-latest
     steps:
       - name: Checkout release PR branch

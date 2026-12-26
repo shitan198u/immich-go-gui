@@ -2,11 +2,14 @@
 set -euo pipefail
 
 VERSION="${1:?Usage: verify_packaged_linux.sh <version> [screenshot_dir]}"
-SCREENSHOT_DIR="${2:-/tmp/smoke-screenshots}"
-
-mkdir -p "$SCREENSHOT_DIR"
-chmod 777 "$SCREENSHOT_DIR"
+if [ -n "${2:-}" ]; then
+  SCREENSHOT_DIR="$2"
+  mkdir -p "$SCREENSHOT_DIR"
+else
+  SCREENSHOT_DIR="$(mktemp -d "${TMPDIR:-/tmp}/immich-smoke-screenshots-XXXXXX")"
+fi
 SHOT_ABS_DIR="$(cd "$SCREENSHOT_DIR" && pwd)"
+echo "Saving smoke screenshots to $SHOT_ABS_DIR"
 
 echo "=== 1. Standalone binary smoke tests (app.dist/Immich-Go-GUI) ==="
 QT_QPA_PLATFORM=offscreen app.dist/Immich-Go-GUI --self-test
