@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import sys
 from datetime import UTC, datetime
 from pathlib import Path
 from unittest.mock import MagicMock
@@ -842,16 +843,29 @@ def test_confirm_dialog_preflight_passes_advanced_state(gui, monkeypatch):
         return ConnectionTestResult(ok=False, message="stop here")
 
     monkeypatch.setattr(
+        gui,
+        "check_binary_ready",
+        lambda: (True, ""),
+    )
+    monkeypatch.setattr(
         "gui.mixins.confirm_dialog.check_preflight_server_connection",
         _fake_preflight,
     )
+    warnings: list[tuple] = []
+
+    def _fake_warning(*a, **k):
+        warnings.append(a)
+        return __import__(
+            "PySide6.QtWidgets", fromlist=["QMessageBox"]
+        ).QMessageBox.StandardButton.No
+
     monkeypatch.setattr(
         "gui.mixins.confirm_dialog.QMessageBox.warning",
-        lambda *a, **k: (
-            __import__(
-                "PySide6.QtWidgets", fromlist=["QMessageBox"]
-            ).QMessageBox.StandardButton.No
-        ),
+        _fake_warning,
+    )
+    monkeypatch.setattr(
+        "gui.mixins.confirm_dialog.QMessageBox.critical",
+        _fake_warning,
     )
 
     gui.toggle_advanced(True)
@@ -862,12 +876,14 @@ def test_confirm_dialog_preflight_passes_advanced_state(gui, monkeypatch):
     gui.inputs["config"]["skip-ssl"].setChecked(True)
     gui.inputs["upload-immich"]["from-server"].setText("https://src.example")
     gui.inputs["upload-immich"]["from-api-key"].setText("src-key")
-    gui.adv_rows["upload-immich"]["from-skip-ssl"].set_state(
-        {"enabled": True, "value": False}
-    )
+    for key, row in gui.adv_rows.get("upload-immich", {}).items():
+        if key == "from-skip-ssl":
+            row.set_state({"enabled": True, "value": False})
+        else:
+            row.set_state({"enabled": False, "value": None})
 
     gui.show_confirm_dialog(is_dry_run=True)
-    assert len(calls) == 1
+    assert len(calls) == 1, f"Expected preflight call; warnings={warnings!r}"
     assert calls[0]["tab_key"] == "upload-immich"
     assert calls[0]["advanced_state"]["from-skip-ssl"] == {
         "enabled": True,
@@ -964,6 +980,10 @@ def test_build_plan_reports_errors_for_invalid_advanced_int_and_duration():
         assert not any(a.startswith("--concurrent-tasks") for a in plan.argv)
 
 
+@pytest.mark.skipif(
+    sys.platform.startswith("win"),
+    reason="POSIX-only reserved-name profile test (core.profile_manager uses fcntl when sys.platform != win)",
+)
 def test_existing_reserved_profile_accessible_on_non_windows(tmp_path, monkeypatch):
     from core.profile_manager import (
         active_profile_name,
