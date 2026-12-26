@@ -22,6 +22,7 @@ jobs:
   analyze-changes:
     name: 🔎 Analyze Changes
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     permissions:
       contents: read
     outputs:
@@ -39,7 +40,7 @@ jobs:
       is_doc_only: ${{ steps.gate.outputs.is_doc_only }}
     steps:
       - name: Checkout code
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
           persist-credentials: false
@@ -65,6 +66,7 @@ jobs:
   verify-linux:
     name: 🧪 Tests & Smoke (linux)
     runs-on: ubuntu-22.04
+    timeout-minutes: 45
     permissions:
       contents: read
       packages: read
@@ -73,7 +75,7 @@ jobs:
 
     steps:
       - name: Checkout Code
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
@@ -83,7 +85,7 @@ jobs:
           components: rustfmt, clippy
 
       - name: Cache Rust build artifacts
-        uses: Swatinem/rust-cache@v2
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: crates/alacritty_pty
           key: quality
@@ -118,7 +120,7 @@ jobs:
 
       - name: Upload PR GUI smoke screenshots
         if: always() && needs.analyze-changes.outputs.smoke_linux == 'true'
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: pr-smoke-screenshots-linux
           path: ${{ runner.temp }}/smoke-screenshots/*.png
@@ -126,7 +128,7 @@ jobs:
 
       - name: Upload PR real E2E failure logs
         if: failure() && needs.analyze-changes.outputs.smoke_linux == 'true'
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: pr-e2e-real-failure-logs
           path: ${{ runner.temp }}/e2e-logs/*.log
@@ -136,6 +138,7 @@ jobs:
   verify-windows:
     name: 🧪 Tests & Smoke (windows)
     runs-on: windows-latest
+    timeout-minutes: 45
     permissions:
       contents: read
       packages: read
@@ -144,7 +147,7 @@ jobs:
 
     steps:
       - name: Checkout Code
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
@@ -154,7 +157,7 @@ jobs:
           components: rustfmt, clippy
 
       - name: Cache Rust build artifacts
-        uses: Swatinem/rust-cache@v2
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: crates/alacritty_pty
           key: quality
@@ -181,7 +184,7 @@ jobs:
 
       - name: Upload PR GUI smoke screenshots
         if: always() && needs.analyze-changes.outputs.smoke_windows == 'true'
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: pr-smoke-screenshots-windows
           path: ${{ runner.temp }}/smoke-screenshots/*.png
@@ -191,6 +194,7 @@ jobs:
   verify-macos:
     name: 🧪 Tests & Smoke (macos)
     runs-on: macos-latest
+    timeout-minutes: 45
     permissions:
       contents: read
     needs: analyze-changes
@@ -198,7 +202,7 @@ jobs:
 
     steps:
       - name: Checkout Code
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
@@ -208,7 +212,7 @@ jobs:
           components: rustfmt, clippy
 
       - name: Cache Rust build artifacts
-        uses: Swatinem/rust-cache@v2
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: crates/alacritty_pty
           key: macos
@@ -234,7 +238,7 @@ jobs:
 
       - name: Upload PR GUI smoke screenshots
         if: always() && needs.analyze-changes.outputs.smoke_macos == 'true'
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: pr-smoke-screenshots-macos
           path: ${{ runner.temp }}/smoke-screenshots/*.png
@@ -244,13 +248,14 @@ jobs:
   quality:
     name: 🔍 Quality Checks
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     permissions:
       contents: read
     needs: analyze-changes
     if: needs.analyze-changes.outputs.run_quality == 'true'
     steps:
       - name: Checkout Code
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
           persist-credentials: false
@@ -261,7 +266,7 @@ jobs:
           components: rustfmt, clippy
 
       - name: Cache Rust build artifacts
-        uses: Swatinem/rust-cache@v2
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: crates/alacritty_pty
           key: quality
@@ -308,6 +313,7 @@ jobs:
   security-scan:
     name: 🔐 Security Scan
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     permissions:
       contents: read
       pull-requests: write
@@ -315,7 +321,7 @@ jobs:
     if: needs.analyze-changes.outputs.run_security == 'true'
     steps:
       - name: Checkout Code
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
@@ -336,13 +342,14 @@ jobs:
   docs-check:
     name: 📚 Docs Check
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     permissions:
       contents: read
     needs: analyze-changes
     if: needs.analyze-changes.outputs.run_docs == 'true'
     steps:
       - name: Checkout Code
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
           persist-credentials: false
@@ -351,7 +358,7 @@ jobs:
         uses: dtolnay/rust-toolchain@stable
 
       - name: Cache Rust build artifacts
-        uses: Swatinem/rust-cache@v2
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: crates/alacritty_pty
           key: docs
@@ -368,7 +375,7 @@ jobs:
       # mkdocs --strict validates markdown links, not image src attributes.
       # lychee catches missing local assets (favicon, screenshots) and broken URLs.
       - name: Link and asset check
-        uses: lycheeverse/lychee-action@v2
+        uses: lycheeverse/lychee-action@e7477775783ea5526144ba13e8db5eec57747ce8 # v2.9.0
         with:
           args: >-
             --offline
@@ -387,6 +394,7 @@ jobs:
   fast-feedback-complete:
     name: ✅ Fast Feedback Complete
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     permissions:
       actions: read
       contents: read
@@ -414,7 +422,7 @@ jobs:
 
       - name: Verify All Job Statuses
         id: verify
-        uses: actions/github-script@v9
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
         env:
           ANALYZE_STATUS: ${{ needs.analyze-changes.result }}
           VERIFY_LINUX_STATUS: ${{ needs.verify-linux.result }}
@@ -538,7 +546,7 @@ jobs:
       - name: Post PR Success Comment
         if: success() && github.event_name == 'pull_request'
         continue-on-error: true
-        uses: actions/github-script@v9
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
         env:
           IS_DOC_ONLY: ${{ needs.analyze-changes.outputs.is_doc_only }}
           HAS_CHECKS: ${{ steps.gate-check.outputs.has_checks }}

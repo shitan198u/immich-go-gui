@@ -37,20 +37,22 @@ on:
         required: false
         type: string
 
-permissions:
-  contents: write
-  packages: write
-  # Required for `gh workflow run release.yml`; the repo default is read-only.
-  actions: write
+permissions: {}
 
 jobs:
   manual-prerelease:
     name: 🎯 Create Manual Prerelease
     runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+      packages: write
+      # Required for `gh workflow run release.yml`; the repo default is read-only.
+      actions: write
 
     steps:
       - name: Checkout Code
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ github.event.inputs.branch }}
           fetch-depth: 0
@@ -61,7 +63,7 @@ jobs:
         uses: dtolnay/rust-toolchain@stable
 
       - name: Cache Rust build artifacts
-        uses: Swatinem/rust-cache@v2
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: crates/alacritty_pty
           key: manual-prerelease
@@ -84,12 +86,16 @@ jobs:
 
       - name: Calculate Version & Tag
         id: version
+        env:
+          INPUT_CUSTOM_VERSION: ${{ github.event.inputs.custom_version }}
+          INPUT_VERSION_TYPE: ${{ github.event.inputs.version_type }}
+          INPUT_PRERELEASE_SUFFIX: ${{ github.event.inputs.prerelease_suffix }}
         run: |
           LATEST_TAG=$(git describe --tags --abbrev=0 --match "v[0-9]*.[0-9]*.[0-9]*" --exclude "*-*" 2>/dev/null || echo "v1.0.1")
           echo "Latest stable tag: $LATEST_TAG"
 
-          if [[ -n "${{ github.event.inputs.custom_version }}" ]]; then
-            NEXT_VERSION="${{ github.event.inputs.custom_version }}"
+          if [[ -n "$INPUT_CUSTOM_VERSION" ]]; then
+            NEXT_VERSION="$INPUT_CUSTOM_VERSION"
             if [[ ! $NEXT_VERSION =~ ^v ]]; then
               NEXT_VERSION="v$NEXT_VERSION"
             fi
@@ -100,7 +106,7 @@ jobs:
               MINOR=${BASH_REMATCH[2]}
               PATCH=${BASH_REMATCH[3]}
 
-              case "${{ github.event.inputs.version_type }}" in
+              case "$INPUT_VERSION_TYPE" in
                 "major")
                   BASE_VER="v$((MAJOR + 1)).0.0"
                   ;;
@@ -117,7 +123,7 @@ jobs:
 
             DATE=$(date +"%Y%m%d")
             SHORT_COMMIT=$(git rev-parse --short HEAD)
-            PRERELEASE_VERSION="${BASE_VER}-${{ github.event.inputs.prerelease_suffix }}.${DATE}.${SHORT_COMMIT}"
+            PRERELEASE_VERSION="${BASE_VER}-$INPUT_PRERELEASE_SUFFIX.${DATE}.${SHORT_COMMIT}"
           fi
 
           echo "prerelease_version=$PRERELEASE_VERSION" >> $GITHUB_OUTPUT
@@ -131,19 +137,21 @@ jobs:
       - name: Create and Push Tag
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          INPUT_BRANCH: ${{ github.event.inputs.branch }}
+          INPUT_VERSION_TYPE: ${{ github.event.inputs.version_type }}
+          INPUT_PRERELEASE_SUFFIX: ${{ github.event.inputs.prerelease_suffix }}
         run: |
           gh auth setup-git
           PRERELEASE_VERSION="${{ steps.version.outputs.prerelease_version }}"
           SHORT_COMMIT=$(git rev-parse --short HEAD)
 
-          git tag -a "$PRERELEASE_VERSION" -m "Manual prerelease $PRERELEASE_VERSION from ${{ github.event.inputs.branch }} branch
+          git tag -a "$PRERELEASE_VERSION" -m "Manual prerelease $PRERELEASE_VERSION from $INPUT_BRANCH branch
 
           Built from commit: ${SHORT_COMMIT}
           Date: $(date -u)
-          Branch: ${{ github.event.inputs.branch }}
-          Version Type: ${{ github.event.inputs.version_type }}
-          Prerelease Type: ${{ github.event.inputs.prerelease_suffix }}"
-
+          Branch: $INPUT_BRANCH
+          Version Type: $INPUT_VERSION_TYPE
+          Prerelease Type: $INPUT_PRERELEASE_SUFFIX"
           git push origin "$PRERELEASE_VERSION"
 
       - name: Trigger Release Build Workflow
@@ -155,12 +163,14 @@ jobs:
           gh workflow run release.yml --repo ${{ github.repository }} --ref "$TAG_NAME" -f version="$RAW_VERSION"
 
       - name: Create Release Summary
+        env:
+          INPUT_BRANCH: ${{ github.event.inputs.branch }}
         run: |
           PRERELEASE_VERSION="${{ steps.version.outputs.prerelease_version }}"
           echo "## 🎯 Manual Prerelease Tagged Successfully!" >> $GITHUB_STEP_SUMMARY
           echo "" >> $GITHUB_STEP_SUMMARY
           echo "**Version Tag:** \`$PRERELEASE_VERSION\`" >> $GITHUB_STEP_SUMMARY
-          echo "**Source Branch:** \`${{ github.event.inputs.branch }}\`" >> $GITHUB_STEP_SUMMARY
+          echo "**Source Branch:** \`$INPUT_BRANCH\`" >> $GITHUB_STEP_SUMMARY
           echo "**Commit:** \`$(git rev-parse --short HEAD)\`" >> $GITHUB_STEP_SUMMARY
           echo "" >> $GITHUB_STEP_SUMMARY
           echo "🚀 **Triggered Multi-Platform Build Pipeline** (\`release.yml\`)" >> $GITHUB_STEP_SUMMARY

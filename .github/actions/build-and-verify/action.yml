@@ -49,7 +49,7 @@ runs:
       uses: dtolnay/rust-toolchain@stable
 
     - name: Cache Rust build artifacts
-      uses: Swatinem/rust-cache@v2
+      uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       with:
         workspaces: crates/alacritty_pty
         key: ${{ inputs.os-name }}
@@ -95,7 +95,7 @@ runs:
         max-size: 2G
 
     - name: Cache Nuitka build directory
-      uses: actions/cache@v6
+      uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
         path: |
           ~/.cache/Nuitka
@@ -241,7 +241,7 @@ runs:
 
     - name: Setup Node.js
       if: inputs.os-name == 'macos'
-      uses: actions/setup-node@v7
+      uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
       with:
         node-version: '22'
 
@@ -558,6 +558,7 @@ runs:
       if: inputs.os-name == 'linux' && inputs.run-real-e2e == 'true'
       shell: bash
       env:
+        INPUTS_VERSION: ${{ inputs.version }}
         E2E_INSTALL_DIR: ${{ runner.temp }}/immich-gui-e2e-server
         GITHUB_TOKEN: ${{ inputs.github-token }}
       run: |
@@ -569,7 +570,7 @@ runs:
         export IMMICH_GO_GUI_HEADLESS=1
         QT_QPA_PLATFORM=offscreen app.dist/Immich-Go-GUI --smoke-test-e2e
 
-        FLATPAK_BUNDLE="Immich-Go-GUI-${{ inputs.version }}-Linux-x86_64.flatpak"
+        FLATPAK_BUNDLE="Immich-Go-GUI-${INPUTS_VERSION}-Linux-x86_64.flatpak"
         FLATPAK_ID="io.github.shitan198u.immich-go-gui"
         if flatpak info --user "$FLATPAK_ID" >/dev/null 2>&1; then
           echo "ERROR: $FLATPAK_ID is already installed for --user; refusing to overwrite existing installation." >&2

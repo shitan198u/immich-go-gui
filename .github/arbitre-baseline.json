@@ -1,0 +1,157 @@
+{
+  "version": 1,
+  "entries": [
+    {
+      "file": ".github/actions/build-and-verify/action.yml",
+      "rule": "unpinned-uses",
+      "fingerprint": "c1cd2f87e4e4d396",
+      "context": "0f2db7d134f942f5",
+      "occurrence": 0,
+      "message": "action \"dtolnay/rust-toolchain@stable\" must be pinned to a full-length commit SHA like \"{owner}/{repo}@{sha}\" because the \"unpinned-uses\" rule is enabled"
+    },
+    {
+      "file": ".github/actions/build-and-verify/action.yml",
+      "rule": "cache-poisoning",
+      "fingerprint": "9eeac7e8fc307572",
+      "context": "916d143b5dbbc908",
+      "occurrence": 0,
+      "message": "swatinem/rust-cache restores a cache although .github/workflows/release.yml runs on pushed tags and calls this action, so a poisoned cache entry can end up in the published artifacts. remove this step or set \"lookup-only: true\", or set \"cache-mode: none\" on the job that calls this action"
+    },
+    {
+      "file": ".github/actions/build-and-verify/action.yml",
+      "rule": "cache-poisoning",
+      "fingerprint": "d81d394544254192",
+      "context": "4cc531f04b516aec",
+      "occurrence": 0,
+      "message": "hendrikmuhs/ccache-action restores a cache although .github/workflows/release.yml runs on pushed tags and calls this action, so a poisoned cache entry can end up in the published artifacts. remove this step, or set \"cache-mode: none\" on the job that calls this action"
+    },
+    {
+      "file": ".github/actions/build-and-verify/action.yml",
+      "rule": "cache-poisoning",
+      "fingerprint": "93918256870d7086",
+      "context": "993f329c51b87d1f",
+      "occurrence": 0,
+      "message": "actions/cache restores a cache although .github/workflows/release.yml runs on pushed tags and calls this action, so a poisoned cache entry can end up in the published artifacts. remove this step or set \"lookup-only: true\", or set \"cache-mode: none\" on the job that calls this action"
+    },
+    {
+      "file": ".github/actions/build-and-verify/action.yml",
+      "rule": "cache-poisoning",
+      "fingerprint": "78b4eb575e2f1b1f",
+      "context": "2dd4756aa74b869a",
+      "occurrence": 0,
+      "message": "actions/setup-node restores a cache although .github/workflows/release.yml runs on pushed tags and calls this action, so a poisoned cache entry can end up in the published artifacts. set \"package-manager-cache: false\". the action caches on its own when package.json has a \"packageManager\" field, or set \"cache-mode: none\" on the job that calls this action"
+    },
+    {
+      "file": ".github/actions/build-and-verify/action.yml",
+      "rule": "adhoc-packages",
+      "fingerprint": "12423994b79678bd",
+      "context": "1907ece80b0bb1c0",
+      "occurrence": 0,
+      "message": "command \"npm install\" installs a package outside of a lock file: its version and its dependencies are resolved anew on every run. add the package to package.json and commit the package-lock.json and install with `npm ci`"
+    },
+    {
+      "file": ".github/actions/build-and-verify/action.yml",
+      "rule": "unverified-download",
+      "fingerprint": "e3d153307815befe",
+      "context": "e990c5109898d87c",
+      "occurrence": 0,
+      "message": "the file \"appimagetool\" downloaded from \"https://github.com/AppImage/appimagetool/releases/download/${APPIMAGETOOL_VERSION}/appimagetool-x86_64.AppImage\" is made executable without a checksum or signature check in this script, so whatever the server (or anyone on the connection) sends is trusted. if it installs a tool, mise can install it and record its checksum in mise.lock (jdx/mise-action in CI). otherwise check the checksum or signature (sha256sum -c, gpg --verify, cosign verify-blob or gh attestation verify) before running the file"
+    },
+    {
+      "file": ".github/workflows/ci.yml",
+      "rule": "unpinned-uses",
+      "fingerprint": "680e3c642c08b97e",
+      "context": "1c8a935cd64a4ca9",
+      "occurrence": 0,
+      "message": "action \"dtolnay/rust-toolchain@stable\" must be pinned to a full-length commit SHA like \"{owner}/{repo}@{sha}\" because the \"unpinned-uses\" rule is enabled"
+    },
+    {
+      "file": ".github/workflows/ci.yml",
+      "rule": "unpinned-uses",
+      "fingerprint": "6db3cbb307a28018",
+      "context": "3f60bb2627379462",
+      "occurrence": 0,
+      "message": "action \"dtolnay/rust-toolchain@stable\" must be pinned to a full-length commit SHA like \"{owner}/{repo}@{sha}\" because the \"unpinned-uses\" rule is enabled"
+    },
+    {
+      "file": ".github/workflows/ci.yml",
+      "rule": "unpinned-uses",
+      "fingerprint": "4d4cce650d4864fd",
+      "context": "3a86c6f9f6ba87ed",
+      "occurrence": 0,
+      "message": "action \"dtolnay/rust-toolchain@stable\" must be pinned to a full-length commit SHA like \"{owner}/{repo}@{sha}\" because the \"unpinned-uses\" rule is enabled"
+    },
+    {
+      "file": ".github/workflows/docs.yml",
+      "rule": "unpinned-uses",
+      "fingerprint": "a2c9a349991bcb93",
+      "context": "7e6dfc8b9c414328",
+      "occurrence": 0,
+      "message": "action \"dtolnay/rust-toolchain@stable\" must be pinned to a full-length commit SHA like \"{owner}/{repo}@{sha}\" because the \"unpinned-uses\" rule is enabled"
+    },
+    {
+      "file": ".github/workflows/manual-prerelease.yml",
+      "rule": "unpinned-uses",
+      "fingerprint": "b81296dd2522388d",
+      "context": "8d1f66d341d0ff07",
+      "occurrence": 0,
+      "message": "action \"dtolnay/rust-toolchain@stable\" must be pinned to a full-length commit SHA like \"{owner}/{repo}@{sha}\" because the \"unpinned-uses\" rule is enabled"
+    },
+    {
+      "file": ".github/workflows/pr-fast-feedback.yml",
+      "rule": "unpinned-uses",
+      "fingerprint": "f7044cf70452b973",
+      "context": "84ff43c5ddc04d48",
+      "occurrence": 0,
+      "message": "action \"dtolnay/rust-toolchain@stable\" must be pinned to a full-length commit SHA like \"{owner}/{repo}@{sha}\" because the \"unpinned-uses\" rule is enabled"
+    },
+    {
+      "file": ".github/workflows/pr-fast-feedback.yml",
+      "rule": "unpinned-uses",
+      "fingerprint": "79063ef476c571ca",
+      "context": "e80daa649352360e",
+      "occurrence": 0,
+      "message": "action \"dtolnay/rust-toolchain@stable\" must be pinned to a full-length commit SHA like \"{owner}/{repo}@{sha}\" because the \"unpinned-uses\" rule is enabled"
+    },
+    {
+      "file": ".github/workflows/pr-fast-feedback.yml",
+      "rule": "unpinned-uses",
+      "fingerprint": "b12962c5542b8327",
+      "context": "d3de2ee8400a2728",
+      "occurrence": 0,
+      "message": "action \"dtolnay/rust-toolchain@stable\" must be pinned to a full-length commit SHA like \"{owner}/{repo}@{sha}\" because the \"unpinned-uses\" rule is enabled"
+    },
+    {
+      "file": ".github/workflows/pr-fast-feedback.yml",
+      "rule": "unpinned-uses",
+      "fingerprint": "680e3c642c08b97e",
+      "context": "1c8a935cd64a4ca9",
+      "occurrence": 0,
+      "message": "action \"dtolnay/rust-toolchain@stable\" must be pinned to a full-length commit SHA like \"{owner}/{repo}@{sha}\" because the \"unpinned-uses\" rule is enabled"
+    },
+    {
+      "file": ".github/workflows/pr-fast-feedback.yml",
+      "rule": "unpinned-uses",
+      "fingerprint": "a3dbb40388d61db5",
+      "context": "72aebde64856230b",
+      "occurrence": 0,
+      "message": "action \"actions/dependency-review-action@v5\" must be pinned to a full-length commit SHA like \"{owner}/{repo}@{sha}\" because the \"unpinned-uses\" rule is enabled"
+    },
+    {
+      "file": ".github/workflows/pr-fast-feedback.yml",
+      "rule": "unpinned-uses",
+      "fingerprint": "f68e4a99637ebd30",
+      "context": "48af6a56c8dd9497",
+      "occurrence": 0,
+      "message": "action \"dtolnay/rust-toolchain@stable\" must be pinned to a full-length commit SHA like \"{owner}/{repo}@{sha}\" because the \"unpinned-uses\" rule is enabled"
+    },
+    {
+      "file": ".github/workflows/release.yml",
+      "rule": "unpinned-uses",
+      "fingerprint": "6db3cbb307a28018",
+      "context": "3f60bb2627379462",
+      "occurrence": 0,
+      "message": "action \"dtolnay/rust-toolchain@stable\" must be pinned to a full-length commit SHA like \"{owner}/{repo}@{sha}\" because the \"unpinned-uses\" rule is enabled"
+    }
+  ]
+}
