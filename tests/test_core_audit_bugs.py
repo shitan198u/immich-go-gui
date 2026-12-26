@@ -183,10 +183,13 @@ def test_profile_copy_and_rename_succeed_with_keyring_disabled(tmp_path, monkeyp
     clear_profiles_cache()
 
     create_profile("alpha")
-    profile_config_path("alpha").write_text('server = "http://a"\n', encoding="utf-8")
+    profile_config_path("alpha").write_text(
+        'server = "http://a"\n\n[secrets]\nprovider = "config"\n',
+        encoding="utf-8",
+    )
     profile_secrets_path("alpha").write_text('api_key = "secret-a"\n', encoding="utf-8")
 
-    # Should not call SecretStore.copy_secrets when keyring is disabled
+    # Should not call SecretStore.copy_secrets for file-backed profile
     monkeypatch.setattr(
         SecretStore,
         "copy_secrets",
@@ -205,6 +208,76 @@ def test_profile_copy_and_rename_succeed_with_keyring_disabled(tmp_path, monkeyp
         profile_secrets_path("gamma").read_text(encoding="utf-8")
         == 'api_key = "secret-a"\n'
     )
+
+
+def test_profile_copy_and_rename_fail_closed_when_keyring_disabled(
+    tmp_path, monkeypatch
+):
+    cfg_dir = tmp_path / "cfg"
+    monkeypatch.setenv("IMMICH_GO_GUI_CONFIG", str(cfg_dir / "config.toml"))
+    monkeypatch.setenv("IMMICH_GO_GUI_NO_KEYRING", "1")
+    monkeypatch.delenv("IMMICH_GO_GUI_API_KEY", raising=False)
+    monkeypatch.delenv("IMMICH_GO_GUI_ADMIN_API_KEY", raising=False)
+    clear_profiles_cache()
+
+    create_profile("alpha")
+    profile_config_path("alpha").write_text(
+        '[server]\nurl = "http://a"\n\n[secrets]\nprovider = "keyring"\n',
+        encoding="utf-8",
+    )
+
+    with pytest.raises(RuntimeError, match="keyring is disabled"):
+        create_profile("beta", copy_from="alpha")
+    assert not profile_dir("beta").exists()
+
+    with pytest.raises(RuntimeError, match="keyring is disabled"):
+        rename_profile("alpha", "gamma")
+    assert profile_dir("alpha").exists()
+    assert not profile_dir("gamma").exists()
+
+
+def test_file_backed_profile_copy_and_rename_ignore_broken_keyring(
+    tmp_path, monkeypatch
+):
+    cfg_dir = tmp_path / "cfg"
+    monkeypatch.setenv("IMMICH_GO_GUI_CONFIG", str(cfg_dir / "config.toml"))
+    monkeypatch.delenv("IMMICH_GO_GUI_NO_KEYRING", raising=False)
+    clear_profiles_cache()
+
+    monkeypatch.setattr(
+        SecretStore,
+        "copy_secrets",
+        staticmethod(lambda _s, _d: (_ for _ in ()).throw(RuntimeError("kr down"))),
+    )
+
+    # provider = "file"
+    create_profile("fileprof")
+    profile_config_path("fileprof").write_text(
+        '[secrets]\nprovider = "file"\n', encoding="utf-8"
+    )
+    profile_secrets_path("fileprof").write_text(
+        'api_key = "file-key"\n', encoding="utf-8"
+    )
+    create_profile("fileprof_copy", copy_from="fileprof")
+    assert (
+        profile_secrets_path("fileprof_copy").read_text(encoding="utf-8")
+        == 'api_key = "file-key"\n'
+    )
+    rename_profile("fileprof_copy", "fileprof_renamed")
+    assert profile_dir("fileprof_renamed").exists()
+
+    # provider = "keyring" with authoritative _file_override_keys for both keys
+    create_profile("overrideprof")
+    profile_config_path("overrideprof").write_text(
+        '[secrets]\nprovider = "keyring"\n', encoding="utf-8"
+    )
+    profile_secrets_path("overrideprof").write_text(
+        'api_key = "k1"\nadmin_api_key = "k2"\n_file_override_keys = ["api_key", "admin_api_key"]\n',
+        encoding="utf-8",
+    )
+    create_profile("overrideprof_copy", copy_from="overrideprof")
+    rename_profile("overrideprof_copy", "overrideprof_renamed")
+    assert profile_dir("overrideprof_renamed").exists()
 
 
 def test_rename_profile_case_only_uses_two_step_and_preserves_secrets(
@@ -242,6 +315,7 @@ def test_rename_profile_case_only_uses_two_step_and_preserves_secrets(
     )
     monkeypatch.setattr(Path, "rename", _spy_rename)
     monkeypatch.setattr(SecretStore, "copy_secrets", staticmethod(lambda _s, _d: True))
+    monkeypatch.setattr(SecretStore, "slots_alias", staticmethod(lambda _a, _b: True))
     monkeypatch.setattr(
         SecretStore,
         "clear_secret",
@@ -257,6 +331,79 @@ def test_rename_profile_case_only_uses_two_step_and_preserves_secrets(
     assert cleared == []
 
 
+def test_rename_profile_case_only_clears_slots_on_case_sensitive_keyring(
+    tmp_path, monkeypatch
+):
+    cfg_dir = tmp_path / "cfg"
+    monkeypatch.setenv("IMMICH_GO_GUI_CONFIG", str(cfg_dir / "config.toml"))
+    monkeypatch.delenv("IMMICH_GO_GUI_NO_KEYRING", raising=False)
+    clear_profiles_cache()
+
+    create_profile("work")
+    cleared: list[tuple[str, str]] = []
+    monkeypatch.setattr(SecretStore, "copy_secrets", staticmethod(lambda _s, _d: True))
+    monkeypatch.setattr(SecretStore, "slots_alias", staticmethod(lambda _a, _b: False))
+    monkeypatch.setattr(
+        SecretStore,
+        "clear_secret",
+        staticmethod(lambda p, k: cleared.append((p, k))),
+    )
+
+    # Case-sensitive keyring: old slot MUST be cleared on success
+    rename_profile("work", "Work")
+    assert cleared == [("work", "api_key"), ("work", "admin_api_key")]
+
+    # Case-sensitive keyring: new slot MUST be cleared on rollback
+    cleared.clear()
+    monkeypatch.setattr(
+        "core.run_history.rebase_run_history_profile",
+        lambda _o, _n: (_ for _ in ()).throw(RuntimeError("rebase fail")),
+    )
+    with pytest.raises(RuntimeError, match="rebase fail"):
+        rename_profile("Work", "work")
+    assert cleared == [("work", "api_key"), ("work", "admin_api_key")]
+
+
+def test_slots_alias_probes_backend_semantics(monkeypatch):
+    monkeypatch.delenv("IMMICH_GO_GUI_NO_KEYRING", raising=False)
+
+    # Case-sensitive backend
+    cs_store: dict[str, str] = {"work:api_key": "keep-me"}
+
+    class _CaseSensitiveKR:
+        def set_password(self, _svc, user, val):
+            cs_store[user] = val
+
+        def get_password(self, _svc, user):
+            return cs_store.get(user)
+
+        def delete_password(self, _svc, user):
+            cs_store.pop(user, None)
+
+    monkeypatch.setattr("core.config_manager._get_keyring", lambda: _CaseSensitiveKR())
+    assert SecretStore.slots_alias("work", "Work") is False
+    assert cs_store == {"work:api_key": "keep-me"}
+
+    # Case-insensitive backend
+    ci_store: dict[str, str] = {"work:api_key": "keep-me"}
+
+    class _CaseInsensitiveKR:
+        def set_password(self, _svc, user, val):
+            ci_store[user.lower()] = val
+
+        def get_password(self, _svc, user):
+            return ci_store.get(user.lower())
+
+        def delete_password(self, _svc, user):
+            ci_store.pop(user.lower(), None)
+
+    monkeypatch.setattr(
+        "core.config_manager._get_keyring", lambda: _CaseInsensitiveKR()
+    )
+    assert SecretStore.slots_alias("work", "Work") is True
+    assert ci_store == {"work:api_key": "keep-me"}
+
+
 def test_rename_profile_case_only_rollback_never_clears_secrets(tmp_path, monkeypatch):
     cfg_dir = tmp_path / "cfg"
     monkeypatch.setenv("IMMICH_GO_GUI_CONFIG", str(cfg_dir / "config.toml"))
@@ -266,6 +413,7 @@ def test_rename_profile_case_only_rollback_never_clears_secrets(tmp_path, monkey
     create_profile("work")
     cleared: list[tuple[str, str]] = []
     monkeypatch.setattr(SecretStore, "copy_secrets", staticmethod(lambda _s, _d: True))
+    monkeypatch.setattr(SecretStore, "slots_alias", staticmethod(lambda _a, _b: True))
     monkeypatch.setattr(
         SecretStore,
         "clear_secret",
@@ -638,3 +786,258 @@ def test_advanced_flags_int_and_duration_validation_and_safe_args():
         {"concurrent-tasks": {"enabled": True, "value": "nope"}},
     )
     assert res_bad.errors and "integer" in res_bad.errors[0]
+
+
+# ── PR #215 CodeRabbit review regression tests ──────────────────────
+
+
+def test_delete_profile_holds_lock_through_cleanup(tmp_path, monkeypatch):
+    from core import profile_manager
+
+    cfg_dir = tmp_path / "cfg"
+    monkeypatch.setenv("IMMICH_GO_GUI_CONFIG", str(cfg_dir / "config.toml"))
+    clear_profiles_cache()
+
+    create_profile("work")
+    pdir = profile_dir("work")
+    (pdir / "config.toml").write_text("x = 1\n", encoding="utf-8")
+
+    observed_depths: list[int] = []
+    orig_rmtree = profile_manager.shutil.rmtree
+
+    def _spy_rmtree(path, *args, **kwargs):
+        observed_depths.append(
+            getattr(profile_manager._profiles_file_lock_depth, "depth", 0)
+        )
+        return orig_rmtree(path, *args, **kwargs)
+
+    def _spy_clear(_profile, _key):
+        observed_depths.append(
+            getattr(profile_manager._profiles_file_lock_depth, "depth", 0)
+        )
+
+    monkeypatch.setattr(profile_manager.shutil, "rmtree", _spy_rmtree)
+    monkeypatch.setattr(SecretStore, "clear_secret", staticmethod(_spy_clear))
+
+    delete_profile("work")
+    assert not pdir.exists()
+    assert len(observed_depths) == 3  # rmtree + api_key + admin_api_key
+    assert all(d >= 1 for d in observed_depths)
+
+
+def test_confirm_dialog_preflight_passes_advanced_state(gui, monkeypatch):
+    calls: list[dict] = []
+
+    def _fake_preflight(
+        tab_key, config_state, tab_state=None, timeout=3.0, advanced_state=None
+    ):
+        calls.append(
+            {
+                "tab_key": tab_key,
+                "config_state": config_state,
+                "tab_state": tab_state,
+                "advanced_state": advanced_state,
+            }
+        )
+        return ConnectionTestResult(ok=False, message="stop here")
+
+    monkeypatch.setattr(
+        "gui.mixins.confirm_dialog.check_preflight_server_connection",
+        _fake_preflight,
+    )
+    monkeypatch.setattr(
+        "gui.mixins.confirm_dialog.QMessageBox.warning",
+        lambda *a, **k: (
+            __import__(
+                "PySide6.QtWidgets", fromlist=["QMessageBox"]
+            ).QMessageBox.StandardButton.No
+        ),
+    )
+
+    gui.toggle_advanced(True)
+    gui.stacked_widget.setCurrentIndex(1)  # upload page
+    gui.upload_tabs.setCurrentIndex(4)  # upload-immich
+    gui.inputs["config"]["server"].setText("https://dest.example")
+    gui.inputs["config"]["api_key"].setText("dest-key")
+    gui.inputs["config"]["skip-ssl"].setChecked(True)
+    gui.inputs["upload-immich"]["from-server"].setText("https://src.example")
+    gui.inputs["upload-immich"]["from-api-key"].setText("src-key")
+    gui.adv_rows["upload-immich"]["from-skip-ssl"].set_state(
+        {"enabled": True, "value": False}
+    )
+
+    gui.show_confirm_dialog(is_dry_run=True)
+    assert len(calls) == 1
+    assert calls[0]["tab_key"] == "upload-immich"
+    assert calls[0]["advanced_state"]["from-skip-ssl"] == {
+        "enabled": True,
+        "value": False,
+    }
+
+
+def test_recover_interrupted_rename_rolls_back_and_completes_forward(
+    tmp_path, monkeypatch
+):
+    import json
+
+    from core.profile_manager import (
+        _rename_marker_path,
+        ensure_default_profile,
+        profiles_root,
+    )
+
+    cfg_dir = tmp_path / "cfg"
+    monkeypatch.setenv("IMMICH_GO_GUI_CONFIG", str(cfg_dir / "config.toml"))
+    clear_profiles_cache()
+
+    # Rollback case: index still has "work", directory stranded at .rename-123-abc
+    create_profile("work")
+    stranded = profiles_root() / ".rename-123-abc"
+    profile_dir("work").rename(stranded)
+    (stranded / "marker.txt").write_text("alive", encoding="utf-8")
+    _rename_marker_path().write_text(
+        json.dumps(
+            {"old_name": "work", "new_name": "Work", "tmp_name": ".rename-123-abc"}
+        ),
+        encoding="utf-8",
+    )
+
+    ensure_default_profile()
+    assert not stranded.exists()
+    assert not _rename_marker_path().exists()
+    assert (profile_dir("work") / "marker.txt").read_text(encoding="utf-8") == "alive"
+
+    # Forward case: index already has "Work", directory stranded at .rename-456-def
+    from core.profile_manager import global_profiles_path
+
+    idx_text = global_profiles_path().read_text(encoding="utf-8")
+    global_profiles_path().write_text(
+        idx_text.replace('name = "work"', 'name = "Work"'),
+        encoding="utf-8",
+    )
+    clear_profiles_cache()
+    stranded2 = profiles_root() / ".rename-456-def"
+    profile_dir("work").rename(stranded2)
+    _rename_marker_path().write_text(
+        json.dumps(
+            {"old_name": "work", "new_name": "Work", "tmp_name": ".rename-456-def"}
+        ),
+        encoding="utf-8",
+    )
+
+    ensure_default_profile()
+    assert not stranded2.exists()
+    assert not _rename_marker_path().exists()
+    assert (profile_dir("Work") / "marker.txt").read_text(encoding="utf-8") == "alive"
+
+
+def test_load_config_does_not_overwrite_string_schema_version(tmp_path):
+    from core.config_manager import get_config_load_warning
+
+    cfg_path = tmp_path / "config.toml"
+    original = (
+        'schema_version = "3"\n\n'
+        "[server]\n"
+        'url = "https://immich.example"\n\n'
+        "[custom]\n"
+        'preserve_me = "yes"\n'
+    )
+    cfg_path.write_text(original, encoding="utf-8")
+
+    cfg = load_config(path=cfg_path, profile_name="default")
+    assert cfg.server_url == "https://immich.example"
+    assert get_config_load_warning() is not None
+    # File on disk must remain untouched (no in-place migration/overwrite)
+    assert cfg_path.read_text(encoding="utf-8") == original
+
+
+def test_build_plan_reports_errors_for_invalid_advanced_int_and_duration():
+    for bad_val in ("", "abc", 0, 999, True):
+        plan = build_plan_from_state(
+            tab_key="upload-folder",
+            config_state={"server": "http://localhost:2283", "api_key": "k"},
+            tab_state={"path": "/photos"},
+            advanced_state={"concurrent-tasks": {"enabled": True, "value": bad_val}},
+            binary_path="./immich-go",
+        )
+        assert plan.errors, f"Expected plan.errors for concurrent-tasks={bad_val!r}"
+        assert not any(a.startswith("--concurrent-tasks") for a in plan.argv)
+
+
+def test_existing_reserved_profile_accessible_on_non_windows(tmp_path, monkeypatch):
+    from core.profile_manager import (
+        active_profile_name,
+        global_profiles_path,
+        list_profiles,
+        profiles_root,
+    )
+
+    monkeypatch.setattr("core.profile_manager.sys.platform", "linux")
+    cfg_dir = tmp_path / "cfg"
+    monkeypatch.setenv("IMMICH_GO_GUI_CONFIG", str(cfg_dir / "config.toml"))
+    clear_profiles_cache()
+
+    idx_path = global_profiles_path()
+    idx_path.parent.mkdir(parents=True, exist_ok=True)
+    idx_path.write_text(
+        "schema_version = 1\n"
+        'active_profile = "CON"\n\n'
+        '[[profiles]]\nname = "default"\n\n'
+        '[[profiles]]\nname = "CON"\n',
+        encoding="utf-8",
+    )
+    con_dir = profiles_root() / "CON"
+    con_dir.mkdir(parents=True, exist_ok=True)
+    (con_dir / "config.toml").write_text('[secrets]\nprovider = "config"\n')
+    clear_profiles_cache()
+
+    # Pre-existing reserved profile stays accessible and active on Linux/macOS
+    assert active_profile_name() == "CON"
+    assert "CON" in [p.name for p in list_profiles()]
+
+    # Creating or renaming TO a reserved name is still rejected
+    with pytest.raises(ValueError, match="Windows"):
+        create_profile("PRN")
+    with pytest.raises(ValueError, match="Windows"):
+        rename_profile("CON", "AUX")
+
+    # Renaming FROM a pre-existing reserved name succeeds
+    rename_profile("CON", "portable")
+    assert "portable" in [p.name for p in list_profiles()]
+    assert "CON" not in [p.name for p in list_profiles()]
+    assert active_profile_name() == "portable"
+
+
+def test_date_range_expands_mixed_precision_for_cli():
+    # Advanced date-range
+    adv_plan = build_plan_from_state(
+        tab_key="upload-folder",
+        config_state={"server": "http://localhost:2283", "api_key": "k"},
+        tab_state={"path": "/photos"},
+        advanced_state={"date-range": {"enabled": True, "value": "2024-05,2024"}},
+        binary_path="./immich-go",
+    )
+    assert "--date-range=2024-05-01,2024-12-31" in adv_plan.argv
+
+    # Single-segment stays compact
+    single_plan = build_plan_from_state(
+        tab_key="upload-folder",
+        config_state={"server": "http://localhost:2283", "api_key": "k"},
+        tab_state={"path": "/photos"},
+        advanced_state={"date-range": {"enabled": True, "value": "2024"}},
+        binary_path="./immich-go",
+    )
+    assert "--date-range=2024" in single_plan.argv
+
+    # Simple from-date-range on upload-immich
+    simple_plan = build_plan_from_state(
+        tab_key="upload-immich",
+        config_state={"server": "http://dest:2283", "api_key": "k"},
+        tab_state={
+            "from-server": "http://src:2283",
+            "from-api-key": "sk",
+            "from-date-range": "2024-05-15,2024-05",
+        },
+        binary_path="./immich-go",
+    )
+    assert "--from-date-range=2024-05-15,2024-05-31" in simple_plan.argv

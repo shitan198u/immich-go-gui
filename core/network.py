@@ -431,7 +431,10 @@ def check_preflight_server_connection(
 ) -> ConnectionTestResult:
     """Pre-flight check for server connectivity before execution.
 
-    Only runs if tab_key is in SERVER_REQUIRED_TABS.
+    Only runs if tab_key is in SERVER_REQUIRED_TABS. Callers that expose
+    advanced flags should pass *advanced_state* so an enabled
+    ``from-skip-ssl=false`` override enforces TLS verification on the
+    ``upload-immich`` source check even when global ``skip-ssl`` is enabled.
     """
     from core.cli_schema import SERVER_REQUIRED_TABS
 

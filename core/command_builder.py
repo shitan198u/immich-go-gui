@@ -20,8 +20,8 @@ from .cli_schema import (
 from .models import CommandPlan, ValidationResult
 from .network import normalize_server_url
 from .validation import (
-    clean_date_range,
     expand_source_paths,
+    normalize_date_range_for_cli,
     normalize_list_csv,
     validate_destination_folder,
     validate_server_url,
@@ -170,7 +170,9 @@ def _emit_positional_owned_flags(
     if tab_key in ("upload-immich", "archive-immich"):
         dr = str(tab_state.get("from-date-range", "")).strip()
         if dr:
-            emitter.add_option("from-date-range", clean_date_range(dr), source="simple")
+            emitter.add_option(
+                "from-date-range", normalize_date_range_for_cli(dr), source="simple"
+            )
         for album in normalize_list_csv(tab_state.get("from-albums", "")):
             emitter.add_option("from-albums", album, source="simple")
 

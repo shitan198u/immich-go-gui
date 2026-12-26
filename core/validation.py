@@ -60,6 +60,28 @@ def clean_date_range(text: str) -> str:
     return ",".join(parts)
 
 
+def normalize_date_range_for_cli(text: str) -> str:
+    """Normalize a date range string for immich-go CLI emission.
+
+    Single-segment inputs (``YYYY``, ``YYYY-MM``, ``YYYY-MM-DD``) remain
+    compact after whitespace stripping. Two-endpoint ranges (``start,end``)
+    expand partial endpoints to ``YYYY-MM-DD,YYYY-MM-DD`` (start of period
+    for the start endpoint, end of period for the end endpoint) because
+    immich-go requires full dates on two-endpoint ranges.
+    """
+    cleaned = clean_date_range(text)
+    if not cleaned:
+        return ""
+    parts = cleaned.split(",")
+    if len(parts) != 2:
+        return cleaned
+    dt_start, err_start = _parse_partial_date(parts[0], end_of_period=False)
+    dt_end, err_end = _parse_partial_date(parts[1], end_of_period=True)
+    if err_start or err_end or dt_start is None or dt_end is None:
+        return cleaned
+    return f"{dt_start.strftime('%Y-%m-%d')},{dt_end.strftime('%Y-%m-%d')}"
+
+
 _RE_YEAR = re.compile(r"^\d{4}$")
 _RE_YEAR_MONTH = re.compile(r"^\d{4}-\d{2}$")
 _RE_YEAR_MONTH_DAY = re.compile(r"^\d{4}-\d{2}-\d{2}$")

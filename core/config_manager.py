@@ -175,6 +175,41 @@ class SecretStore:
             return ""
 
     @staticmethod
+    def slots_alias(profile_a: str, profile_b: str) -> bool:
+        """Return True if *profile_a* and *profile_b* resolve to the same keyring slot.
+
+        Probes the active keyring backend using a temporary key so filesystem
+        case-sensitivity is never conflated with keyring case-sensitivity.
+        Fails safe (returns True) if the backend cannot be probed.
+        """
+        if profile_a == profile_b:
+            return True
+        if profile_a.lower() != profile_b.lower():
+            return False
+        if _keyring_disabled():
+            return True
+        import uuid
+
+        probe_key = f"__alias_probe_{uuid.uuid4().hex}"
+        probe_val = uuid.uuid4().hex
+        service = SecretStore._service_name()
+        user_a = SecretStore._make_keyring_user(profile_a, probe_key)
+        user_b = SecretStore._make_keyring_user(profile_b, probe_key)
+        with _secret_store_lock:
+            kr = _get_keyring()
+            try:
+                kr.set_password(service, user_a, probe_val)
+                seen = kr.get_password(service, user_b)
+                return seen == probe_val
+            except Exception:
+                return True
+            finally:
+                try:
+                    kr.delete_password(service, user_a)
+                except Exception:
+                    pass
+
+    @staticmethod
     def copy_secrets(src_profile: str, dst_profile: str) -> bool:
         if _keyring_disabled():
             return False
@@ -412,11 +447,21 @@ def load_config(path: Path | None = None, profile_name: str | None = None) -> Ap
         return cfg
 
     raw_schema = data.get("schema_version", 2)
-    if isinstance(raw_schema, bool) or not isinstance(raw_schema, int):
+    schema_is_valid_int = isinstance(raw_schema, int) and not isinstance(
+        raw_schema, bool
+    )
+    schema_is_legacy_int = schema_is_valid_int and raw_schema in (1, 2)
+    if not schema_is_valid_int:
         _log.warning(
-            "Invalid schema_version %r in %s; defaulting to 2", raw_schema, path
+            "Invalid schema_version %r in %s; leaving file untouched",
+            raw_schema,
+            path,
         )
-        schema_version = 2
+        _config_load_warning = (
+            f"Configuration file at {path} has an unrecognized schema_version "
+            f"({raw_schema!r}) and was left unmodified."
+        )
+        schema_version = 3
     else:
         schema_version = raw_schema
     cfg.schema_version = schema_version
@@ -453,7 +498,7 @@ def load_config(path: Path | None = None, profile_name: str | None = None) -> Ap
         sec = {}
     cfg.secrets_provider = sec.get("provider", "keyring")
 
-    if schema_version < 3:
+    if schema_is_legacy_int:
         form_state = data.get("form_state", {})
         if isinstance(form_state, dict):
             migrated_timeout = _extract_legacy_client_timeout(form_state)
