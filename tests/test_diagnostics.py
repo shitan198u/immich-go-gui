@@ -232,6 +232,7 @@ def test_export_diagnostics_redacts_secret_spanning_tail_boundary(
 
 
 def test_open_monitor_log_folder_uses_profile_logs_or_custom(tmp_path, monkeypatch):
+    from pathlib import Path
     from types import SimpleNamespace
 
     from PySide6.QtGui import QDesktopServices
@@ -255,9 +256,9 @@ def test_open_monitor_log_folder_uses_profile_logs_or_custom(tmp_path, monkeypat
 
     host = _Host()
     host.open_monitor_log_folder()
-    assert opened[-1] == str(profile_dir("work") / "logs")
+    assert Path(opened[-1]) == profile_dir("work") / "logs"
 
     custom = tmp_path / "custom-logs"
     host.monitor_config = SimpleNamespace(log_dir=str(custom))
     host.open_monitor_log_folder()
-    assert opened[-1] == str(custom)
+    assert Path(opened[-1]) == custom
