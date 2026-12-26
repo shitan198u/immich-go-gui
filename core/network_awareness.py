@@ -8,6 +8,7 @@ import logging
 import os
 import subprocess
 import sys
+import threading
 from enum import Enum
 from urllib.parse import urlsplit
 
@@ -37,13 +38,48 @@ class NetworkMonitor:
         allowed_ssids: list[str] | None = None,
         server_url: str = "",
     ):
+        self._lock = threading.Lock()
         self._policy = policy
         self._allowed_ssids = set(allowed_ssids or [])
         self._server_url = (server_url or "").strip()
+        self._generation = 0
+
+    @property
+    def generation(self) -> int:
+        """Monotonic counter bumped whenever policy, SSIDs, or server URL change."""
+        with self._lock:
+            return self._generation
 
     def set_server_url(self, server_url: str) -> None:
         """Update the target server URL used for reachability checks."""
-        self._server_url = (server_url or "").strip()
+        with self._lock:
+            cleaned = (server_url or "").strip()
+            if cleaned != self._server_url:
+                self._server_url = cleaned
+                self._generation += 1
+
+    def update_policy(
+        self,
+        policy: NetworkPolicy,
+        allowed_ssids: list[str] | None = None,
+        server_url: str | None = None,
+    ) -> int:
+        """Atomically update network policy, allowed SSIDs, and optionally server URL."""
+        with self._lock:
+            new_ssids = set(allowed_ssids or [])
+            new_server = (
+                self._server_url if server_url is None else (server_url or "").strip()
+            )
+            if (
+                policy != self._policy
+                or new_ssids != self._allowed_ssids
+                or new_server != self._server_url
+            ):
+                self._policy = policy
+                self._allowed_ssids = new_ssids
+                self._server_url = new_server
+                self._generation += 1
+            return self._generation
 
     def check_status(self) -> NetworkStatus:
         """Check current network state against policy.
@@ -51,30 +87,33 @@ class NetworkMonitor:
         Returns:
             NetworkStatus indicating if uploads should be allowed.
         """
+        with self._lock:
+            policy = self._policy
+            allowed_ssids = frozenset(self._allowed_ssids)
+            server_url = self._server_url
+
         # Check if online (prefer configured Immich server so LAN-only setups work)
         online = (
-            self._is_server_reachable(self._server_url)
-            if self._server_url
-            else self._is_online()
+            self._is_server_reachable(server_url) if server_url else self._is_online()
         )
         if not online:
             return NetworkStatus.BLOCKED_OFFLINE
 
-        if self._policy == NetworkPolicy.ALWAYS:
+        if policy == NetworkPolicy.ALWAYS:
             return NetworkStatus.ALLOWED
 
         # Check metered
-        if self._policy == NetworkPolicy.NO_METERED:
+        if policy == NetworkPolicy.NO_METERED:
             if self._is_metered():
                 return NetworkStatus.BLOCKED_METERED
             return NetworkStatus.ALLOWED
 
         # Check SSID
-        if self._policy == NetworkPolicy.SSID_ONLY:
+        if policy == NetworkPolicy.SSID_ONLY:
             current_ssid = self._get_ssid()
             if not current_ssid:
                 return NetworkStatus.UNKNOWN
-            if current_ssid not in self._allowed_ssids:
+            if current_ssid not in allowed_ssids:
                 return NetworkStatus.BLOCKED_SSID
             return NetworkStatus.ALLOWED
 

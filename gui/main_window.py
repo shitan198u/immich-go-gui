@@ -301,9 +301,64 @@ class ImmichGoGUI(
         self.tray_icon_style_combo.currentIndexChanged.connect(
             self._on_tray_icon_style_changed
         )
-        self.launch_on_startup_check.toggled.connect(self._set_launch_on_startup)
+        self.launch_on_startup_check.toggled.connect(self._on_launch_on_startup_toggled)
         if hasattr(self, "_connect_monitor_widget_signals"):
             self._connect_monitor_widget_signals()
+
+    def _on_launch_on_startup_toggled(self, enabled: bool) -> None:
+        ok = self._set_launch_on_startup(enabled)
+        if not ok:
+            prev_enabled = not enabled
+            if hasattr(self, "monitor_config"):
+                self.monitor_config.launch_on_startup = prev_enabled
+            if getattr(self, "_is_monitor_tab_built", lambda: False)() and hasattr(
+                self, "launch_on_startup_check"
+            ):
+                chk = self.launch_on_startup_check
+                chk.blockSignals(True)
+                try:
+                    chk.setChecked(prev_enabled)
+                finally:
+                    chk.blockSignals(False)
+            detail = getattr(self, "_last_startup_error", "")
+            msg = "Could not update Windows startup registration."
+            if detail:
+                msg += f"\n\n{detail}"
+            QMessageBox.warning(self, "Startup Setting Not Changed", msg)
+            return
+        if hasattr(self, "monitor_config"):
+            self.monitor_config.launch_on_startup = enabled
+        if self._save_monitor_state() is False:
+            # Revert OS registration when persisting the profile fails so
+            # registry state and durable config do not silently disagree.
+            rolled_back = self._set_launch_on_startup(not enabled)
+            if rolled_back:
+                if hasattr(self, "monitor_config"):
+                    self.monitor_config.launch_on_startup = not enabled
+                if getattr(self, "_is_monitor_tab_built", lambda: False)() and hasattr(
+                    self, "launch_on_startup_check"
+                ):
+                    chk = self.launch_on_startup_check
+                    chk.blockSignals(True)
+                    try:
+                        chk.setChecked(not enabled)
+                    finally:
+                        chk.blockSignals(False)
+                QMessageBox.warning(
+                    self,
+                    "Startup Setting Not Saved",
+                    "Could not save the Windows startup preference to the profile.\n\n"
+                    "The Windows startup registration has been reverted.",
+                )
+            else:
+                rollback_detail = getattr(self, "_last_startup_error", "")
+                msg = (
+                    "The Windows startup registration was updated, but saving the "
+                    "profile preference failed, and reverting the startup entry also failed."
+                )
+                if rollback_detail:
+                    msg += f"\n\n{rollback_detail}"
+                QMessageBox.warning(self, "Startup Setting Out of Sync", msg)
 
     def _on_monitor_enabled_toggled(self, enabled: bool) -> None:
         self.set_monitor_enabled(enabled)
@@ -315,7 +370,9 @@ class ImmichGoGUI(
         self._save_monitor_state()
 
     def _on_tray_icon_style_changed(self) -> None:
-        if hasattr(self, "tray_icon_style_combo"):
+        if getattr(self, "_is_monitor_tab_built", lambda: True)() and hasattr(
+            self, "tray_icon_style_combo"
+        ):
             val = self.tray_icon_style_combo.currentData()
             if val:
                 self.monitor_config.tray_icon_style = val
@@ -353,10 +410,15 @@ class ImmichGoGUI(
             if hasattr(self, "log"):
                 self.log.exception("Monitor subsystem shutdown failed")
 
-    def _set_launch_on_startup(self, enabled: bool) -> None:
-        """Register or remove this application from Windows startup."""
+    def _set_launch_on_startup(self, enabled: bool) -> bool:
+        """Register or remove this application from Windows startup.
+
+        Returns True when OS registration succeeded (or is a no-op off Windows),
+        False when updating the registry failed.
+        """
+        self._last_startup_error = ""
         if sys.platform != "win32":
-            return
+            return True
         try:
             import winreg
 
@@ -375,8 +437,12 @@ class ImmichGoGUI(
                         winreg.DeleteValue(run_key, "ImmichGoGUI")
                     except FileNotFoundError:
                         pass
+            return True
         except OSError as exc:
-            self.log.warning("Unable to configure Windows startup: %s", exc)
+            self._last_startup_error = str(exc)
+            if hasattr(self, "log"):
+                self.log.warning("Unable to configure Windows startup: %s", exc)
+            return False
 
     def build_environment(self, tab_key: str | None = None) -> dict:
         if tab_key is None:
@@ -418,6 +484,9 @@ class ImmichGoGUI(
                 return
             self._quit_on_deferred_close = False
             self._is_closing = True
+            for loop in list(getattr(self, "_active_event_loops", ())):
+                if loop.isRunning():
+                    loop.quit()
             cancel_event = getattr(self, "_appimage_update_cancel", None)
             if cancel_event is not None:
                 cancel_event.set()
@@ -550,6 +619,9 @@ class ImmichGoGUI(
         self._discarded_config_snapshot = None
         self._quit_on_deferred_close = False
         self._is_closing = True
+        for loop in list(getattr(self, "_active_event_loops", ())):
+            if loop.isRunning():
+                loop.quit()
         cancel_event = getattr(self, "_appimage_update_cancel", None)
         if cancel_event is not None:
             cancel_event.set()

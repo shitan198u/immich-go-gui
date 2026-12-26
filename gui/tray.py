@@ -101,7 +101,9 @@ class TrayManager:
         self.update_icon_style(style_key)
         if hasattr(self._window, "monitor_config"):
             self._window.monitor_config.tray_icon_style = style_key
-        if hasattr(self._window, "tray_icon_style_combo"):
+        if getattr(self._window, "_is_monitor_tab_built", lambda: False)() and hasattr(
+            self._window, "tray_icon_style_combo"
+        ):
             combo = self._window.tray_icon_style_combo
             combo.blockSignals(True)
             idx = combo.findData(style_key)

@@ -265,6 +265,21 @@ class FolderWatcher:
         """Flush any files currently in the debounce queue."""
         return self._queue.flush()
 
+    def requeue_pending(self, paths: list[str]) -> int:
+        """Re-queue previously drained files that still match active watched folders."""
+        if not paths:
+            return 0
+        with self._lock:
+            if not self._running:
+                return 0
+            folders = list(self._watched_folders.values())
+        accepted = [
+            p for p in paths if any(folder.should_accept_event(p) for folder in folders)
+        ]
+        if accepted:
+            self._queue.add_files(accepted)
+        return len(accepted)
+
     def _handle_event(self, src_path: str) -> None:
         """Process a watchdog event."""
         with self._lock:

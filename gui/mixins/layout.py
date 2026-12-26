@@ -349,6 +349,8 @@ class LayoutMixin:
             self._apply_monitor_config_to_widgets(pending_cfg)
         if hasattr(self, "_refresh_watcher_status"):
             self._refresh_watcher_status()
+        if hasattr(self, "_sync_monitor_run_controls"):
+            self._sync_monitor_run_controls()
         if getattr(self, "_applied_theme", None) is not None:
             if hasattr(self, "activity_feed") and hasattr(
                 self.activity_feed, "refresh_theme"

@@ -75,6 +75,18 @@ class ExecutionMixin:
             )
             return
 
+        profile_name = resolve_profile_name(config=getattr(self, "app_config", None))
+        initiating_profile = getattr(plan, "_initiating_profile", None)
+        if isinstance(initiating_profile, str) and initiating_profile != profile_name:
+            QMessageBox.warning(
+                self,
+                "Profile Changed",
+                f"The active profile changed from '{initiating_profile}' to "
+                f"'{profile_name}' before launch.\n\n"
+                "Please re-open confirmation to run under the current profile.",
+            )
+            return
+
         binary_path = plan.binary_path or getattr(self, "binary_path", "./immich-go")
         try:
             resolved = Path(binary_path).expanduser().resolve()
@@ -86,6 +98,20 @@ class ExecutionMixin:
         if not os.path.isfile(binary_path) and not self.update_binary():
             QMessageBox.critical(
                 self, "Error", "Immich-Go binary is missing or not executable."
+            )
+            return
+
+        current_profile = resolve_profile_name(config=getattr(self, "app_config", None))
+        if (
+            isinstance(initiating_profile, str)
+            and initiating_profile != current_profile
+        ):
+            QMessageBox.warning(
+                self,
+                "Profile Changed",
+                f"The active profile changed from '{initiating_profile}' to "
+                f"'{current_profile}' before launch.\n\n"
+                "Please re-open confirmation to run under the current profile.",
             )
             return
 
@@ -111,7 +137,11 @@ class ExecutionMixin:
             if runs_page is not None and hasattr(runs_page, "terminal_canvas")
             else (100, 30)
         )
-        profile_name = resolve_profile_name(config=getattr(self, "app_config", None))
+        profile_name = (
+            initiating_profile
+            if isinstance(initiating_profile, str) and initiating_profile
+            else current_profile
+        )
 
         try:
             controller = RunController.start(

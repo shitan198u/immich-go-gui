@@ -2,7 +2,15 @@ import shlex
 import subprocess
 import sys
 
-from PySide6.QtCore import Qt, QTimer
+from PySide6.QtCore import (
+    QEventLoop,
+    QObject,
+    QRunnable,
+    Qt,
+    QThreadPool,
+    QTimer,
+    Signal,
+)
 from PySide6.QtWidgets import (
     QApplication,
     QDialog,
@@ -17,17 +25,140 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from core import SERVER_REQUIRED_TABS
-from core.network import check_preflight_server_connection
+from core import SERVER_REQUIRED_TABS, resolve_profile_name
+from core.network import ConnectionTestResult, check_preflight_server_connection
 from core.run_engine import is_secret_env_entry
 from gui.widgets import make_banner
 from theme import load_themed_icon
 
 
+class _PreflightSignals(QObject):
+    finished = Signal(object)
+
+
+class _PreflightTask(QRunnable):
+    def __init__(
+        self,
+        tab_key: str,
+        config_state: dict,
+        tab_state: dict,
+        advanced_state: dict | None,
+        timeout: float,
+        signals: _PreflightSignals,
+        is_closing_fn=None,
+    ) -> None:
+        super().__init__()
+        self._tab_key = tab_key
+        self._config_state = config_state
+        self._tab_state = tab_state
+        self._advanced_state = advanced_state
+        self._timeout = timeout
+        self._signals = signals
+        self._is_closing_fn = is_closing_fn
+
+    def _is_closing(self) -> bool:
+        return bool(self._is_closing_fn is not None and self._is_closing_fn())
+
+    def run(self) -> None:
+        if self._is_closing():
+            return
+        try:
+            res = check_preflight_server_connection(
+                self._tab_key,
+                self._config_state,
+                self._tab_state,
+                timeout=self._timeout,
+                advanced_state=self._advanced_state,
+            )
+        except Exception as exc:
+            res = ConnectionTestResult(ok=False, message=str(exc))
+        if self._is_closing():
+            return
+        try:
+            self._signals.finished.emit(res)
+        except RuntimeError:
+            pass
+
+
 class ConfirmDialogMixin:
+    def _current_confirm_profile(self) -> str:
+        if hasattr(self, "_session_profile_name"):
+            return self._session_profile_name()
+        return resolve_profile_name(config=getattr(self, "app_config", None))
+
+    def _invalidate_pending_confirmation(self) -> None:
+        """Cancel any in-flight preflight check or open confirmation dialog."""
+        self._preflight_gen = getattr(self, "_preflight_gen", 0) + 1
+        dlg = getattr(self, "_pending_confirm_dialog", None)
+        if dlg is not None:
+            try:
+                dlg.reject()
+            except RuntimeError:
+                pass
+        for loop in list(getattr(self, "_active_preflight_loops", ())):
+            if loop.isRunning():
+                loop.quit()
+
+    def _run_preflight_async(
+        self,
+        tab_key: str,
+        config_state: dict,
+        tab_state: dict,
+        *,
+        advanced_state: dict | None = None,
+        timeout: float = 3.0,
+    ) -> ConnectionTestResult | None:
+        parent = self if isinstance(self, QObject) else None
+        signals = _PreflightSignals(parent)
+        loop = QEventLoop()
+        result_box: dict[str, ConnectionTestResult | None] = {"res": None}
+
+        def _done(result: object) -> None:
+            if isinstance(result, ConnectionTestResult):
+                result_box["res"] = result
+            loop.quit()
+
+        signals.finished.connect(_done)
+        loops = getattr(self, "_active_event_loops", None)
+        if loops is None:
+            loops = []
+            self._active_event_loops = loops
+        preflight_loops = getattr(self, "_active_preflight_loops", None)
+        if preflight_loops is None:
+            preflight_loops = []
+            self._active_preflight_loops = preflight_loops
+        loops.append(loop)
+        preflight_loops.append(loop)
+        try:
+            QThreadPool.globalInstance().start(
+                _PreflightTask(
+                    tab_key,
+                    config_state,
+                    tab_state,
+                    advanced_state,
+                    timeout,
+                    signals,
+                )
+            )
+            loop.exec()
+        finally:
+            if loop in loops:
+                loops.remove(loop)
+            if loop in preflight_loops:
+                preflight_loops.remove(loop)
+        if getattr(self, "_is_closing", False):
+            return None
+        return result_box["res"]
+
     def show_confirm_dialog(self, is_dry_run: bool):
+        if getattr(self, "_preflight_active", False):
+            return
         if self.stacked_widget.currentIndex() == 0:
             return
+
+        initiating_profile = self._current_confirm_profile()
+        self._preflight_gen = getattr(self, "_preflight_gen", 0) + 1
+        preflight_gen = self._preflight_gen
 
         ready, msg = self.check_binary_ready()
         if not ready:
@@ -70,14 +201,29 @@ class ConfirmDialogMixin:
         if plan.tab_key in SERVER_REQUIRED_TABS:
             config_state = self._collect_config_state()
             tab_state = self._collect_tab_state(plan.tab_key)
-            advanced_state = self._collect_advanced_state(plan.tab_key)
-            conn_res = check_preflight_server_connection(
-                plan.tab_key,
-                config_state,
-                tab_state,
-                timeout=3.0,
-                advanced_state=advanced_state,
+            advanced_state = (
+                self._collect_advanced_state(plan.tab_key)
+                if hasattr(self, "_collect_advanced_state")
+                else None
             )
+            self._preflight_active = True
+            try:
+                conn_res = self._run_preflight_async(
+                    plan.tab_key,
+                    config_state,
+                    tab_state,
+                    advanced_state=advanced_state,
+                    timeout=3.0,
+                )
+            finally:
+                self._preflight_active = False
+            if (
+                conn_res is None
+                or getattr(self, "_is_closing", False)
+                or preflight_gen != getattr(self, "_preflight_gen", preflight_gen)
+                or self._current_confirm_profile() != initiating_profile
+            ):
+                return
             if not conn_res.ok:
                 reply = QMessageBox.warning(
                     self,
@@ -261,5 +407,18 @@ class ConfirmDialogMixin:
 
         outer.addLayout(btn_row)
 
-        if dlg.exec():
+        self._pending_confirm_dialog = dlg
+        try:
+            accepted = bool(dlg.exec())
+        finally:
+            if getattr(self, "_pending_confirm_dialog", None) is dlg:
+                self._pending_confirm_dialog = None
+        if accepted:
+            if (
+                getattr(self, "_is_closing", False)
+                or preflight_gen != getattr(self, "_preflight_gen", preflight_gen)
+                or self._current_confirm_profile() != initiating_profile
+            ):
+                return
+            plan._initiating_profile = initiating_profile  # type: ignore[attr-defined]
             self.run_command(plan)

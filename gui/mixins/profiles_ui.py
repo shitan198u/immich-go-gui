@@ -49,6 +49,14 @@ class ProfilesUIMixin:
                 f"Wait for or cancel the active run before {action_desc}.",
             )
             return True
+        runner_state = getattr(self, "_monitor_runner_state", None)
+        if runner_state is not None and runner_state.get_running():
+            QMessageBox.information(
+                self,
+                "Monitor Upload Active",
+                f"Wait for or cancel the active monitor upload before {action_desc}.",
+            )
+            return True
         return False
 
     def switch_profile(self, target_name: str):
@@ -67,6 +75,26 @@ class ProfilesUIMixin:
                 return
 
         try:
+            if hasattr(self, "_invalidate_pending_confirmation"):
+                self._invalidate_pending_confirmation()
+            # Flush pending debounced monitor edits into the outgoing profile
+            # BEFORE changing the active profile or loading target widgets.
+            save_timer = getattr(self, "_monitor_save_debounce", None)
+            if save_timer is not None and save_timer.isActive():
+                save_timer.stop()
+                if (
+                    hasattr(self, "_save_monitor_state")
+                    and self._save_monitor_state(reactivate=False) is False
+                ):
+                    QMessageBox.warning(
+                        self,
+                        "Monitor Settings Not Saved",
+                        "Could not save pending Monitor settings for the current profile.\n\n"
+                        "Profile switch was cancelled so your changes are not lost.",
+                    )
+                    if hasattr(self, "update_profiles_menu"):
+                        self.update_profiles_menu()
+                    return
             set_active_profile_name(target_name)
             self.load_configuration()
             self.update_profiles_menu()

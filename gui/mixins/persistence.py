@@ -219,6 +219,10 @@ class PersistenceMixin:
             QMessageBox.warning(cast(QWidget, self), "Configuration Reset", cfg_warning)
 
         self.update_window_title()
+        if hasattr(self, "lbl_secrets_path_hint"):
+            self.lbl_secrets_path_hint.setText(
+                f"Local secrets path: {default_secrets_path(prof_name)}"
+            )
         self._update_secret_status(api_val=loaded_keyring_api_key)
         self._mark_configuration_clean()
         self._mark_server_details_clean()
@@ -459,7 +463,8 @@ class PersistenceMixin:
         prof_name = getattr(self.app_config, "profile_name", "default") or "default"
         # Server URL is track A; use the widget when that track is dirty, otherwise
         # keep the on-disk URL so app-settings-only saves cannot wipe credentials.
-        if self.has_unsaved_server_details():
+        server_was_dirty = self.has_unsaved_server_details()
+        if server_was_dirty:
             self.app_config.server_url = self.inputs["config"]["server"].text()
         else:
             self.app_config.server_url = load_config(profile_name=prof_name).server_url
@@ -558,7 +563,8 @@ class PersistenceMixin:
         self._api_key_saved_in_gen = getattr(self, "_secrets_load_gen", 0)
         self._update_secret_status()
         self._mark_configuration_clean()
-        self._mark_server_details_clean()
+        if not server_was_dirty:
+            self._mark_server_details_clean()
         if restored_admin and hasattr(self, "update_status"):
             self.update_status()
 
@@ -569,12 +575,22 @@ class PersistenceMixin:
         """Load monitor tab state from saved config into the UI widgets."""
         from core.monitor_config import MonitorConfigStore
 
+        save_timer = getattr(self, "_monitor_save_debounce", None)
+        if save_timer is not None and save_timer.isActive():
+            save_timer.stop()
+
         profile = getattr(self.app_config, "profile_name", "default")
         config = MonitorConfigStore.load(profile)
-        self.monitor_config = config
+        state_lock = getattr(self, "_state_lock", None)
+        if state_lock is not None:
+            with state_lock:
+                self.monitor_config = config
+        else:
+            self.monitor_config = config
         self._pending_monitor_config = config
 
         if getattr(self, "_monitor_initialized", False):
+            self._network_check_gen = getattr(self, "_network_check_gen", 0) + 1
             watcher = getattr(self, "_watcher", None)
             if watcher is not None:
                 watcher.stop()
@@ -593,8 +609,32 @@ class PersistenceMixin:
             ):
                 from core.monitor_state import MonitorStateStore
 
-                self.monitor_state = MonitorStateStore.load(profile)
+                loaded_state = MonitorStateStore.load(profile)
+                if state_lock is not None:
+                    with state_lock:
+                        self.monitor_state = loaded_state
+                        self._monitor_state_owner = profile
+                        self._monitor_state_gen = (
+                            getattr(self, "_monitor_state_gen", 0) + 1
+                        )
+                else:
+                    self.monitor_state = loaded_state
+                    self._monitor_state_owner = profile
+                    self._monitor_state_gen = getattr(self, "_monitor_state_gen", 0) + 1
+            else:
+                if state_lock is not None:
+                    with state_lock:
+                        self._monitor_state_owner = profile
+                        self._monitor_state_gen = (
+                            getattr(self, "_monitor_state_gen", 0) + 1
+                        )
+                else:
+                    self._monitor_state_owner = profile
+                    self._monitor_state_gen = getattr(self, "_monitor_state_gen", 0) + 1
             self._configure_monitor_activation()
+            from core.monitor_config import MonitorConfig
+
+            self._applied_monitor_config = MonitorConfig.from_dict(config.to_dict())
 
         if not getattr(self, "_is_monitor_tab_built", lambda: True)():
             saved_adv = config.advanced_state
@@ -603,6 +643,8 @@ class PersistenceMixin:
             )
             if hasattr(self, "_sync_tray_minimize"):
                 self._sync_tray_minimize()
+            if hasattr(self, "_sync_tray_icon_style"):
+                self._sync_tray_icon_style()
             if hasattr(self, "_set_launch_on_startup"):
                 self._set_launch_on_startup(bool(config.launch_on_startup))
             return
@@ -619,6 +661,7 @@ class PersistenceMixin:
         # widgets into the new profile's monitor_config.json).
         blocked = [w for w in monitor_inputs.values() if hasattr(w, "blockSignals")]
         if hasattr(self, "schedule_group"):
+            blocked.append(self.schedule_group)
             blocked.extend(self.schedule_group.findChildren(QWidget))
         for widget in blocked:
             widget.blockSignals(True)
@@ -743,6 +786,8 @@ class PersistenceMixin:
             self._sync_ssid_visibility()
         if hasattr(self, "_sync_tray_minimize"):
             self._sync_tray_minimize()
+        if hasattr(self, "_sync_tray_icon_style"):
+            self._sync_tray_icon_style()
         if hasattr(self, "_set_launch_on_startup") and "launch_on_startup" in (
             monitor_inputs
         ):
@@ -751,12 +796,16 @@ class PersistenceMixin:
         if hasattr(self, "_refresh_watcher_status"):
             self._refresh_watcher_status()
 
-    def _save_monitor_state(self) -> None:
-        """Save monitor tab state from the UI widgets to config."""
+    def _save_monitor_state(self, *, reactivate: bool = True) -> bool:
+        """Save monitor tab state from the UI widgets to config.
+
+        Returns True when persistence succeeded (or nothing needed saving),
+        False when saving failed.
+        """
         if not getattr(self, "_is_monitor_tab_built", lambda: True)():
             cfg = getattr(self, "monitor_config", None)
             if cfg is None:
-                return
+                return True
             try:
                 from core.monitor_config import MonitorConfigStore
 
@@ -768,7 +817,8 @@ class PersistenceMixin:
             except (OSError, TypeError, ValueError):
                 if hasattr(self, "log"):
                     self.log.exception("Failed to save monitor configuration")
-            return
+                return False
+            return True
 
         monitor_data = {}
 
@@ -867,16 +917,70 @@ class PersistenceMixin:
         except (OSError, TypeError, ValueError):
             if hasattr(self, "log"):
                 self.log.exception("Failed to save monitor configuration")
-            return
+            return False
 
         # Keep the in-memory config and background services in sync with
-        # what was just persisted.
+        # what was just persisted.  Compare against the last config applied
+        # to background services (not self.monitor_config, which UI handlers
+        # may have mutated in place before saving).
         if hasattr(self, "monitor_config"):
-            self.monitor_config = config
+            prev_cfg = getattr(self, "_applied_monitor_config", None)
+            state_lock = getattr(self, "_state_lock", None)
+            if state_lock is not None:
+                with state_lock:
+                    self.monitor_config = config
+            else:
+                self.monitor_config = config
             if getattr(self, "_watcher", None) is not None:
                 self._watcher.config = config
-            if hasattr(self, "_configure_monitor_activation"):
-                self._configure_monitor_activation()
+
+            watcher_changed = prev_cfg is None or (
+                prev_cfg.monitor_enabled != config.monitor_enabled
+                or prev_cfg.file_watcher_enabled != config.file_watcher_enabled
+                or list(prev_cfg.folders) != list(config.folders)
+                or prev_cfg.watcher_debounce_seconds != config.watcher_debounce_seconds
+                or prev_cfg.folder_filters != config.folder_filters
+            )
+            activity_changed = prev_cfg is None or (
+                prev_cfg.monitor_enabled != config.monitor_enabled
+                or prev_cfg.activity != config.activity
+            )
+            network_changed = prev_cfg is None or (
+                prev_cfg.monitor_enabled != config.monitor_enabled
+                or prev_cfg.network_policy != config.network_policy
+                or set(prev_cfg.allowed_ssids) != set(config.allowed_ssids)
+            )
+
+            net_mon = getattr(self, "_network_monitor", None)
+            if network_changed:
+                self._network_check_gen = getattr(self, "_network_check_gen", 0) + 1
+                if net_mon is not None and hasattr(net_mon, "update_policy"):
+                    net_mon.update_policy(
+                        config.network_policy,
+                        config.allowed_ssids,
+                        server_url=getattr(self.app_config, "server_url", ""),
+                    )
+                if reactivate and config.monitor_enabled:
+                    # Invalidate any previously cached allow decision immediately
+                    # until a fresh check completes against the updated policy.
+                    self._network_pause_reason = "Network paused: re-checking policy"
+                    if hasattr(self, "_sync_auto_pause_state"):
+                        self._sync_auto_pause_state()
+                    if hasattr(self, "_on_network_tick"):
+                        self._on_network_tick()
+
+            if reactivate and hasattr(self, "_configure_monitor_activation"):
+                enabled_changed = (
+                    prev_cfg is None
+                    or prev_cfg.monitor_enabled != config.monitor_enabled
+                )
+                if enabled_changed or watcher_changed or activity_changed:
+                    self._configure_monitor_activation(
+                        restart_watcher=watcher_changed,
+                        restart_activity=activity_changed,
+                    )
+                self._applied_monitor_config = MonitorConfig.from_dict(config.to_dict())
+        return True
 
     def _probe_keyring(self) -> bool:
         """One-time check: can we actually talk to the keyring?"""
@@ -909,7 +1013,8 @@ class PersistenceMixin:
     def _secrets_file_has_key(self) -> bool:
         from core.config_manager import load_secrets
 
-        return bool(load_secrets().get("api_key"))
+        prof = getattr(self.app_config, "profile_name", "default")
+        return bool(load_secrets(default_secrets_path(prof)).get("api_key"))
 
     def _update_secret_status(self, *, api_val: str | None = None):
         """Shows whether secrets are in keyring or file fallback."""

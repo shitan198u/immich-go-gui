@@ -1,7 +1,16 @@
 import os
 import sys
 
-from PySide6.QtCore import QObject, QRunnable, Qt, QThread, QThreadPool, QTimer, Signal
+from PySide6.QtCore import (
+    QEventLoop,
+    QObject,
+    QRunnable,
+    Qt,
+    QThread,
+    QThreadPool,
+    QTimer,
+    Signal,
+)
 from PySide6.QtWidgets import (
     QDialog,
     QLabel,
@@ -56,21 +65,90 @@ class _BinaryVersionTask(QRunnable):
             pass
 
 
+class _ReleaseInfoSignals(QObject):
+    finished = Signal(object)
+
+
+class _ReleaseInfoTask(QRunnable):
+    def __init__(
+        self, fetch_fn, signals: _ReleaseInfoSignals, is_closing_fn=None
+    ) -> None:
+        super().__init__()
+        self._fetch_fn = fetch_fn
+        self._signals = signals
+        self._is_closing_fn = is_closing_fn
+
+    def _is_closing(self) -> bool:
+        return bool(self._is_closing_fn is not None and self._is_closing_fn())
+
+    def run(self) -> None:
+        if self._is_closing():
+            return
+        try:
+            ver = self._fetch_fn()
+        except Exception:
+            ver = None
+        if self._is_closing():
+            return
+        try:
+            self._signals.finished.emit(ver)
+        except RuntimeError:
+            pass
+
+
 class _BinaryCheckTask(QRunnable):
     def __init__(
-        self, manager, signals: _BinaryCheckSignals, current_version: str = ""
+        self,
+        manager,
+        signals: _BinaryCheckSignals,
+        current_version: str = "",
+        is_closing_fn=None,
+        version_gen: int | None = None,
+        version_signals: _BinaryVersionSignals | None = None,
     ) -> None:
         super().__init__()
         self._manager = manager
         self._signals = signals
         self._current_version = current_version
+        self._is_closing_fn = is_closing_fn
+        self._version_gen = version_gen
+        self._version_signals = version_signals
+
+    def _is_closing(self) -> bool:
+        return bool(self._is_closing_fn is not None and self._is_closing_fn())
 
     def run(self) -> None:
+        if self._is_closing():
+            return
+        current_version = self._current_version
+        if self._version_signals is not None and self._version_gen is not None:
+            status = self._manager.check_binary()
+            if self._is_closing():
+                return
+            binary_path = self._manager.resolve_binary_path()
+            if self._is_closing():
+                return
+            current_version = getattr(status, "version_text", current_version)
+            try:
+                self._version_signals.finished.emit(
+                    self._version_gen, status, binary_path
+                )
+            except RuntimeError:
+                pass
+        if self._is_closing():
+            return
         latest = self._manager.get_latest_version()
+        if self._is_closing():
+            return
         notes = ""
-        if latest and clean_version(self._current_version) != clean_version(latest):
+        if latest and clean_version(current_version) != clean_version(latest):
             notes = self._manager.get_release_notes(latest)
-        self._signals.finished.emit(self._current_version, latest, notes)
+        if self._is_closing():
+            return
+        try:
+            self._signals.finished.emit(current_version, latest, notes)
+        except RuntimeError:
+            pass
 
 
 class InstallWorker(QThread):
@@ -84,11 +162,14 @@ class InstallWorker(QThread):
         self.cancel_fn = cancel_fn
 
     def run(self):
-        ok, msg = self.manager.download_and_install(
-            version=self.ver,
-            progress_cb=self.progress.emit,
-            cancel_check=self.cancel_fn,
-        )
+        try:
+            ok, msg = self.manager.download_and_install(
+                version=self.ver,
+                progress_cb=self.progress.emit,
+                cancel_check=self.cancel_fn,
+            )
+        except Exception as exc:
+            ok, msg = False, str(exc)
         self.finished.emit(ok, msg)
 
 
@@ -172,12 +253,29 @@ class BinaryUIMixin:
 
     def _ensure_binary_check_signals(self) -> _BinaryCheckSignals:
         if not hasattr(self, "_binary_check_signals"):
-            self._binary_check_signals = _BinaryCheckSignals()
+            parent = self if isinstance(self, QObject) else None
+            self._binary_check_signals = _BinaryCheckSignals(parent)
             self._binary_check_signals.finished.connect(self._on_binary_updates_fetched)
         return self._binary_check_signals
 
+    def _ensure_binary_version_signals(self) -> _BinaryVersionSignals:
+        if not hasattr(self, "_binary_version_signals"):
+            parent = self if isinstance(self, QObject) else None
+            self._binary_version_signals = _BinaryVersionSignals(parent)
+            self._binary_version_signals.finished.connect(
+                self._on_binary_version_checked
+            )
+        return self._binary_version_signals
+
     def check_for_updates(self):
-        self.check_binary_version()
+        version_gen: int | None = None
+        version_signals: _BinaryVersionSignals | None = None
+        if type(self).check_binary_version is not BinaryUIMixin.check_binary_version:
+            self.check_binary_version()
+        else:
+            self._binary_version_gen = getattr(self, "_binary_version_gen", 0) + 1
+            version_gen = self._binary_version_gen
+            version_signals = self._ensure_binary_version_signals()
         btn = getattr(self, "btn_check_updates", None)
         if btn is not None:
             btn_text_attr = getattr(btn, "text", None)
@@ -193,12 +291,21 @@ class BinaryUIMixin:
         signals = self._ensure_binary_check_signals()
         current_version = getattr(self, "current_version", "")
         QThreadPool.globalInstance().start(
-            _BinaryCheckTask(self.binary_manager, signals, current_version)
+            _BinaryCheckTask(
+                self.binary_manager,
+                signals,
+                current_version,
+                is_closing_fn=lambda: getattr(self, "_is_closing", False),
+                version_gen=version_gen,
+                version_signals=version_signals,
+            )
         )
 
     def _on_binary_updates_fetched(
         self, checked_version: str, latest_version: str | None, release_notes: str
     ) -> None:
+        if getattr(self, "_is_closing", False):
+            return
         current_version = getattr(self, "current_version", "Unknown")
         if (
             latest_version
@@ -210,7 +317,12 @@ class BinaryUIMixin:
             self._binary_rechecking_notes = True
             signals = self._ensure_binary_check_signals()
             QThreadPool.globalInstance().start(
-                _BinaryCheckTask(self.binary_manager, signals, current_version)
+                _BinaryCheckTask(
+                    self.binary_manager,
+                    signals,
+                    current_version,
+                    is_closing_fn=lambda: getattr(self, "_is_closing", False),
+                )
             )
             return
         self._binary_rechecking_notes = False
@@ -300,11 +412,42 @@ class BinaryUIMixin:
         finally:
             self._binary_update_active = False
 
+    def _fetch_latest_release_async(self) -> str | None:
+        parent = self if isinstance(self, QObject) else None
+        signals = _ReleaseInfoSignals(parent)
+        loop = QEventLoop()
+        result_box: dict[str, str | None] = {"ver": None}
+
+        def _done(ver: object) -> None:
+            result_box["ver"] = ver if isinstance(ver, str) else None
+            loop.quit()
+
+        signals.finished.connect(_done)
+        loops = getattr(self, "_active_event_loops", None)
+        if loops is None:
+            loops = []
+            self._active_event_loops = loops
+        loops.append(loop)
+        try:
+            QThreadPool.globalInstance().start(
+                _ReleaseInfoTask(
+                    self.get_latest_release_info,
+                    signals,
+                )
+            )
+            loop.exec()
+        finally:
+            if loop in loops:
+                loops.remove(loop)
+        return result_box["ver"]
+
     def _update_binary_impl(
         self, version: str | None = None, force_download: bool = False
     ) -> bool:
         if version is None:
-            version = self.get_latest_release_info()
+            version = self._fetch_latest_release_async()
+            if getattr(self, "_is_closing", False):
+                return False
             if not version:
                 QMessageBox.critical(
                     self, "Error", "Could not determine latest version."
@@ -329,7 +472,24 @@ class BinaryUIMixin:
                 self._select_version(clean_v, binary_path)
                 return True
 
-        progress_dialog = QDialog(self)
+        cancelled = False
+        worker_done = False
+
+        class _DownloadProgressDialog(QDialog):
+            def reject(self) -> None:
+                if not worker_done:
+                    request_cancel()
+                    return
+                super().reject()
+
+            def closeEvent(self, event) -> None:
+                if not worker_done:
+                    request_cancel()
+                    event.ignore()
+                    return
+                super().closeEvent(event)
+
+        progress_dialog = _DownloadProgressDialog(self)
         progress_dialog.setWindowTitle("Downloading Immich-Go")
         progress_dialog.setFixedWidth(400)
         layout = QVBoxLayout(progress_dialog)
@@ -344,14 +504,18 @@ class BinaryUIMixin:
             progress_dialog.windowFlags() & ~Qt.WindowType.WindowCloseButtonHint
         )
 
-        cancelled = False
-
-        def on_cancel():
+        def request_cancel() -> None:
             nonlocal cancelled
             cancelled = True
-            progress_dialog.reject()
+            status_label.setText("Cancelling…")
+            cancel_button.setEnabled(False)
 
-        cancel_button.clicked.connect(on_cancel)
+        def on_rejected() -> None:
+            if not worker_done:
+                request_cancel()
+
+        cancel_button.clicked.connect(request_cancel)
+        progress_dialog.rejected.connect(on_rejected)
 
         result_box = {"success": False, "message": ""}
 
@@ -359,6 +523,8 @@ class BinaryUIMixin:
         worker.progress.connect(progress_bar.setValue)
 
         def on_finished(ok, msg):
+            nonlocal worker_done
+            worker_done = True
             result_box["success"] = ok
             result_box["message"] = msg
             progress_dialog.accept()
@@ -370,6 +536,9 @@ class BinaryUIMixin:
 
         success = result_box["success"]
         message = result_box["message"]
+
+        if getattr(self, "_is_closing", False):
+            return success
 
         if success:
             self.binary_path = self.binary_manager.resolve_binary_path()
