@@ -272,6 +272,48 @@ def test_binary_manager_chmod_no_follow_rejects_symlink(tmp_path):
     assert (target.stat().st_mode & 0o777) == 0o644
 
 
+@pytest.mark.parametrize("initial_mode", [0o000, 0o200])
+def test_binary_manager_repairs_unreadable_owned_binary_permissions(
+    tmp_path, monkeypatch, initial_mode
+):
+    import os
+    import stat
+
+    from core.binary_manager import BinaryManager
+
+    if os.name != "posix":
+        pytest.skip("POSIX permission semantics")
+    if hasattr(os, "geteuid") and os.geteuid() == 0:
+        pytest.skip("root ignores mode 0000/0200 read checks")
+
+    binary = tmp_path / "0.32.0" / "immich-go"
+    binary.parent.mkdir(parents=True)
+    binary.write_text("#!/bin/sh\necho immich-go version 0.32.0\n", encoding="utf-8")
+    os.chmod(binary, initial_mode)
+    try:
+        bm = BinaryManager(base_dir=str(tmp_path), os_name="linux", arch="x86_64")
+        bm.select_version("0.32.0", str(binary), sha256="dummy")
+        monkeypatch.setattr(
+            "core.binary_manager.subprocess.run",
+            lambda *_a, **_k: MagicMock(stdout="immich-go version 0.32.0\n", stderr=""),
+        )
+
+        # check_binary path
+        status = bm.check_binary()
+        assert status.version_text == "0.32.0"
+        assert stat.S_IMODE(binary.stat().st_mode) == 0o755
+
+        # verify_extracted_binary path
+        os.chmod(binary, initial_mode)
+        assert (
+            bm.verify_extracted_binary(str(binary), expected_version="0.32.0") is True
+        )
+        assert stat.S_IMODE(binary.stat().st_mode) == 0o755
+    finally:
+        if binary.exists():
+            os.chmod(binary, 0o755)
+
+
 def test_binary_manager_verify_extracted_binary(tmp_path):
     from core.binary_manager import BinaryManager
 

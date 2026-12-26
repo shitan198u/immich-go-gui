@@ -106,3 +106,158 @@ def test_export_diagnostics_uses_active_profile_and_redacts_log(tmp_path, monkey
     assert "super-secret-profile-key" not in exported_log
     assert "u:p@" not in exported_log
     assert "***REDACTED***" in exported_log
+
+
+def test_export_diagnostics_does_not_quarantine_corrupt_secrets_toml(
+    tmp_path, monkeypatch
+):
+    import zipfile
+
+    from core.profile_manager import profile_config_path, profile_secrets_path
+    from gui.mixins.diagnostics import DiagnosticsMixin
+
+    cfg_root = tmp_path / "cfg"
+    monkeypatch.delenv("IMMICH_GO_GUI_CONFIG", raising=False)
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(cfg_root))
+    log_dir = cfg_root / "immich-go-gui" / "logs"
+    log_dir.mkdir(parents=True)
+    (log_dir / "immich-go-gui.log").write_text("INFO hello\n", encoding="utf-8")
+
+    cfg_path = profile_config_path("default")
+    cfg_path.parent.mkdir(parents=True, exist_ok=True)
+    cfg_path.write_text('[server]\nurl = "https://ok.example"\n', encoding="utf-8")
+
+    secrets_path = profile_secrets_path("default")
+    corrupt_content = 'api_key = "broken'
+    secrets_path.write_text(corrupt_content, encoding="utf-8")
+
+    zip_path = tmp_path / "diag-corrupt.zip"
+
+    class _Host(DiagnosticsMixin):
+        def _session_profile_name(self):
+            return "default"
+
+    monkeypatch.setattr(
+        "gui.mixins.diagnostics.QFileDialog.getSaveFileName",
+        lambda *a, **k: (str(zip_path), "Zip Archives (*.zip)"),
+    )
+    monkeypatch.setattr("gui.mixins.diagnostics.QMessageBox.information", MagicMock())
+    monkeypatch.setattr("gui.mixins.diagnostics.QMessageBox.critical", MagicMock())
+
+    _Host().export_diagnostics()
+    assert secrets_path.is_file()
+    assert secrets_path.read_text(encoding="utf-8") == corrupt_content
+    assert list(secrets_path.parent.glob("secrets.toml.corrupt-*")) == []
+    with zipfile.ZipFile(zip_path) as zf:
+        assert "INFO hello" in zf.read("log_tail.txt").decode("utf-8")
+
+
+def test_strip_url_credentials_handles_password_only_scheme_relative_and_query():
+    from gui.mixins.diagnostics import _strip_url_credentials
+
+    assert (
+        _strip_url_credentials("https://:dummy@photos.example/api")
+        == "https://***REDACTED***@photos.example/api"
+    )
+    assert (
+        _strip_url_credentials("//user:dummy@photos.example/api")
+        == "//***REDACTED***@photos.example/api"
+    )
+    assert (
+        _strip_url_credentials("url=//:dummy@photos.example/api")
+        == "url=//***REDACTED***@photos.example/api"
+    )
+    assert (
+        _strip_url_credentials("https://user:pass@photos.example/api")
+        == "https://***REDACTED***@photos.example/api"
+    )
+    # Query and fragment '@' must stay intact.
+    query_url = "https://photos.example?email=alice@example.org"
+    frag_url = "https://photos.example#alice@example.org"
+    assert _strip_url_credentials(query_url) == query_url
+    assert _strip_url_credentials(frag_url) == frag_url
+    # Path double-slash must not falsely trigger scheme-relative redaction.
+    path_url = "https://photos.example/a//b@c"
+    assert _strip_url_credentials(path_url) == path_url
+    # Large input with both '//' and '@' must remain linear-time.
+    import time
+
+    t0 = time.monotonic()
+    assert _strip_url_credentials("A" * 200_000 + " // @") == "A" * 200_000 + " // @"
+    assert time.monotonic() - t0 < 0.5
+
+
+def test_export_diagnostics_redacts_secret_spanning_tail_boundary(
+    tmp_path, monkeypatch
+):
+    import zipfile
+
+    from gui.mixins.diagnostics import DiagnosticsMixin
+
+    cfg_root = tmp_path / "cfg"
+    monkeypatch.delenv("IMMICH_GO_GUI_CONFIG", raising=False)
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(cfg_root))
+    log_dir = cfg_root / "immich-go-gui" / "logs"
+    log_dir.mkdir(parents=True)
+
+    secret = "BOUNDARY_SECRET_PREFIX_SUFFIX_1234567890"
+    suffix = "SUFFIX_1234567890"
+    # Position the secret so its start is before -200_000 and its suffix is inside.
+    monkeypatch.setenv("IMMICH_GO_GUI_API_KEY", secret)
+    pad_after = "A" * (200_000 - len(suffix) - 2)
+    (log_dir / "immich-go-gui.log").write_text(
+        f"header {secret} {pad_after}\n", encoding="utf-8"
+    )
+
+    zip_path = tmp_path / "diag-boundary.zip"
+
+    class _Host(DiagnosticsMixin):
+        def _session_profile_name(self):
+            return "default"
+
+    monkeypatch.setattr(
+        "gui.mixins.diagnostics.QFileDialog.getSaveFileName",
+        lambda *a, **k: (str(zip_path), "Zip Archives (*.zip)"),
+    )
+    monkeypatch.setattr("gui.mixins.diagnostics.QMessageBox.information", MagicMock())
+    monkeypatch.setattr("gui.mixins.diagnostics.QMessageBox.critical", MagicMock())
+
+    _Host().export_diagnostics()
+    with zipfile.ZipFile(zip_path) as zf:
+        exported_log = zf.read("log_tail.txt").decode("utf-8")
+
+    assert len(exported_log) == 200_000
+    assert suffix not in exported_log
+    assert secret not in exported_log
+
+
+def test_open_monitor_log_folder_uses_profile_logs_or_custom(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+
+    from PySide6.QtGui import QDesktopServices
+
+    from core.profile_manager import profile_dir
+    from gui.mixins.diagnostics import DiagnosticsMixin
+
+    cfg_root = tmp_path / "cfg"
+    monkeypatch.delenv("IMMICH_GO_GUI_CONFIG", raising=False)
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(cfg_root))
+    opened: list[str] = []
+    monkeypatch.setattr(
+        QDesktopServices, "openUrl", lambda url: opened.append(url.toLocalFile())
+    )
+
+    class _Host(DiagnosticsMixin):
+        monitor_config = SimpleNamespace(log_dir="")
+
+        def _session_profile_name(self):
+            return "work"
+
+    host = _Host()
+    host.open_monitor_log_folder()
+    assert opened[-1] == str(profile_dir("work") / "logs")
+
+    custom = tmp_path / "custom-logs"
+    host.monitor_config = SimpleNamespace(log_dir=str(custom))
+    host.open_monitor_log_folder()
+    assert opened[-1] == str(custom)

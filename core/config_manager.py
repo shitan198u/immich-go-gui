@@ -542,6 +542,27 @@ def save_server_url(
     _atomic_write_text(path, text, mode=0o644)
 
 
+def read_secrets_readonly(path: Path | None = None) -> dict:
+    """Read plaintext secrets from secrets.toml without quarantining or mutating disk."""
+    if path is None:
+        path = default_secrets_path()
+
+    if not path.exists():
+        return {}
+
+    try:
+        content = path.read_text(encoding="utf-8")
+        data = tomllib.loads(content)
+        return data if isinstance(data, dict) else {}
+    except Exception as exc:
+        _log.warning(
+            "Failed to read secrets (read-only) %s: %s",
+            path,
+            type(exc).__name__,
+        )
+        return {}
+
+
 def load_secrets(path: Path | None = None) -> dict:
     """Loads plaintext secrets from secrets.toml."""
     if path is None:

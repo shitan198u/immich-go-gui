@@ -1,5 +1,6 @@
 import os
 import re
+from pathlib import Path
 
 from PySide6.QtCore import QUrl
 from PySide6.QtGui import QDesktopServices
@@ -8,28 +9,31 @@ from PySide6.QtWidgets import QFileDialog, QMessageBox
 from core import (
     DEFAULT_FLATPAK_APP_ID,
     TESTED_IMMICH_GO_VERSION,
+    SecretStore,
     default_config_dir,
     default_config_path,
     default_metadata_path,
     default_secrets_path,
     flatpak_app_id,
     get_config_load_warning,
-    get_secret_with_fallback,
     is_flatpak,
-    load_secrets,
+    read_secrets_readonly,
 )
 from core.profile_manager import profile_dir
 from core.run_engine import extract_secret_env_values, redact_secrets
 from core.version import get_app_version as _gui_version
 
 _URL_CREDENTIALS_RE = re.compile(
-    r"([a-zA-Z][a-zA-Z0-9+.-]*://)[^/\s:@]+(?::[^/\s@]*)?@"
+    r"((?<![A-Za-z0-9+.-])[a-zA-Z][a-zA-Z0-9+.-]{0,31}://|(?:^|(?<=[\s\"'=(<\[,;]))//)"
+    r"(?:[^/\s:?#@]+(?::[^/\s?#@]*)?|:[^/\s?#@]+)@"
 )
 _SECRET_KEY_TOKENS = ("api", "secret", "password", "token", "key")
 
 
 def _strip_url_credentials(text: str) -> str:
     """Replace embedded URL userinfo credentials with ``***REDACTED***@``."""
+    if "@" not in text or "//" not in text:
+        return text
     return _URL_CREDENTIALS_RE.sub(r"\1***REDACTED***@", text)
 
 
@@ -75,6 +79,17 @@ class DiagnosticsMixin:
 
     def open_log_folder(self):
         log_dir = default_config_dir() / "logs"
+        log_dir.mkdir(parents=True, exist_ok=True)
+        QDesktopServices.openUrl(QUrl.fromLocalFile(str(log_dir)))
+
+    def open_monitor_log_folder(self):
+        cfg = getattr(self, "monitor_config", None)
+        custom = (getattr(cfg, "log_dir", "") or "").strip() if cfg is not None else ""
+        log_dir = (
+            Path(custom)
+            if custom
+            else profile_dir(self._session_profile_name()) / "logs"
+        )
         log_dir.mkdir(parents=True, exist_ok=True)
         QDesktopServices.openUrl(QUrl.fromLocalFile(str(log_dir)))
 
@@ -133,33 +148,28 @@ class DiagnosticsMixin:
                 log_file = log_dir / "immich-go-gui.log"
                 if log_file.is_file():
                     tail = log_file.read_text(encoding="utf-8", errors="replace")
-                    if len(tail) > 200_000:
-                        tail = tail[-200_000:]
                     secret_values = extract_secret_env_values(dict(os.environ))
-                    provider = getattr(
-                        getattr(self, "app_config", None),
-                        "secrets_provider",
-                        "keyring",
-                    )
                     for sec_key in ("api_key", "admin_api_key"):
                         try:
-                            val = get_secret_with_fallback(
-                                profile_name=profile_name,
-                                key=sec_key,
-                                provider=provider,
-                            )
+                            val = SecretStore.get_secret(profile_name, sec_key)
                             if val:
                                 secret_values.append(val)
                         except Exception:
                             pass
                     try:
-                        file_secrets = load_secrets(default_secrets_path(profile_name))
+                        file_secrets = read_secrets_readonly(
+                            default_secrets_path(profile_name)
+                        )
                         for val in file_secrets.values():
                             if isinstance(val, str) and val:
                                 secret_values.append(val)
                     except Exception:
                         pass
+                    # Redact full log BEFORE truncating so secrets spanning the
+                    # tail boundary cannot leave an unredacted suffix behind.
                     tail = _strip_url_credentials(redact_secrets(tail, secret_values))
+                    if len(tail) > 200_000:
+                        tail = tail[-200_000:]
                     zf.writestr("log_tail.txt", tail)
 
             QMessageBox.information(

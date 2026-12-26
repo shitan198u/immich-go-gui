@@ -125,6 +125,15 @@ def _is_non_public_address(address: str) -> bool:
     except ValueError:
         return True
     if isinstance(ip, ipaddress.IPv6Address):
+        # CPython marks NAT64 well-known (64:ff9b::/96) as is_reserved=True even
+        # when wrapping a public IPv4 target. Judge both NAT64 well-known and
+        # IPv4-mapped addresses strictly by their embedded IPv4 address.
+        if ip.ipv4_mapped is not None:
+            return _is_non_public_address(str(ip.ipv4_mapped))
+        if ip in _NAT64_WELL_KNOWN_NET:
+            return _is_non_public_address(
+                str(ipaddress.IPv4Address(int(ip) & 0xFFFFFFFF))
+            )
         for embedded in _embedded_ipv4_addresses(ip):
             if _is_non_public_address(str(embedded)):
                 return True

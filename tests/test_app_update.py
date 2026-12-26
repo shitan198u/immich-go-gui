@@ -696,15 +696,26 @@ def test_get_latest_gui_release_rejects_injected_tag_and_untrusted_html_url(mock
 
 
 def test_get_latest_gui_release_rejects_oversized_api_response(monkeypatch):
+    import json
+
     from core import app_update
 
-    monkeypatch.setattr(app_update, "MAX_GITHUB_API_BYTES", 32)
+    payload = json.dumps({"tag_name": "v1.2.0", "body": "x" * 64}).encode("utf-8")
+    assert len(payload) > 32
+
     resp = MagicMock(status_code=200, headers={})
-    resp.iter_content.return_value = [b'{"tag_name":"v1.2.0","pad":"' + b"x" * 64]
+    resp.iter_content.return_value = [payload]
     resp.raise_for_status = MagicMock()
     with patch("core.app_update.requests.get") as mock_get:
         mock_get.return_value.__enter__.return_value = resp
+        monkeypatch.setattr(app_update, "MAX_GITHUB_API_BYTES", 32)
         assert get_latest_gui_release() is None
+
+        # Same valid JSON succeeds when the byte limit accommodates it.
+        monkeypatch.setattr(app_update, "MAX_GITHUB_API_BYTES", len(payload))
+        release = get_latest_gui_release()
+        assert release is not None
+        assert release.version == "1.2.0"
 
 
 def test_download_file_rejects_redirect_downgrade_and_allows_github_cdn(tmp_path):

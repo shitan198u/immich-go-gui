@@ -84,10 +84,10 @@ def test_cli_contract_scrubs_sensitive_env_for_subprocess(tmp_path, monkeypatch)
 
     monkeypatch.setenv("GITHUB_TOKEN", "ghp_should_be_scrubbed")
     monkeypatch.setenv("IMMICH_GO_GUI_API_KEY", "secret_should_be_scrubbed")
-    seen_envs: list[dict[str, str]] = []
+    seen_envs: list[dict[str, str] | None] = []
 
     def _fake_run(_cmd, **kwargs):
-        seen_envs.append(kwargs.get("env") or {})
+        seen_envs.append(kwargs.get("env"))
         return MagicMock(stdout="", stderr="")
 
     monkeypatch.setattr("core.cli_contract.subprocess.run", _fake_run)
@@ -95,5 +95,6 @@ def test_cli_contract_scrubs_sensitive_env_for_subprocess(tmp_path, monkeypatch)
     check_binary_help(tmp_path / "immich-go")
     assert seen_envs
     for env in seen_envs:
+        assert isinstance(env, dict)
         assert "GITHUB_TOKEN" not in env
         assert "IMMICH_GO_GUI_API_KEY" not in env

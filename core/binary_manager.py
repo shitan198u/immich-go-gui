@@ -266,18 +266,50 @@ def read_response_bytes_capped(res: Any, max_bytes: int) -> bytes:
 
 
 def _chmod_no_follow(path: str, mode: int) -> None:
-    """Set POSIX mode on *path* without following symlinks."""
+    """Set POSIX mode on *path* without following symlinks or requiring read access."""
     o_nofollow = getattr(os, "O_NOFOLLOW", 0)
     if o_nofollow and hasattr(os, "fchmod"):
-        fd = os.open(path, os.O_RDONLY | o_nofollow)
         try:
+            fd = os.open(path, os.O_RDONLY | o_nofollow)
+        except PermissionError:
+            # Owned regular files with mode 0000/0200 cannot be opened O_RDONLY.
+            # On Linux, O_PATH|O_NOFOLLOW pins the inode without reading it, and
+            # chmod on /proc/self/fd/<fd> acts on that verified regular file.
+            o_path = getattr(os, "O_PATH", 0)
+            if o_path:
+                fd = os.open(path, o_path | o_nofollow)
+                try:
+                    st = os.fstat(fd)
+                    if not stat.S_ISREG(st.st_mode):
+                        raise OSError(f"Refusing to chmod non-regular file: {path}")
+                    os.chmod(f"/proc/self/fd/{fd}", mode)
+                finally:
+                    os.close(fd)
+                return
+            if os.chmod in os.supports_follow_symlinks:
+                st = os.lstat(path)
+                if not stat.S_ISREG(st.st_mode):
+                    raise OSError(
+                        f"Refusing to chmod symlink or non-regular file: {path}"
+                    )
+                os.chmod(path, mode, follow_symlinks=False)
+                return
+            st = os.lstat(path)
+            if stat.S_ISLNK(st.st_mode) or not stat.S_ISREG(st.st_mode):
+                raise OSError(f"Refusing to chmod symlink or non-regular file: {path}")
+            os.chmod(path, mode)
+            return
+        try:
+            st = os.fstat(fd)
+            if not stat.S_ISREG(st.st_mode):
+                raise OSError(f"Refusing to chmod non-regular file: {path}")
             os.fchmod(fd, mode)
         finally:
             os.close(fd)
         return
     st = os.lstat(path)
-    if stat.S_ISLNK(st.st_mode):
-        raise OSError(f"Refusing to chmod symlink: {path}")
+    if stat.S_ISLNK(st.st_mode) or not stat.S_ISREG(st.st_mode):
+        raise OSError(f"Refusing to chmod symlink or non-regular file: {path}")
     os.chmod(path, mode)
 
 

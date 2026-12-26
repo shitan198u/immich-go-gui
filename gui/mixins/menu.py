@@ -34,6 +34,10 @@ class MenuMixin:
         open_log_action.triggered.connect(self.open_log_folder)
         file_menu.addAction(open_log_action)
 
+        open_monitor_log_action = QAction("Open Monitor Log Folder", self)
+        open_monitor_log_action.triggered.connect(self.open_monitor_log_folder)
+        file_menu.addAction(open_monitor_log_action)
+
         export_diag_action = QAction("Export Diagnostics…", self)
         export_diag_action.triggered.connect(self.export_diagnostics)
         file_menu.addAction(export_diag_action)

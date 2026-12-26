@@ -114,15 +114,21 @@ def test_fetch_linux_checksum_manifest_parses_response():
 def test_fetch_linux_checksum_manifest_rejects_oversized_response(monkeypatch):
     from core import app_update
 
-    monkeypatch.setattr(app_update, "MAX_CHECKSUM_MANIFEST_BYTES", 16)
+    payload = f"{'d' * 64} *{APPIMAGE_NAME}\n".encode("utf-8")
+    assert len(payload) > 16
     release = _release([_asset("Immich-Go-GUI-1.2.0-linux-SHA256SUMS.txt")])
     fake = MagicMock(status_code=200, headers={})
     fake.raise_for_status.return_value = None
-    fake.iter_content.return_value = [b"a" * 64]
+    fake.iter_content.return_value = [payload]
     fake.__enter__.return_value = fake
     with patch("core.app_update.requests") as mock_requests:
         mock_requests.get.return_value = fake
+        monkeypatch.setattr(app_update, "MAX_CHECKSUM_MANIFEST_BYTES", 16)
         assert fetch_linux_checksum_manifest(release) == {}
+
+        # Same valid manifest parses when the byte limit accommodates it.
+        monkeypatch.setattr(app_update, "MAX_CHECKSUM_MANIFEST_BYTES", len(payload))
+        assert fetch_linux_checksum_manifest(release) == {APPIMAGE_NAME: "d" * 64}
 
 
 def test_delta_update_info_rejects_pipe_injection():

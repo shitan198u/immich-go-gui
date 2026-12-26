@@ -761,13 +761,21 @@ class MonitorMixin:
                 log_dir = cfg.log_dir
             else:
                 default_log_dir = profile_dir(profile) / "logs"
-                if not default_log_dir.exists():
-                    default_log_dir.mkdir(parents=True, exist_ok=True)
-                    if os.name == "posix":
-                        try:
-                            os.chmod(default_log_dir, 0o700)
-                        except OSError:
-                            pass
+                try:
+                    if not default_log_dir.exists():
+                        default_log_dir.mkdir(parents=True, exist_ok=True)
+                        if os.name == "posix":
+                            try:
+                                os.chmod(default_log_dir, 0o700)
+                            except OSError:
+                                pass
+                except OSError as exc:
+                    self._monitor_signals.log_entry.emit(
+                        "monitor",
+                        f"Could not create monitor log directory {default_log_dir}: "
+                        f"{exc}; continuing without file logs.",
+                        "warn",
+                    )
                 log_dir = str(default_log_dir)
 
             total_uploaded = 0

@@ -530,3 +530,10 @@ def test_is_non_public_address_blocks_ipv6_transition_and_reserved(addr):
     from core.network import _is_non_public_address
 
     assert _is_non_public_address(addr) is True
+
+
+@pytest.mark.parametrize("addr", ["64:ff9b::808:808", "::ffff:8.8.8.8"])
+def test_is_non_public_address_allows_public_nat64_and_ipv4_mapped(addr):
+    from core.network import _is_non_public_address
+
+    assert _is_non_public_address(addr) is False

@@ -1546,3 +1546,76 @@ def test_tally_report_line_avoids_redos_backtracking():
     t0 = time.monotonic()
     _tally_report_line(evil, r)
     assert time.monotonic() - t0 < 0.5
+
+
+def test_run_all_folders_continues_when_default_log_dir_creation_fails(
+    tmp_path, monkeypatch
+):
+    from pathlib import Path
+    from types import SimpleNamespace
+    from unittest.mock import MagicMock
+
+    from core.folder_runner import RunnerState, UploadResult
+    from core.monitor_config import MonitorConfig
+    from core.monitor_state import MonitorState, MonitorStateStore
+    from gui.mixins.monitor_mixin import MonitorMixin
+
+    monkeypatch.setenv("IMMICH_GO_GUI_CONFIG", str(tmp_path / "config.toml"))
+    monkeypatch.setattr(MonitorStateStore, "save", staticmethod(lambda *_a, **_k: None))
+
+    folder = tmp_path / "photos"
+    folder.mkdir()
+
+    # Cause default profile log dir mkdir to fail with OSError.
+    real_mkdir = Path.mkdir
+
+    def _fail_logs_mkdir(self, *args, **kwargs):
+        if self.name == "logs":
+            raise PermissionError("read-only logs dir")
+        return real_mkdir(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "mkdir", _fail_logs_mkdir)
+
+    emitted_logs: list[tuple[str, str, str]] = []
+    ran_folders: list[str] = []
+
+    class _Host(MonitorMixin):
+        def __init__(self):
+            import threading
+
+            self._state_lock = threading.Lock()
+            self.monitor_state = MonitorState()
+            self.monitor_config = MonitorConfig(log_dir="")
+            self._monitor_runner_state = RunnerState()
+            self._monitor_runner_state.reset()
+            self.app_config = SimpleNamespace(skip_ssl=False, client_timeout_minutes=60)
+            self._monitor_signals = MagicMock()
+            self._monitor_signals.log_entry.emit.side_effect = lambda f, m, lvl: (
+                emitted_logs.append((f, m, lvl))
+            )
+
+        def _monitor_profile_name(self):
+            return "default"
+
+        def _run_single_folder(self, folder_path, *_args):
+            ran_folders.append(folder_path)
+            return UploadResult(
+                folder=folder_path,
+                success=True,
+                message="Completed",
+                files_uploaded=1,
+            )
+
+        def _on_batch_complete(self, *_args):
+            pass
+
+        def _schedule_retry(self, *_args):
+            pass
+
+    host = _Host()
+    host._run_all_folders(
+        [str(folder)], False, "scheduled-weekly", "https://immich.example", "k"
+    )
+    assert ran_folders == [str(folder)]
+    assert any(lvl == "warn" and "log directory" in m for _, m, lvl in emitted_logs)
+    assert host.monitor_state.get_folder_state(str(folder)).last_success_utc is not None
