@@ -118,7 +118,9 @@ def test_launch_on_startup_toggle_updates_and_persists(gui, monkeypatch):
     _ = gui.launch_on_startup_check
     saved: list[bool] = []
     applied: list[bool] = []
-    monkeypatch.setattr(gui, "_set_launch_on_startup", applied.append)
+    monkeypatch.setattr(
+        gui, "_set_launch_on_startup", lambda en: (applied.append(en), True)[1]
+    )
     monkeypatch.setattr(gui, "_save_monitor_state", lambda **_k: saved.append(True))
 
     gui.launch_on_startup_check.setChecked(True)
@@ -600,3 +602,374 @@ def test_configure_qt_app_falls_back_to_png_icon(qapp, tmp_path, monkeypatch):
 
 def test_binary_debounce_timer_is_parented(gui):
     assert gui.binary_debounce.parent() is gui
+
+
+# ── 12. CodeRabbit review follow-up regression tests ──────────────────────────
+
+
+def test_monitor_autosave_updates_live_network_monitor_and_rejects_stale_result(
+    gui, tmp_path, monkeypatch
+):
+    from core.monitor_config import NetworkPolicy
+    from core.network_awareness import NetworkMonitor
+
+    monkeypatch.setenv("IMMICH_GO_GUI_CONFIG", str(tmp_path / "config.toml"))
+    _ = gui.network_policy_combo
+    monkeypatch.setattr(gui, "_configure_monitor_activation", lambda **_k: None)
+
+    nm = NetworkMonitor(NetworkPolicy.ALWAYS, [], server_url="http://old:2283")
+    gui._network_monitor = nm
+    gui._network_check_gen = 0
+    gui._network_pause_reason = None
+    gui._auto_pause_reason = None
+    gui._applied_monitor_config = MonitorConfig(network_policy=NetworkPolicy.ALWAYS)
+    monkeypatch.setattr(gui.app_config, "server_url", "http://new:2283")
+
+    # Select ssid_only and set allowed SSIDs, then save monitor state.
+    idx = gui.network_policy_combo.findData("ssid_only")
+    gui.network_policy_combo.setCurrentIndex(idx)
+    gui.ssid_input.setText("HomeWiFi, OfficeWiFi")
+    old_gen = gui._network_check_gen
+    old_nm_gen = nm.generation
+    gui._save_monitor_state()
+
+    assert nm._policy == NetworkPolicy.SSID_ONLY
+    assert nm._allowed_ssids == {"HomeWiFi", "OfficeWiFi"}
+    assert nm._server_url == "http://new:2283"
+    assert nm.generation > old_nm_gen
+    assert gui._network_check_gen > old_gen
+
+    # Stale result completed against old generation must be ignored.
+    gui._on_network_status_result(old_gen, NetworkStatus.BLOCKED_OFFLINE)
+    assert gui._network_pause_reason is None
+
+
+def test_watcher_batch_ready_drops_stale_state_after_profile_reload(
+    tmp_path, monkeypatch
+):
+    folder = tmp_path / "photos"
+    folder.mkdir()
+    photo = folder / "img.jpg"
+    photo.write_bytes(b"data")
+
+    monkeypatch.setenv("IMMICH_GO_GUI_CONFIG", str(tmp_path / "config.toml"))
+    saved: list[tuple[MonitorState, str]] = []
+    monkeypatch.setattr(
+        MonitorStateStore,
+        "save",
+        staticmethod(lambda st, prof="default": saved.append((st, prof))),
+    )
+
+    class _FakeSig:
+        def __init__(self):
+            self.calls = []
+
+        def emit(self, *args):
+            self.calls.append(args)
+
+    class _FakeSignals:
+        def __init__(self):
+            self.log_entry = _FakeSig()
+            self.run_requested = _FakeSig()
+
+    class _Host(MonitorMixin):
+        def __init__(self):
+            self.monitor_config = MonitorConfig(folders=[str(folder)])
+            self.monitor_state = MonitorState()
+            self._monitor_state_gen = 1
+            self._monitor_signals = _FakeSignals()
+            self._state_lock = threading.Lock()
+            self._auto_pause_reason = None
+            self._monitor_shutdown = False
+            self._is_closing = False
+            self.profile = "alpha"
+
+        def _monitor_profile_name(self):
+            return self.profile
+
+    host = _Host()
+    old_state = host.monitor_state
+
+    # Simulate profile switch away and back while is_within_folder runs.
+    def _switch_during_match(_resolved, _path):
+        host.monitor_state = MonitorState()
+        host._monitor_state_gen += 1
+        return True
+
+    monkeypatch.setattr("core.folder_filters.is_within_folder", _switch_during_match)
+    host._on_watcher_batch_ready([str(photo)])
+
+    assert saved == []
+    assert old_state.folders == {}
+    assert host._monitor_signals.run_requested.calls == []
+
+
+def test_windows_startup_toggle_reports_registry_success_and_failure(gui, monkeypatch):
+    import sys
+    import types
+
+    _ = gui.launch_on_startup_check
+    saved: list[bool] = []
+    warns: list[tuple] = []
+    monkeypatch.setattr(gui, "_save_monitor_state", lambda **_k: saved.append(True))
+    monkeypatch.setattr(
+        "gui.main_window.QMessageBox.warning",
+        lambda *args: warns.append(args),
+    )
+
+    # Mock Windows registry success.
+    class _FakeKey:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_exc):
+            return False
+
+    fake_winreg = types.SimpleNamespace(
+        HKEY_CURRENT_USER=1,
+        KEY_SET_VALUE=2,
+        REG_SZ=1,
+        OpenKey=lambda *_a, **_k: _FakeKey(),
+        SetValueEx=MagicMock(),
+        DeleteValue=MagicMock(),
+    )
+    monkeypatch.setattr(sys, "platform", "win32")
+    monkeypatch.setitem(sys.modules, "winreg", fake_winreg)
+
+    gui.launch_on_startup_check.blockSignals(True)
+    gui.launch_on_startup_check.setChecked(False)
+    gui.launch_on_startup_check.blockSignals(False)
+    gui.monitor_config.launch_on_startup = False
+
+    gui._on_launch_on_startup_toggled(True)
+    assert gui.monitor_config.launch_on_startup is True
+    assert saved == [True]
+    assert warns == []
+
+    # Mock Windows registry failure (OSError): must revert & warn, NOT persist.
+    saved.clear()
+    fake_winreg.OpenKey = MagicMock(side_effect=OSError("access denied"))
+    gui._on_launch_on_startup_toggled(False)
+    # Failed disabling -> remains True and warns without saving.
+    assert gui.monitor_config.launch_on_startup is True
+    assert saved == []
+    assert len(warns) == 1
+    assert "access denied" in warns[0][2]
+
+
+def test_lazy_monitor_tab_restores_active_runner_controls(tmp_path, qtbot, monkeypatch):
+    from core.folder_runner import RunnerState
+    from gui import ImmichGoGUI
+
+    monkeypatch.setenv("IMMICH_GO_GUI_CONFIG", str(tmp_path / "config.toml"))
+    monkeypatch.setenv("IMMICH_GO_GUI_HEADLESS", "1")
+    monkeypatch.setattr(ImmichGoGUI, "check_binary_version", lambda self: None)
+    monkeypatch.setattr(
+        ImmichGoGUI,
+        "load_configuration",
+        lambda self, **k: self._load_monitor_state(),
+    )
+    monkeypatch.setattr(ImmichGoGUI, "_probe_keyring", lambda self: True)
+
+    win = ImmichGoGUI()
+    qtbot.addWidget(win)
+    try:
+        assert win._is_monitor_tab_built() is False
+        rs = RunnerState()
+        rs.reset()
+        rs.set_total_folders(3)
+        rs.set_completed_folders(1)
+        rs.set_current_folder("vacation")
+        rs.set_paused(True)
+        win._monitor_runner_state = rs
+        win._auto_pause_reason = "Manually paused"
+
+        # First access lazily builds the tab and must sync controls.
+        assert win.btn_monitor_pause.isEnabled() is True
+        assert win.btn_monitor_pause.text() == "Resume"
+        assert win.btn_monitor_cancel.isEnabled() is True
+        assert win.btn_monitor_run.isEnabled() is False
+        assert win.btn_monitor_full.isEnabled() is False
+    finally:
+        win._force_close = True
+        win.close()
+
+
+def test_binary_download_waits_for_worker_even_when_closing(gui, monkeypatch):
+    from PySide6.QtCore import Signal
+
+    waited: list[bool] = []
+
+    class _InstantWorker(QThread):
+        progress = Signal(int)
+        finished = Signal(bool, str)
+
+        def __init__(self, _mgr, _ver, _cancel_fn):
+            super().__init__()
+
+        def run(self):
+            self.finished.emit(True, "done")
+
+        def wait(self, *args, **kwargs):
+            waited.append(True)
+            return super().wait(*args, **kwargs)
+
+    monkeypatch.setattr("gui.mixins.binary_ui.InstallWorker", _InstantWorker)
+    monkeypatch.setattr("gui.mixins.binary_ui.QMessageBox.information", MagicMock())
+    monkeypatch.setattr(gui, "check_binary_version", lambda: None)
+
+    assert gui.update_binary(version="0.32.0", force_download=True) is True
+    assert waited == [True]
+
+
+def test_confirm_dialog_invalidated_when_profile_changes_during_preflight(
+    gui, tmp_path, monkeypatch
+):
+    from PySide6.QtCore import QTimer
+
+    monkeypatch.setenv("IMMICH_GO_GUI_CONFIG", str(tmp_path / "config.toml"))
+    create_profile("other")
+
+    gate = threading.Event()
+    launched: list[object] = []
+
+    def _slow_preflight(*_a, **_k):
+        gate.wait(timeout=1.0)
+        return ConnectionTestResult(ok=True, message="ok")
+
+    monkeypatch.setattr(
+        "gui.mixins.confirm_dialog.check_preflight_server_connection",
+        _slow_preflight,
+    )
+    monkeypatch.setattr(gui, "check_binary_ready", lambda: (True, "ready"))
+    monkeypatch.setattr(gui, "run_command", lambda plan: launched.append(plan))
+    dlg_exec = MagicMock(return_value=1)
+    monkeypatch.setattr("gui.mixins.confirm_dialog.QDialog.exec", dlg_exec)
+
+    gui.stacked_widget.setCurrentIndex(1)
+    gui.upload_tabs.setCurrentIndex(0)
+    gui.inputs["config"]["server"].setText("https://dest.example")
+    gui.inputs["config"]["api_key"].setText("dest-key")
+    gui.inputs["upload-folder"]["path"].setText(str(tmp_path))
+
+    def _switch():
+        gui.app_config.profile_name = "other"
+        gui._invalidate_pending_confirmation()
+        gate.set()
+
+    # Switch the session fixture's active profile temporarily for the test.
+    orig_profile = gui.app_config.profile_name
+    try:
+        QTimer.singleShot(20, _switch)
+        gui.show_confirm_dialog(is_dry_run=True)
+    finally:
+        gui.app_config.profile_name = orig_profile
+
+    assert launched == []
+    dlg_exec.assert_not_called()
+    assert not getattr(gui, "_preflight_active", False)
+
+
+def test_execution_refuses_mismatched_initiating_profile(gui, monkeypatch):
+    from core.models import CommandPlan
+
+    warn_mock = MagicMock()
+    monkeypatch.setattr("gui.mixins.execution.QMessageBox.warning", warn_mock)
+    monkeypatch.setattr(gui, "has_active_manual_run", lambda: False)
+
+    plan = CommandPlan(
+        argv=["upload", "from-folder"],
+        env={},
+        tab_key="upload-folder",
+        binary_path="./immich-go",
+    )
+    plan._initiating_profile = "alpha"  # type: ignore[attr-defined]
+    monkeypatch.setattr(gui.app_config, "profile_name", "beta")
+
+    gui.run_command(plan)
+    warn_mock.assert_called_once()
+    assert "Profile Changed" in warn_mock.call_args.args[1]
+
+
+def test_unrelated_monitor_autosave_preserves_watcher_queue(gui, tmp_path, monkeypatch):
+    from core.folder_watcher import FolderWatcher
+
+    folder = tmp_path / "photos"
+    folder.mkdir()
+    photo = folder / "queued.jpg"
+    photo.write_bytes(b"img")
+
+    monkeypatch.setenv("IMMICH_GO_GUI_CONFIG", str(tmp_path / "config.toml"))
+    _ = gui.concurrency_spin
+    cfg = MonitorConfig(
+        monitor_enabled=True,
+        file_watcher_enabled=True,
+        folders=[str(folder)],
+        watcher_debounce_seconds=60,
+        concurrency=4,
+    )
+    MonitorConfigStore.save(cfg, gui.app_config.profile_name)
+    gui._apply_monitor_config_to_widgets(cfg)
+    gui.monitor_config = MonitorConfig.from_dict(cfg.to_dict())
+    gui._applied_monitor_config = MonitorConfig.from_dict(cfg.to_dict())
+
+    watcher = FolderWatcher(cfg, lambda _files: None)
+    watcher.start()
+    try:
+        watcher._handle_event(str(photo))
+        monkeypatch.setattr(gui, "_watcher", watcher)
+        monkeypatch.setattr(gui, "_monitor_initialized", True)
+        monkeypatch.setattr(
+            gui,
+            "_configure_monitor_activation",
+            MagicMock(
+                side_effect=AssertionError(
+                    "watcher must not restart on concurrency change"
+                )
+            ),
+        )
+
+        gui.concurrency_spin.setValue(8)
+        gui._save_monitor_state()
+
+        assert watcher.running is True
+        assert watcher.flush_pending() == [str(photo)]
+    finally:
+        watcher.stop()
+
+
+def test_switch_profile_flushes_pending_monitor_edits_to_outgoing_profile(
+    gui, tmp_path, monkeypatch
+):
+    monkeypatch.setenv("IMMICH_GO_GUI_CONFIG", str(tmp_path / "config.toml"))
+    create_profile("target")
+
+    _ = gui.concurrency_spin
+    monkeypatch.setattr(gui.app_config, "profile_name", "default")
+    saved_profiles: list[tuple[str, dict]] = []
+
+    def _spy_save(**kwargs):
+        saved_profiles.append((gui.app_config.profile_name, kwargs))
+
+    monkeypatch.setattr(gui, "_save_monitor_state", _spy_save)
+    monkeypatch.setattr(gui, "_block_if_active_run", lambda _d: False)
+    monkeypatch.setattr(gui, "has_unsaved_server_details", lambda: False)
+    monkeypatch.setattr(gui, "has_unsaved_changes", lambda: False)
+    monkeypatch.setattr(
+        "gui.mixins.profiles_ui.set_active_profile_name", lambda _n: None
+    )
+    monkeypatch.setattr(
+        gui,
+        "load_configuration",
+        lambda: setattr(gui.app_config, "profile_name", "target"),
+    )
+    monkeypatch.setattr(gui, "update_profiles_menu", lambda: None)
+    monkeypatch.setattr(gui, "update_window_title", lambda: None)
+
+    gui._schedule_monitor_save()
+    assert gui._monitor_save_debounce.isActive()
+
+    gui.switch_profile("target")
+
+    assert not gui._monitor_save_debounce.isActive()
+    assert saved_profiles == [("default", {"reactivate": False})]

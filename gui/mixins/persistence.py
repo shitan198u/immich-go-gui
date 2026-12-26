@@ -590,6 +590,7 @@ class PersistenceMixin:
         self._pending_monitor_config = config
 
         if getattr(self, "_monitor_initialized", False):
+            self._network_check_gen = getattr(self, "_network_check_gen", 0) + 1
             watcher = getattr(self, "_watcher", None)
             if watcher is not None:
                 watcher.stop()
@@ -612,9 +613,24 @@ class PersistenceMixin:
                 if state_lock is not None:
                     with state_lock:
                         self.monitor_state = loaded_state
+                        self._monitor_state_gen = (
+                            getattr(self, "_monitor_state_gen", 0) + 1
+                        )
                 else:
                     self.monitor_state = loaded_state
+                    self._monitor_state_gen = getattr(self, "_monitor_state_gen", 0) + 1
+            else:
+                if state_lock is not None:
+                    with state_lock:
+                        self._monitor_state_gen = (
+                            getattr(self, "_monitor_state_gen", 0) + 1
+                        )
+                else:
+                    self._monitor_state_gen = getattr(self, "_monitor_state_gen", 0) + 1
             self._configure_monitor_activation()
+            from core.monitor_config import MonitorConfig
+
+            self._applied_monitor_config = MonitorConfig.from_dict(config.to_dict())
 
         if not getattr(self, "_is_monitor_tab_built", lambda: True)():
             saved_adv = config.advanced_state
@@ -895,8 +911,11 @@ class PersistenceMixin:
             return
 
         # Keep the in-memory config and background services in sync with
-        # what was just persisted.
+        # what was just persisted.  Compare against the last config applied
+        # to background services (not self.monitor_config, which UI handlers
+        # may have mutated in place before saving).
         if hasattr(self, "monitor_config"):
+            prev_cfg = getattr(self, "_applied_monitor_config", None)
             state_lock = getattr(self, "_state_lock", None)
             if state_lock is not None:
                 with state_lock:
@@ -905,8 +924,45 @@ class PersistenceMixin:
                 self.monitor_config = config
             if getattr(self, "_watcher", None) is not None:
                 self._watcher.config = config
+
+            watcher_changed = prev_cfg is None or (
+                prev_cfg.monitor_enabled != config.monitor_enabled
+                or prev_cfg.file_watcher_enabled != config.file_watcher_enabled
+                or list(prev_cfg.folders) != list(config.folders)
+                or prev_cfg.watcher_debounce_seconds != config.watcher_debounce_seconds
+                or prev_cfg.folder_filters != config.folder_filters
+            )
+            activity_changed = prev_cfg is None or (
+                prev_cfg.monitor_enabled != config.monitor_enabled
+                or prev_cfg.activity != config.activity
+            )
+            network_changed = prev_cfg is None or (
+                prev_cfg.monitor_enabled != config.monitor_enabled
+                or prev_cfg.network_policy != config.network_policy
+                or set(prev_cfg.allowed_ssids) != set(config.allowed_ssids)
+            )
+
+            net_mon = getattr(self, "_network_monitor", None)
+            if network_changed:
+                self._network_check_gen = getattr(self, "_network_check_gen", 0) + 1
+                if net_mon is not None and hasattr(net_mon, "update_policy"):
+                    net_mon.update_policy(
+                        config.network_policy,
+                        config.allowed_ssids,
+                        server_url=getattr(self.app_config, "server_url", ""),
+                    )
+
             if reactivate and hasattr(self, "_configure_monitor_activation"):
-                self._configure_monitor_activation()
+                enabled_changed = (
+                    prev_cfg is None
+                    or prev_cfg.monitor_enabled != config.monitor_enabled
+                )
+                if enabled_changed or watcher_changed or activity_changed:
+                    self._configure_monitor_activation(
+                        restart_watcher=watcher_changed,
+                        restart_activity=activity_changed,
+                    )
+                self._applied_monitor_config = MonitorConfig.from_dict(config.to_dict())
 
     def _probe_keyring(self) -> bool:
         """One-time check: can we actually talk to the keyring?"""

@@ -532,8 +532,7 @@ class BinaryUIMixin:
         worker.finished.connect(on_finished)
         worker.start()
         progress_dialog.exec()
-        if not worker_done:
-            worker.wait()
+        worker.wait()
 
         success = result_box["success"]
         message = result_box["message"]

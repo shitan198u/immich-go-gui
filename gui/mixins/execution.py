@@ -75,6 +75,18 @@ class ExecutionMixin:
             )
             return
 
+        profile_name = resolve_profile_name(config=getattr(self, "app_config", None))
+        initiating_profile = getattr(plan, "_initiating_profile", None)
+        if isinstance(initiating_profile, str) and initiating_profile != profile_name:
+            QMessageBox.warning(
+                self,
+                "Profile Changed",
+                f"The active profile changed from '{initiating_profile}' to "
+                f"'{profile_name}' before launch.\n\n"
+                "Please re-open confirmation to run under the current profile.",
+            )
+            return
+
         binary_path = plan.binary_path or getattr(self, "binary_path", "./immich-go")
         try:
             resolved = Path(binary_path).expanduser().resolve()

@@ -75,6 +75,15 @@ class ProfilesUIMixin:
                 return
 
         try:
+            if hasattr(self, "_invalidate_pending_confirmation"):
+                self._invalidate_pending_confirmation()
+            # Flush pending debounced monitor edits into the outgoing profile
+            # BEFORE changing the active profile or loading target widgets.
+            save_timer = getattr(self, "_monitor_save_debounce", None)
+            if save_timer is not None and save_timer.isActive():
+                save_timer.stop()
+                if hasattr(self, "_save_monitor_state"):
+                    self._save_monitor_state(reactivate=False)
             set_active_profile_name(target_name)
             self.load_configuration()
             self.update_profiles_menu()
