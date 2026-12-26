@@ -55,7 +55,7 @@ from core.appimage_detect import (
     read_appimage_update_info,
     restore_appimage_ld_library_path,
 )
-from core.binary_manager import scrub_sensitive_env
+from core.binary_manager import _terminate_process, scrub_sensitive_env
 
 _log = logging.getLogger(__name__)
 
@@ -233,12 +233,7 @@ def _run_delta_update(
             if rc is not None:
                 break
             if cancel_check and cancel_check():
-                proc.terminate()
-                try:
-                    proc.wait(timeout=5)
-                except subprocess.TimeoutExpired:
-                    proc.kill()
-                    proc.wait()
+                _terminate_process(proc)
                 _log.warning("appimageupdatetool cancelled by user")
                 return None, None
             if time.monotonic() >= deadline:

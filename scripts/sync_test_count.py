@@ -68,7 +68,7 @@ def check_or_update_file(
         )
         return False
 
-    new_content = re.sub(pattern, replacement, content, flags=re.MULTILINE)
+    new_content = re.sub(pattern, lambda _m: replacement, content, flags=re.MULTILINE)
     file_path.write_text(new_content, encoding="utf-8")
     print(f"Updated {file_path.relative_to(ROOT_DIR)} -> {replacement}")
     return True

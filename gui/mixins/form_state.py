@@ -6,16 +6,19 @@ from PySide6.QtWidgets import (
     QSpinBox,
 )
 
+_SECRET_KEYS = frozenset(
+    {
+        "api_key",
+        "from-api-key",
+        "admin_api_key",
+        "from-admin-api-key",
+        "target-server",
+    }
+)
+
 
 class FormStateMixin:
     def collect_form_state(self) -> dict:
-        secret_keys = {
-            "api_key",
-            "from-api-key",
-            "admin_api_key",
-            "from-admin-api-key",
-            "target-server",
-        }
         fields = {}
         input_items = (
             self.inputs.materialized_items()
@@ -25,7 +28,7 @@ class FormStateMixin:
         for tab_key, widgets in input_items:
             tab_dict = {}
             for k, widget in widgets.items():
-                if k in secret_keys:
+                if k in _SECRET_KEYS:
                     continue
                 if isinstance(widget, QLineEdit):
                     tab_dict[k] = widget.text()
@@ -54,7 +57,7 @@ class FormStateMixin:
                     continue
                 st = row.state()
                 if (getattr(row, "def_", None) and row.def_.secret_env) or (
-                    k in secret_keys
+                    k in _SECRET_KEYS
                 ):
                     st = {"enabled": False, "value": ""}
                 tab_adv[k] = st
@@ -77,17 +80,10 @@ class FormStateMixin:
             fields_state = state
             advanced_state = {}
 
-        secret_keys = {
-            "api_key",
-            "from-api-key",
-            "admin_api_key",
-            "from-admin-api-key",
-            "target-server",
-        }
         for tab_key, tab_dict in fields_state.items():
             if tab_dict and tab_key in self.inputs and isinstance(tab_dict, dict):
                 for k, val in tab_dict.items():
-                    if k in secret_keys:
+                    if k in _SECRET_KEYS:
                         continue
                     widget = self.inputs[tab_key].get(k)
                     if widget is None:

@@ -239,8 +239,6 @@ class PersistenceMixin:
         keyring_api_val: str,
         keyring_ok: bool,
     ) -> None:
-        import os
-
         if getattr(self, "_is_closing", False):
             return
         if gen != getattr(self, "_secrets_load_gen", 0):
@@ -293,19 +291,7 @@ class PersistenceMixin:
             self.update_status()
 
         if not keyring_ok and self.app_config.secrets_provider == "keyring":
-            if os.environ.get("IMMICH_GO_GUI_HEADLESS"):
-                self.log.warning(
-                    "OS keyring unavailable in headless mode; secrets will fall back to secrets.toml."
-                )
-            else:
-                QMessageBox.warning(
-                    cast(QWidget, self),
-                    "Keyring Unavailable",
-                    "The OS keyring is not available on this system.\n\n"
-                    "API keys will be stored in plaintext in secrets.toml.\n"
-                    "Consider installing a Secret Service provider "
-                    "(GNOME Keyring, KWallet) for secure storage.",
-                )
+            self._warn_keyring_unavailable()
 
     def _collect_server_snapshot(self) -> dict:
         config_inputs = self.inputs.get("config", {})
@@ -364,6 +350,64 @@ class PersistenceMixin:
             return False
         return self._collect_server_snapshot() != self._server_clean_snapshot
 
+    def _resolve_and_save_secret(
+        self,
+        *,
+        key: str,
+        widget,
+        prof_name: str,
+        read_provider: str,
+        write_provider: str,
+        error_label: str,
+    ):
+        """Resolve any deferred startup read for *key*, then save it.
+
+        Returns ``(save_result, restored)`` on success, or ``None`` if saving
+        failed (after showing a critical error dialog).
+        """
+        value = widget.text().strip() if widget is not None else ""
+        pending_keys = getattr(self, "_pending_secret_keys", set())
+        restored = False
+        if (
+            widget is not None
+            and key in pending_keys
+            and not widget.isModified()
+            and not value
+        ):
+            existing, _ = _get_secret_with_source(
+                profile_name=prof_name,
+                key=key,
+                provider=read_provider,
+            )
+            pending_keys.discard(key)
+            if existing:
+                value = existing
+                widget.blockSignals(True)
+                try:
+                    widget.setText(existing)
+                    restored = True
+                finally:
+                    widget.blockSignals(False)
+        else:
+            pending_keys.discard(key)
+
+        try:
+            res = save_secret_with_fallback(
+                profile_name=prof_name,
+                key=key,
+                value=value,
+                provider=write_provider,
+                warn_fn=self._warn_keyring_disabled_plaintext,
+            )
+        except OSError as exc:
+            QMessageBox.critical(
+                cast(QWidget, self),
+                "Save Failed",
+                f"Could not save {error_label}:\n{exc}",
+            )
+            return None
+        return res, restored
+
     def save_server_details(self, show_popup: bool = True):
         server_url = self.inputs["config"]["server"].text()
         self.app_config.server_url = server_url
@@ -380,42 +424,17 @@ class PersistenceMixin:
             return
 
         prof_name = getattr(self.app_config, "profile_name", "default")
-        api_widget = self.inputs["config"]["api_key"]
-        api_key = api_widget.text().strip()
-        pending_keys = getattr(self, "_pending_secret_keys", set())
-        restored_api = False
-        if "api_key" in pending_keys and not api_widget.isModified() and not api_key:
-            existing_api, _ = _get_secret_with_source(
-                profile_name=prof_name,
-                key="api_key",
-                provider=self.app_config.secrets_provider,
-            )
-            pending_keys.discard("api_key")
-            if existing_api:
-                api_key = existing_api
-                api_widget.blockSignals(True)
-                try:
-                    api_widget.setText(existing_api)
-                    restored_api = True
-                finally:
-                    api_widget.blockSignals(False)
-        else:
-            pending_keys.discard("api_key")
-        try:
-            res_api = save_secret_with_fallback(
-                profile_name=prof_name,
-                key="api_key",
-                value=api_key,
-                provider=self.app_config.secrets_provider,
-                warn_fn=self._warn_keyring_disabled_plaintext,
-            )
-        except OSError as exc:
-            QMessageBox.critical(
-                cast(QWidget, self),
-                "Save Failed",
-                f"Could not save API key:\n{exc}",
-            )
+        saved = self._resolve_and_save_secret(
+            key="api_key",
+            widget=self.inputs["config"]["api_key"],
+            prof_name=prof_name,
+            read_provider=self.app_config.secrets_provider,
+            write_provider=self.app_config.secrets_provider,
+            error_label="API key",
+        )
+        if saved is None:
             return
+        res_api, restored_api = saved
 
         if show_popup:
             msg = "Server connection saved."
@@ -506,48 +525,17 @@ class PersistenceMixin:
             return
 
         prof_name = getattr(self.app_config, "profile_name", "default")
-        admin_widget = self.inputs["config"].get("admin_api_key")
-        admin_key = admin_widget.text().strip() if admin_widget is not None else ""
-        pending_keys = getattr(self, "_pending_secret_keys", set())
-        restored_admin = False
-        if (
-            admin_widget is not None
-            and "admin_api_key" in pending_keys
-            and not admin_widget.isModified()
-            and not admin_key
-        ):
-            existing_admin, _ = _get_secret_with_source(
-                profile_name=prof_name,
-                key="admin_api_key",
-                provider=prev_provider,
-            )
-            pending_keys.discard("admin_api_key")
-            if existing_admin:
-                admin_key = existing_admin
-                admin_widget.blockSignals(True)
-                try:
-                    admin_widget.setText(existing_admin)
-                    restored_admin = True
-                finally:
-                    admin_widget.blockSignals(False)
-        else:
-            pending_keys.discard("admin_api_key")
-
-        try:
-            res_admin = save_secret_with_fallback(
-                profile_name=prof_name,
-                key="admin_api_key",
-                value=admin_key,
-                provider=self.app_config.secrets_provider,
-                warn_fn=self._warn_keyring_disabled_plaintext,
-            )
-        except OSError as exc:
-            QMessageBox.critical(
-                cast(QWidget, self),
-                "Save Failed",
-                f"Could not save admin API key:\n{exc}",
-            )
+        saved = self._resolve_and_save_secret(
+            key="admin_api_key",
+            widget=self.inputs["config"].get("admin_api_key"),
+            prof_name=prof_name,
+            read_provider=prev_provider,
+            write_provider=self.app_config.secrets_provider,
+            error_label="admin API key",
+        )
+        if saved is None:
             return
+        res_admin, restored_admin = saved
 
         msg = f"Configuration saved to:\n{cfg_path}"
         if res_admin.message:
@@ -995,6 +983,24 @@ class PersistenceMixin:
             return True
         except Exception:
             return False
+
+    def _warn_keyring_unavailable(self) -> None:
+        """Warn when the OS keyring is unavailable and secrets fall back to file."""
+        import os
+
+        if os.environ.get("IMMICH_GO_GUI_HEADLESS"):
+            self.log.warning(
+                "OS keyring unavailable in headless mode; secrets will fall back to secrets.toml."
+            )
+            return
+        QMessageBox.warning(
+            cast(QWidget, self),
+            "Keyring Unavailable",
+            "The OS keyring is not available on this system.\n\n"
+            "API keys will be stored in plaintext in secrets.toml.\n"
+            "Consider installing a Secret Service provider "
+            "(GNOME Keyring, KWallet) for secure storage.",
+        )
 
     def _warn_keyring_disabled_plaintext(self, message: str) -> None:
         """Warn before storing secrets in plaintext while keyring is disabled."""

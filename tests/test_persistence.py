@@ -905,6 +905,54 @@ def test_copy_secrets_rolls_back_partial_writes_and_restores_previous(monkeypatc
     assert "dst:admin_api_key" not in store
 
 
+def test_migrate_legacy_secrets_does_not_overwrite_concurrent_destination(
+    tmp_path, monkeypatch
+):
+    """Windows retry during legacy secrets migration must not clobber a concurrent file."""
+    import contextlib
+    import os
+    import sys
+
+    from core import config_manager as cm
+    from core import profile_manager as pm
+
+    base_dir = tmp_path / "cfg"
+    base_dir.mkdir(parents=True)
+    legacy_sec = base_dir / "secrets.toml"
+    legacy_sec.write_text('api_key = "LEGACY_KEY"\n', encoding="utf-8")
+
+    default_dir = base_dir / "profiles" / "default"
+    default_sec = default_dir / "secrets.toml"
+
+    monkeypatch.delenv("IMMICH_GO_GUI_CONFIG", raising=False)
+    monkeypatch.setattr(cm, "default_config_dir", lambda: base_dir)
+    monkeypatch.setattr(sys, "platform", "win32")
+    monkeypatch.setattr(pm, "_profiles_index_lock", contextlib.nullcontext)
+    pm.clear_profiles_cache()
+
+    real_link = os.link
+    attempts = {"n": 0}
+
+    def _fail_once_then_race(src, dst):
+        attempts["n"] += 1
+        if attempts["n"] == 1:
+            # Another session creates default/secrets.toml before retry runs.
+            default_sec.write_text('api_key = "CONCURRENT_NEW_KEY"\n', encoding="utf-8")
+            raise PermissionError("simulated sharing violation")
+        return real_link(src, dst)
+
+    monkeypatch.setattr(os, "link", _fail_once_then_race)
+    monkeypatch.setattr(cm.time, "sleep", lambda _s: None)
+
+    pm.migrate_single_config_to_default()
+
+    assert attempts["n"] == 1
+    assert default_sec.read_text(encoding="utf-8") == 'api_key = "CONCURRENT_NEW_KEY"\n'
+    assert legacy_sec.exists()
+    assert not (base_dir / "secrets.toml.pre-profile.bak").exists()
+    assert list(default_dir.glob(".*.tmp")) == []
+
+
 def test_create_profile_rollback_preserves_preexisting_destination_files(
     tmp_path, monkeypatch
 ):

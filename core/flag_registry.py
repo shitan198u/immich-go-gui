@@ -13,7 +13,6 @@ import json
 import os
 import stat
 import sys
-import tempfile
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Literal
@@ -357,7 +356,6 @@ def _write_cached_registry(
     toml_sha256: str,
     cache_path: Path,
 ) -> None:
-    tmp_path: Path | None = None
     try:
         cache_path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
         if not _is_trusted_cache_path(cache_path, expect_file=False):
@@ -366,21 +364,11 @@ def _write_cached_registry(
             _registry_to_payload(registry, path, mtime_ns, size, toml_sha256),
             separators=(",", ":"),
         )
-        fd, tmp_name = tempfile.mkstemp(
-            dir=cache_path.parent,
-            prefix=f".{cache_path.name}.",
-            suffix=".tmp",
-        )
-        tmp_path = Path(tmp_name)
-        with os.fdopen(fd, "w", encoding="utf-8") as f:
-            f.write(payload)
-        os.replace(tmp_path, cache_path)
+        from .config_manager import _atomic_write_text
+
+        _atomic_write_text(cache_path, payload)
     except OSError:
-        if tmp_path is not None:
-            try:
-                tmp_path.unlink(missing_ok=True)
-            except OSError:
-                pass
+        pass
 
 
 def _load_registry(
