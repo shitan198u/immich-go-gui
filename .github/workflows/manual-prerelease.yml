@@ -39,7 +39,6 @@ on:
 
 permissions:
   contents: write
-  packages: write
   # Required for `gh workflow run release.yml`; the repo default is read-only.
   actions: write
 
@@ -84,12 +83,39 @@ jobs:
 
       - name: Calculate Version & Tag
         id: version
+        env:
+          CUSTOM_VERSION: ${{ github.event.inputs.custom_version }}
+          VERSION_TYPE: ${{ github.event.inputs.version_type }}
+          PRERELEASE_SUFFIX: ${{ github.event.inputs.prerelease_suffix }}
         run: |
+          set -euo pipefail
+
+          for val in "$CUSTOM_VERSION" "$VERSION_TYPE" "$PRERELEASE_SUFFIX"; do
+            if [[ "$val" == *$'\n'* || "$val" == *$'\r'* ]]; then
+              echo "ERROR: workflow inputs must not contain newlines" >&2
+              exit 1
+            fi
+          done
+
+          if [[ ! "$VERSION_TYPE" =~ ^(major|minor|patch)$ ]]; then
+            echo "ERROR: invalid version_type '$VERSION_TYPE'" >&2
+            exit 1
+          fi
+
+          if [[ ! "$PRERELEASE_SUFFIX" =~ ^[A-Za-z0-9._-]+$ ]]; then
+            echo "ERROR: invalid prerelease_suffix '$PRERELEASE_SUFFIX'" >&2
+            exit 1
+          fi
+
           LATEST_TAG=$(git describe --tags --abbrev=0 --match "v[0-9]*.[0-9]*.[0-9]*" --exclude "*-*" 2>/dev/null || echo "v1.0.1")
           echo "Latest stable tag: $LATEST_TAG"
 
-          if [[ -n "${{ github.event.inputs.custom_version }}" ]]; then
-            NEXT_VERSION="${{ github.event.inputs.custom_version }}"
+          if [[ -n "$CUSTOM_VERSION" ]]; then
+            if [[ ! "$CUSTOM_VERSION" =~ ^v?[0-9]+\.[0-9]+\.[0-9]+(-[A-Za-z0-9.-]+)?$ ]]; then
+              echo "ERROR: invalid custom_version '$CUSTOM_VERSION'" >&2
+              exit 1
+            fi
+            NEXT_VERSION="$CUSTOM_VERSION"
             if [[ ! $NEXT_VERSION =~ ^v ]]; then
               NEXT_VERSION="v$NEXT_VERSION"
             fi
@@ -100,7 +126,7 @@ jobs:
               MINOR=${BASH_REMATCH[2]}
               PATCH=${BASH_REMATCH[3]}
 
-              case "${{ github.event.inputs.version_type }}" in
+              case "$VERSION_TYPE" in
                 "major")
                   BASE_VER="v$((MAJOR + 1)).0.0"
                   ;;
@@ -110,6 +136,10 @@ jobs:
                 "patch")
                   BASE_VER="v${MAJOR}.${MINOR}.$((PATCH + 1))"
                   ;;
+                *)
+                  echo "ERROR: invalid version_type '$VERSION_TYPE'" >&2
+                  exit 1
+                  ;;
               esac
             else
               BASE_VER="v1.1.0"
@@ -117,10 +147,15 @@ jobs:
 
             DATE=$(date +"%Y%m%d")
             SHORT_COMMIT=$(git rev-parse --short HEAD)
-            PRERELEASE_VERSION="${BASE_VER}-${{ github.event.inputs.prerelease_suffix }}.${DATE}.${SHORT_COMMIT}"
+            PRERELEASE_VERSION="${BASE_VER}-${PRERELEASE_SUFFIX}.${DATE}.${SHORT_COMMIT}"
           fi
 
-          echo "prerelease_version=$PRERELEASE_VERSION" >> $GITHUB_OUTPUT
+          if [[ "$PRERELEASE_VERSION" == *$'\n'* || "$PRERELEASE_VERSION" == *$'\r'* ]]; then
+            echo "ERROR: computed prerelease_version must not contain newlines" >&2
+            exit 1
+          fi
+
+          printf 'prerelease_version=%s\n' "$PRERELEASE_VERSION" >> "$GITHUB_OUTPUT"
           echo "🏷️ Creating prerelease tag: $PRERELEASE_VERSION"
 
       - name: Run Pytest Suite
@@ -131,37 +166,48 @@ jobs:
       - name: Create and Push Tag
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          PRERELEASE_VERSION: ${{ steps.version.outputs.prerelease_version }}
+          BRANCH: ${{ github.event.inputs.branch }}
+          VERSION_TYPE: ${{ github.event.inputs.version_type }}
+          PRERELEASE_SUFFIX: ${{ github.event.inputs.prerelease_suffix }}
         run: |
+          set -euo pipefail
           gh auth setup-git
-          PRERELEASE_VERSION="${{ steps.version.outputs.prerelease_version }}"
           SHORT_COMMIT=$(git rev-parse --short HEAD)
 
-          git tag -a "$PRERELEASE_VERSION" -m "Manual prerelease $PRERELEASE_VERSION from ${{ github.event.inputs.branch }} branch
+          git tag -a "$PRERELEASE_VERSION" -m "Manual prerelease $PRERELEASE_VERSION from $BRANCH branch
 
           Built from commit: ${SHORT_COMMIT}
           Date: $(date -u)
-          Branch: ${{ github.event.inputs.branch }}
-          Version Type: ${{ github.event.inputs.version_type }}
-          Prerelease Type: ${{ github.event.inputs.prerelease_suffix }}"
+          Branch: $BRANCH
+          Version Type: $VERSION_TYPE
+          Prerelease Type: $PRERELEASE_SUFFIX"
 
           git push origin "$PRERELEASE_VERSION"
 
       - name: Trigger Release Build Workflow
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG_NAME: ${{ steps.version.outputs.prerelease_version }}
+          GH_REPO: ${{ github.repository }}
         run: |
-          TAG_NAME="${{ steps.version.outputs.prerelease_version }}"
+          set -euo pipefail
           RAW_VERSION="${TAG_NAME#v}"
-          gh workflow run release.yml --repo ${{ github.repository }} --ref "$TAG_NAME" -f version="$RAW_VERSION"
+          gh workflow run release.yml --repo "$GH_REPO" --ref "$TAG_NAME" -f version="$RAW_VERSION"
 
       - name: Create Release Summary
+        env:
+          PRERELEASE_VERSION: ${{ steps.version.outputs.prerelease_version }}
+          BRANCH: ${{ github.event.inputs.branch }}
         run: |
-          PRERELEASE_VERSION="${{ steps.version.outputs.prerelease_version }}"
-          echo "## 🎯 Manual Prerelease Tagged Successfully!" >> $GITHUB_STEP_SUMMARY
-          echo "" >> $GITHUB_STEP_SUMMARY
-          echo "**Version Tag:** \`$PRERELEASE_VERSION\`" >> $GITHUB_STEP_SUMMARY
-          echo "**Source Branch:** \`${{ github.event.inputs.branch }}\`" >> $GITHUB_STEP_SUMMARY
-          echo "**Commit:** \`$(git rev-parse --short HEAD)\`" >> $GITHUB_STEP_SUMMARY
-          echo "" >> $GITHUB_STEP_SUMMARY
-          echo "🚀 **Triggered Multi-Platform Build Pipeline** (\`release.yml\`)" >> $GITHUB_STEP_SUMMARY
-          echo "Building standalone desktop assets: Windows Setup/Portable, macOS DMG, Linux AppImage/DEB/RPM." >> $GITHUB_STEP_SUMMARY
+          set -euo pipefail
+          {
+            echo "## 🎯 Manual Prerelease Tagged Successfully!"
+            echo ""
+            echo "**Version Tag:** \`$PRERELEASE_VERSION\`"
+            echo "**Source Branch:** \`$BRANCH\`"
+            echo "**Commit:** \`$(git rev-parse --short HEAD)\`"
+            echo ""
+            echo "🚀 **Triggered Multi-Platform Build Pipeline** (\`release.yml\`)"
+            echo "Building standalone desktop assets: Windows Setup/Portable, macOS DMG, Linux AppImage/DEB/RPM."
+          } >> "$GITHUB_STEP_SUMMARY"
