@@ -973,3 +973,225 @@ def test_switch_profile_flushes_pending_monitor_edits_to_outgoing_profile(
 
     assert not gui._monitor_save_debounce.isActive()
     assert saved_profiles == [("default", {"reactivate": False})]
+
+
+# ── 13. Follow-up CodeRabbit review regression tests ──────────────────────────
+
+
+def test_execution_rechecks_initiating_profile_after_update_binary(
+    gui, tmp_path, monkeypatch
+):
+    from core.models import CommandPlan
+
+    missing_bin = tmp_path / "does-not-exist-immich-go"
+    plan = CommandPlan(
+        argv=["upload", "from-folder"],
+        env={},
+        tab_key="upload-folder",
+        binary_path=str(missing_bin),
+    )
+    plan._initiating_profile = "alpha"  # type: ignore[attr-defined]
+    monkeypatch.setattr(gui.app_config, "profile_name", "alpha")
+    monkeypatch.setattr(gui, "has_active_manual_run", lambda: False)
+
+    # Simulate profile switch happening during update_binary()'s nested event loop.
+    def _switch_during_update():
+        gui.app_config.profile_name = "beta"
+        return True
+
+    warn_mock = MagicMock()
+    start_mock = MagicMock()
+    monkeypatch.setattr(gui, "update_binary", _switch_during_update)
+    monkeypatch.setattr("gui.mixins.execution.QMessageBox.warning", warn_mock)
+    monkeypatch.setattr("gui.mixins.execution.RunController.start", start_mock)
+
+    gui.run_command(plan)
+
+    start_mock.assert_not_called()
+    warn_mock.assert_called_once()
+    assert "Profile Changed" in warn_mock.call_args.args[1]
+
+
+def test_set_monitor_enabled_false_stops_services_even_if_save_fails(gui, monkeypatch):
+    activated: list[bool] = []
+    monkeypatch.setattr(gui, "_save_monitor_state", lambda **_k: False)
+    monkeypatch.setattr(
+        gui,
+        "_configure_monitor_activation",
+        lambda **_k: activated.append(gui.monitor_config.monitor_enabled),
+    )
+    monkeypatch.setattr(gui.monitor_config, "monitor_enabled", True)
+
+    gui.set_monitor_enabled(False)
+
+    assert gui.monitor_config.monitor_enabled is False
+    assert activated == [False]
+
+    # Enabling with a failed save must not trigger an extra activation restart.
+    activated.clear()
+    gui.set_monitor_enabled(True)
+    assert activated == []
+
+
+def test_watcher_batch_ready_discards_batch_when_owner_differs_from_profile(
+    tmp_path, monkeypatch
+):
+    folder = tmp_path / "photos"
+    folder.mkdir()
+    photo = folder / "img.jpg"
+    photo.write_bytes(b"data")
+
+    monkeypatch.setenv("IMMICH_GO_GUI_CONFIG", str(tmp_path / "config.toml"))
+    saved: list[tuple[MonitorState, str]] = []
+    monkeypatch.setattr(
+        MonitorStateStore,
+        "save",
+        staticmethod(lambda st, prof="default": saved.append((st, prof))),
+    )
+
+    class _FakeSig:
+        def __init__(self):
+            self.calls = []
+
+        def emit(self, *args):
+            self.calls.append(args)
+
+    class _FakeSignals:
+        def __init__(self):
+            self.log_entry = _FakeSig()
+            self.run_requested = _FakeSig()
+
+    class _Host(MonitorMixin):
+        def __init__(self):
+            self.monitor_config = MonitorConfig(folders=[str(folder)])
+            self.monitor_state = MonitorState()
+            self._monitor_state_owner = "A"
+            self._monitor_state_gen = 1
+            self._monitor_signals = _FakeSignals()
+            self._state_lock = threading.Lock()
+            self._auto_pause_reason = None
+            self._monitor_shutdown = False
+            self._is_closing = False
+
+        def _monitor_profile_name(self):
+            # Simulate load_configuration() updating profile_name to B before
+            # monitor_state is swapped away from A's state.
+            return "B"
+
+    host = _Host()
+    host._on_watcher_batch_ready([str(photo)])
+
+    assert saved == []
+    assert host.monitor_state.folders == {}
+    assert host._monitor_signals.run_requested.calls == []
+
+
+def test_switch_profile_aborts_when_monitor_flush_fails(gui, monkeypatch):
+    _ = gui.concurrency_spin
+    monkeypatch.setattr(gui.app_config, "profile_name", "alpha")
+    monkeypatch.setattr(gui, "_block_if_active_run", lambda _d: False)
+    monkeypatch.setattr(gui, "has_unsaved_server_details", lambda: False)
+    monkeypatch.setattr(gui, "has_unsaved_changes", lambda: False)
+    monkeypatch.setattr(gui, "_save_monitor_state", lambda **_k: False)
+    set_active_mock = MagicMock()
+    load_mock = MagicMock()
+    warn_mock = MagicMock()
+    monkeypatch.setattr(
+        "gui.mixins.profiles_ui.set_active_profile_name", set_active_mock
+    )
+    monkeypatch.setattr(gui, "load_configuration", load_mock)
+    monkeypatch.setattr("gui.mixins.profiles_ui.QMessageBox.warning", warn_mock)
+    monkeypatch.setattr(gui, "update_profiles_menu", lambda: None)
+
+    gui._schedule_monitor_save()
+    assert gui._monitor_save_debounce.isActive()
+
+    gui.switch_profile("beta")
+
+    set_active_mock.assert_not_called()
+    load_mock.assert_not_called()
+    warn_mock.assert_called_once()
+    assert "Monitor Settings Not Saved" in warn_mock.call_args.args[1]
+    assert gui.app_config.profile_name == "alpha"
+
+
+def test_network_policy_autosave_invalidates_allow_state_and_triggers_check(
+    gui, tmp_path, monkeypatch
+):
+    from core.monitor_config import NetworkPolicy
+    from core.network_awareness import NetworkMonitor
+
+    monkeypatch.setenv("IMMICH_GO_GUI_CONFIG", str(tmp_path / "config.toml"))
+    _ = gui.network_policy_combo
+    monkeypatch.setattr(gui, "_configure_monitor_activation", lambda **_k: None)
+
+    nm = NetworkMonitor(NetworkPolicy.ALWAYS, [], server_url="")
+    monkeypatch.setattr(gui, "_network_monitor", nm)
+    monkeypatch.setattr(gui, "_network_check_gen", 0)
+    monkeypatch.setattr(gui, "_network_pause_reason", None)
+    monkeypatch.setattr(gui, "_auto_pause_reason", None)
+    monkeypatch.setattr(
+        gui,
+        "_applied_monitor_config",
+        MonitorConfig(monitor_enabled=True, network_policy=NetworkPolicy.ALWAYS),
+    )
+
+    ticks: list[bool] = []
+    monkeypatch.setattr(gui, "_on_network_tick", lambda: ticks.append(True))
+
+    gui.monitor_enabled_check.blockSignals(True)
+    gui.monitor_enabled_check.setChecked(True)
+    gui.monitor_enabled_check.blockSignals(False)
+    idx = gui.network_policy_combo.findData("ssid_only")
+    gui.network_policy_combo.blockSignals(True)
+    gui.network_policy_combo.setCurrentIndex(idx)
+    gui.network_policy_combo.blockSignals(False)
+
+    assert gui._save_monitor_state() is True
+    assert ticks == [True]
+    assert gui._network_pause_reason is not None
+    assert "re-checking" in gui._network_pause_reason.lower()
+    assert gui._auto_pause_reason == gui._network_pause_reason
+
+
+def test_windows_startup_toggle_rolls_back_registry_when_save_fails(gui, monkeypatch):
+    _ = gui.launch_on_startup_check
+    calls: list[bool] = []
+    warns: list[tuple] = []
+    monkeypatch.setattr(
+        gui,
+        "_set_launch_on_startup",
+        lambda enabled: (calls.append(enabled), True)[1],
+    )
+    monkeypatch.setattr(gui, "_save_monitor_state", lambda **_k: False)
+    monkeypatch.setattr(
+        "gui.main_window.QMessageBox.warning",
+        lambda *args: warns.append(args),
+    )
+
+    gui.launch_on_startup_check.blockSignals(True)
+    gui.launch_on_startup_check.setChecked(False)
+    gui.launch_on_startup_check.blockSignals(False)
+    monkeypatch.setattr(gui.monitor_config, "launch_on_startup", False)
+
+    # Enabling registry succeeds, save fails -> rolls back registry & warns.
+    gui._on_launch_on_startup_toggled(True)
+    assert calls == [True, False]
+    assert gui.monitor_config.launch_on_startup is False
+    assert gui.launch_on_startup_check.isChecked() is False
+    assert len(warns) == 1
+    assert "reverted" in warns[0][2].lower()
+
+    # Rollback failure warns clearly about out-of-sync state.
+    calls.clear()
+    warns.clear()
+    results = iter([True, False])
+    monkeypatch.setattr(
+        gui,
+        "_set_launch_on_startup",
+        lambda enabled: (calls.append(enabled), next(results))[1],
+    )
+    gui._on_launch_on_startup_toggled(True)
+    assert calls == [True, False]
+    assert len(warns) == 1
+    assert "Out of Sync" in warns[0][1]

@@ -613,19 +613,23 @@ class PersistenceMixin:
                 if state_lock is not None:
                     with state_lock:
                         self.monitor_state = loaded_state
+                        self._monitor_state_owner = profile
                         self._monitor_state_gen = (
                             getattr(self, "_monitor_state_gen", 0) + 1
                         )
                 else:
                     self.monitor_state = loaded_state
+                    self._monitor_state_owner = profile
                     self._monitor_state_gen = getattr(self, "_monitor_state_gen", 0) + 1
             else:
                 if state_lock is not None:
                     with state_lock:
+                        self._monitor_state_owner = profile
                         self._monitor_state_gen = (
                             getattr(self, "_monitor_state_gen", 0) + 1
                         )
                 else:
+                    self._monitor_state_owner = profile
                     self._monitor_state_gen = getattr(self, "_monitor_state_gen", 0) + 1
             self._configure_monitor_activation()
             from core.monitor_config import MonitorConfig
@@ -792,12 +796,16 @@ class PersistenceMixin:
         if hasattr(self, "_refresh_watcher_status"):
             self._refresh_watcher_status()
 
-    def _save_monitor_state(self, *, reactivate: bool = True) -> None:
-        """Save monitor tab state from the UI widgets to config."""
+    def _save_monitor_state(self, *, reactivate: bool = True) -> bool:
+        """Save monitor tab state from the UI widgets to config.
+
+        Returns True when persistence succeeded (or nothing needed saving),
+        False when saving failed.
+        """
         if not getattr(self, "_is_monitor_tab_built", lambda: True)():
             cfg = getattr(self, "monitor_config", None)
             if cfg is None:
-                return
+                return True
             try:
                 from core.monitor_config import MonitorConfigStore
 
@@ -809,7 +817,8 @@ class PersistenceMixin:
             except (OSError, TypeError, ValueError):
                 if hasattr(self, "log"):
                     self.log.exception("Failed to save monitor configuration")
-            return
+                return False
+            return True
 
         monitor_data = {}
 
@@ -908,7 +917,7 @@ class PersistenceMixin:
         except (OSError, TypeError, ValueError):
             if hasattr(self, "log"):
                 self.log.exception("Failed to save monitor configuration")
-            return
+            return False
 
         # Keep the in-memory config and background services in sync with
         # what was just persisted.  Compare against the last config applied
@@ -951,6 +960,14 @@ class PersistenceMixin:
                         config.allowed_ssids,
                         server_url=getattr(self.app_config, "server_url", ""),
                     )
+                if reactivate and config.monitor_enabled:
+                    # Invalidate any previously cached allow decision immediately
+                    # until a fresh check completes against the updated policy.
+                    self._network_pause_reason = "Network paused: re-checking policy"
+                    if hasattr(self, "_sync_auto_pause_state"):
+                        self._sync_auto_pause_state()
+                    if hasattr(self, "_on_network_tick"):
+                        self._on_network_tick()
 
             if reactivate and hasattr(self, "_configure_monitor_activation"):
                 enabled_changed = (
@@ -963,6 +980,7 @@ class PersistenceMixin:
                         restart_activity=activity_changed,
                     )
                 self._applied_monitor_config = MonitorConfig.from_dict(config.to_dict())
+        return True
 
     def _probe_keyring(self) -> bool:
         """One-time check: can we actually talk to the keyring?"""

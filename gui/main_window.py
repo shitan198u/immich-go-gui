@@ -328,7 +328,37 @@ class ImmichGoGUI(
             return
         if hasattr(self, "monitor_config"):
             self.monitor_config.launch_on_startup = enabled
-        self._save_monitor_state()
+        if self._save_monitor_state() is False:
+            # Revert OS registration when persisting the profile fails so
+            # registry state and durable config do not silently disagree.
+            rolled_back = self._set_launch_on_startup(not enabled)
+            if rolled_back:
+                if hasattr(self, "monitor_config"):
+                    self.monitor_config.launch_on_startup = not enabled
+                if getattr(self, "_is_monitor_tab_built", lambda: False)() and hasattr(
+                    self, "launch_on_startup_check"
+                ):
+                    chk = self.launch_on_startup_check
+                    chk.blockSignals(True)
+                    try:
+                        chk.setChecked(not enabled)
+                    finally:
+                        chk.blockSignals(False)
+                QMessageBox.warning(
+                    self,
+                    "Startup Setting Not Saved",
+                    "Could not save the Windows startup preference to the profile.\n\n"
+                    "The Windows startup registration has been reverted.",
+                )
+            else:
+                rollback_detail = getattr(self, "_last_startup_error", "")
+                msg = (
+                    "The Windows startup registration was updated, but saving the "
+                    "profile preference failed, and reverting the startup entry also failed."
+                )
+                if rollback_detail:
+                    msg += f"\n\n{rollback_detail}"
+                QMessageBox.warning(self, "Startup Setting Out of Sync", msg)
 
     def _on_monitor_enabled_toggled(self, enabled: bool) -> None:
         self.set_monitor_enabled(enabled)

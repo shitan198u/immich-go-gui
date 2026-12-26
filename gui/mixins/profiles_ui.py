@@ -82,8 +82,19 @@ class ProfilesUIMixin:
             save_timer = getattr(self, "_monitor_save_debounce", None)
             if save_timer is not None and save_timer.isActive():
                 save_timer.stop()
-                if hasattr(self, "_save_monitor_state"):
-                    self._save_monitor_state(reactivate=False)
+                if (
+                    hasattr(self, "_save_monitor_state")
+                    and self._save_monitor_state(reactivate=False) is False
+                ):
+                    QMessageBox.warning(
+                        self,
+                        "Monitor Settings Not Saved",
+                        "Could not save pending Monitor settings for the current profile.\n\n"
+                        "Profile switch was cancelled so your changes are not lost.",
+                    )
+                    if hasattr(self, "update_profiles_menu"):
+                        self.update_profiles_menu()
+                    return
             set_active_profile_name(target_name)
             self.load_configuration()
             self.update_profiles_menu()

@@ -101,6 +101,20 @@ class ExecutionMixin:
             )
             return
 
+        current_profile = resolve_profile_name(config=getattr(self, "app_config", None))
+        if (
+            isinstance(initiating_profile, str)
+            and initiating_profile != current_profile
+        ):
+            QMessageBox.warning(
+                self,
+                "Profile Changed",
+                f"The active profile changed from '{initiating_profile}' to "
+                f"'{current_profile}' before launch.\n\n"
+                "Please re-open confirmation to run under the current profile.",
+            )
+            return
+
         if not sys.platform.startswith("win") and not os.access(binary_path, os.X_OK):
             QMessageBox.critical(
                 self, "Error", "Immich-Go binary exists but is not executable."
@@ -123,7 +137,11 @@ class ExecutionMixin:
             if runs_page is not None and hasattr(runs_page, "terminal_canvas")
             else (100, 30)
         )
-        profile_name = resolve_profile_name(config=getattr(self, "app_config", None))
+        profile_name = (
+            initiating_profile
+            if isinstance(initiating_profile, str) and initiating_profile
+            else current_profile
+        )
 
         try:
             controller = RunController.start(

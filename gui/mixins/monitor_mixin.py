@@ -52,6 +52,7 @@ class MonitorMixin:
             self.monitor_config = self._load_monitor_config()
         self.monitor_state: MonitorState | None = None
         self._monitor_state_gen = 0
+        self._monitor_state_owner: str | None = None
         self._monitor_runner_state: RunnerState | None = None
         parent = self if isinstance(self, QObject) else None
         self._monitor_signals = MonitorSignals(parent)
@@ -187,14 +188,17 @@ class MonitorMixin:
         if getattr(self, "monitor_state", None) is None:
             from core.monitor_state import MonitorStateStore
 
-            loaded = MonitorStateStore.load(self._monitor_profile_name())
+            owner = self._monitor_profile_name()
+            loaded = MonitorStateStore.load(owner)
             lock = getattr(self, "_state_lock", None)
             if lock is not None:
                 with lock:
                     self.monitor_state = loaded
+                    self._monitor_state_owner = owner
                     self._monitor_state_gen = getattr(self, "_monitor_state_gen", 0) + 1
             else:
                 self.monitor_state = loaded
+                self._monitor_state_owner = owner
                 self._monitor_state_gen = getattr(self, "_monitor_state_gen", 0) + 1
         if getattr(self, "_monitor_runner_state", None) is None:
             from core.folder_runner import RunnerState
@@ -392,7 +396,9 @@ class MonitorMixin:
         """Enable or disable scheduled/background monitoring."""
         self.monitor_config.monitor_enabled = enabled
         if hasattr(self, "_save_monitor_state"):
-            self._save_monitor_state()
+            saved = self._save_monitor_state()
+            if not enabled and saved is False:
+                self._configure_monitor_activation()
         else:
             self._save_monitor_config()
             self._configure_monitor_activation()
@@ -444,10 +450,17 @@ class MonitorMixin:
         with self._state_lock:
             state = self.monitor_state
             state_gen = getattr(self, "_monitor_state_gen", 0)
+            state_owner = getattr(self, "_monitor_state_owner", None)
             folders = list(self.monitor_config.folders)
             profile = self._monitor_profile_name()
 
-        if state is None or not folders or self._is_monitor_inactive():
+        owner_profile = state_owner if state_owner is not None else profile
+        if (
+            state is None
+            or not folders
+            or self._is_monitor_inactive()
+            or owner_profile != profile
+        ):
             return
 
         by_folder: defaultdict[str, list[str]] = defaultdict(list)
@@ -464,9 +477,14 @@ class MonitorMixin:
             return
 
         with self._state_lock:
+            current_owner = getattr(self, "_monitor_state_owner", None)
+            effective_owner = (
+                current_owner if current_owner is not None else owner_profile
+            )
             if (
                 self._is_monitor_inactive()
-                or self._monitor_profile_name() != profile
+                or self._monitor_profile_name() != owner_profile
+                or effective_owner != owner_profile
                 or self.monitor_state is not state
                 or getattr(self, "_monitor_state_gen", 0) != state_gen
             ):
@@ -474,7 +492,7 @@ class MonitorMixin:
             for folder, folder_files in by_folder.items():
                 folder_state = state.get_folder_state(folder)
                 folder_state.pending_files.extend(folder_files)
-            MonitorStateStore.save(state, profile)
+            MonitorStateStore.save(state, owner_profile)
 
         # The debounce callback runs on threading.Timer's worker thread.
         # Request the run through a Qt signal so _start_run executes on the
@@ -482,7 +500,7 @@ class MonitorMixin:
         if (
             signals is not None
             and not self._is_monitor_inactive()
-            and self._monitor_profile_name() == profile
+            and self._monitor_profile_name() == owner_profile
             and self.monitor_state is state
             and getattr(self, "_monitor_state_gen", 0) == state_gen
         ):
@@ -789,9 +807,13 @@ class MonitorMixin:
 
     def _pause_uploads(self, reason: str) -> None:
         """Pause all upload activity."""
-        self._monitor_runner_state.set_paused(True)
-        self._monitor_runner_state.pause_event.clear()
-        self._monitor_signals.paused_reason.emit(reason)
+        rs = getattr(self, "_monitor_runner_state", None)
+        if rs is not None:
+            rs.set_paused(True)
+            rs.pause_event.clear()
+        signals = getattr(self, "_monitor_signals", None)
+        if signals is not None:
+            signals.paused_reason.emit(reason)
         if self._has_monitor_widget("btn_monitor_pause"):
             self.btn_monitor_pause.setText("Resume")
 
