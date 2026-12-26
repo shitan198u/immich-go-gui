@@ -1464,3 +1464,158 @@ def test_folder_watcher_reports_watched_and_skipped_counts(tmp_path, qapp):
         assert "1 inaccessible/skipped" in status_widget._status_text.text()
     finally:
         watcher.stop()
+
+
+def test_open_upload_log_exclusive_0600_and_symlink_safe(tmp_path):
+    import os
+    import stat
+
+    from core.folder_runner import _open_upload_log
+
+    log_dir = tmp_path / "logs"
+    p1, h1 = _open_upload_log(str(log_dir), "photos")
+    h1.close()
+    p2, h2 = _open_upload_log(str(log_dir), "photos")
+    h2.close()
+    assert p1 != p2
+    if os.name == "posix":
+        assert stat.S_IMODE(os.stat(log_dir).st_mode) == 0o700
+        assert stat.S_IMODE(os.stat(p1).st_mode) == 0o600
+        assert stat.S_IMODE(os.stat(p2).st_mode) == 0o600
+
+
+def test_build_upload_plan_rejects_invalid_server_url(tmp_path):
+    from datetime import UTC, datetime
+
+    from core.folder_runner import _build_upload_plan
+    from core.monitor_config import MonitorConfig
+
+    for bad_url in ("", "ftp://example.com", "https://user:pass@example.com"):
+        with pytest.raises(ValueError):
+            _build_upload_plan(
+                str(tmp_path),
+                MonitorConfig(),
+                bad_url,
+                "secret-key",
+                datetime.now(UTC),
+            )
+
+
+def test_run_folder_upload_masks_secret_in_exception_message(tmp_path, monkeypatch):
+    from datetime import UTC, datetime
+
+    from core.folder_runner import RunnerState, run_folder_upload
+    from core.monitor_config import MonitorConfig
+
+    secret = "super-secret-monitor-key-999"
+    monkeypatch.setattr("core.folder_runner._resolve_binary_path", lambda: "immich-go")
+
+    def _boom(*_a, **_k):
+        raise RuntimeError(f"failed with api key {secret}")
+
+    monkeypatch.setattr("core.folder_runner._build_upload_plan", _boom)
+    logged: list[str] = []
+    res = run_folder_upload(
+        str(tmp_path),
+        MonitorConfig(),
+        "https://immich.example",
+        secret,
+        datetime.now(UTC),
+        str(tmp_path / "logs"),
+        RunnerState(),
+        on_log=lambda _folder, line: logged.append(line),
+    )
+    assert res.success is False
+    assert secret not in res.message
+    assert "********" in res.message
+    assert all(secret not in line for line in logged)
+
+
+def test_tally_report_line_avoids_redos_backtracking():
+    import time
+
+    from core.folder_runner import UploadResult, _tally_report_line
+
+    r = UploadResult(folder="/photos", success=True)
+    _tally_report_line("uploaded successfully : 42 (1.0 MB)", r)
+    _tally_report_line("server has duplicate : 7 (0.5 MB)", r)
+    assert r.files_uploaded == 42
+    assert r.files_skipped == 7
+
+    evil = "uploaded successfully" + (" " * 5000) + "x"
+    t0 = time.monotonic()
+    _tally_report_line(evil, r)
+    assert time.monotonic() - t0 < 0.5
+
+
+def test_run_all_folders_continues_when_default_log_dir_creation_fails(
+    tmp_path, monkeypatch
+):
+    from pathlib import Path
+    from types import SimpleNamespace
+    from unittest.mock import MagicMock
+
+    from core.folder_runner import RunnerState, UploadResult
+    from core.monitor_config import MonitorConfig
+    from core.monitor_state import MonitorState, MonitorStateStore
+    from gui.mixins.monitor_mixin import MonitorMixin
+
+    monkeypatch.setenv("IMMICH_GO_GUI_CONFIG", str(tmp_path / "config.toml"))
+    monkeypatch.setattr(MonitorStateStore, "save", staticmethod(lambda *_a, **_k: None))
+
+    folder = tmp_path / "photos"
+    folder.mkdir()
+
+    # Cause default profile log dir mkdir to fail with OSError.
+    real_mkdir = Path.mkdir
+
+    def _fail_logs_mkdir(self, *args, **kwargs):
+        if self.name == "logs":
+            raise PermissionError("read-only logs dir")
+        return real_mkdir(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "mkdir", _fail_logs_mkdir)
+
+    emitted_logs: list[tuple[str, str, str]] = []
+    ran_folders: list[str] = []
+
+    class _Host(MonitorMixin):
+        def __init__(self):
+            import threading
+
+            self._state_lock = threading.Lock()
+            self.monitor_state = MonitorState()
+            self.monitor_config = MonitorConfig(log_dir="")
+            self._monitor_runner_state = RunnerState()
+            self._monitor_runner_state.reset()
+            self.app_config = SimpleNamespace(skip_ssl=False, client_timeout_minutes=60)
+            self._monitor_signals = MagicMock()
+            self._monitor_signals.log_entry.emit.side_effect = lambda f, m, lvl: (
+                emitted_logs.append((f, m, lvl))
+            )
+
+        def _monitor_profile_name(self):
+            return "default"
+
+        def _run_single_folder(self, folder_path, *_args):
+            ran_folders.append(folder_path)
+            return UploadResult(
+                folder=folder_path,
+                success=True,
+                message="Completed",
+                files_uploaded=1,
+            )
+
+        def _on_batch_complete(self, *_args):
+            pass
+
+        def _schedule_retry(self, *_args):
+            pass
+
+    host = _Host()
+    host._run_all_folders(
+        [str(folder)], False, "scheduled-weekly", "https://immich.example", "k"
+    )
+    assert ran_folders == [str(folder)]
+    assert any(lvl == "warn" and "log directory" in m for _, m, lvl in emitted_logs)
+    assert host.monitor_state.get_folder_state(str(folder)).last_success_utc is not None

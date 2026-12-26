@@ -906,3 +906,11 @@ def test_log_file_created_and_masked(tmp_path, monkeypatch):
     assert "upload-folder" in text
     assert "super-secret" not in text
     assert "IMMICH_GO_UPLOAD_API_KEY" in text
+    import stat
+
+    if os.name == "posix":
+        assert stat.S_IMODE((tmp_path / "logs").stat().st_mode) == 0o700
+        assert (
+            stat.S_IMODE((tmp_path / "logs" / "immich-go-gui.log").stat().st_mode)
+            == 0o600
+        )

@@ -511,3 +511,29 @@ def test_connection_oversized_response_body_capped(monkeypatch):
     assert res.ok is True
     assert res.server_version is None
     mock_resp.close.assert_called_once()
+
+
+@pytest.mark.parametrize(
+    "addr",
+    [
+        "::ffff:127.0.0.1",
+        "64:ff9b::127.0.0.1",
+        "64:ff9b:1::10.0.0.1",
+        "2002:7f00:0001::",
+        "2001:0000:4136:e378:8000:63bf:3fff:fdd2",
+        "::ffff:0:127.0.0.1",
+        "::127.0.0.1",
+        "240.0.0.1",
+    ],
+)
+def test_is_non_public_address_blocks_ipv6_transition_and_reserved(addr):
+    from core.network import _is_non_public_address
+
+    assert _is_non_public_address(addr) is True
+
+
+@pytest.mark.parametrize("addr", ["64:ff9b::808:808", "::ffff:8.8.8.8"])
+def test_is_non_public_address_allows_public_nat64_and_ipv4_mapped(addr):
+    from core.network import _is_non_public_address
+
+    assert _is_non_public_address(addr) is False

@@ -75,3 +75,26 @@ def test_every_gui_allowed_flag_is_in_registry():
         assert allowed == registry_allowed, (
             f"{tab_key}: TAB_ALLOWED_FLAGS drifted from REGISTRY"
         )
+
+
+def test_cli_contract_scrubs_sensitive_env_for_subprocess(tmp_path, monkeypatch):
+    from unittest.mock import MagicMock
+
+    from core.cli_contract import check_binary_help, collect_bool_defaults_from_binary
+
+    monkeypatch.setenv("GITHUB_TOKEN", "ghp_should_be_scrubbed")
+    monkeypatch.setenv("IMMICH_GO_GUI_API_KEY", "secret_should_be_scrubbed")
+    seen_envs: list[dict[str, str] | None] = []
+
+    def _fake_run(_cmd, **kwargs):
+        seen_envs.append(kwargs.get("env"))
+        return MagicMock(stdout="", stderr="")
+
+    monkeypatch.setattr("core.cli_contract.subprocess.run", _fake_run)
+    collect_bool_defaults_from_binary(tmp_path / "immich-go")
+    check_binary_help(tmp_path / "immich-go")
+    assert seen_envs
+    for env in seen_envs:
+        assert isinstance(env, dict)
+        assert "GITHUB_TOKEN" not in env
+        assert "IMMICH_GO_GUI_API_KEY" not in env

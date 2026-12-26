@@ -93,12 +93,51 @@ def _resolve_addresses(host: str) -> list[str] | None:
     return addresses or None
 
 
+_NAT64_WELL_KNOWN_NET = ipaddress.IPv6Network("64:ff9b::/96")
+_NAT64_LOCAL_USE_NET = ipaddress.IPv6Network("64:ff9b:1::/48")
+_SIIT_NET = ipaddress.IPv6Network("::ffff:0:0:0/96")
+_IPV4_COMPAT_NET = ipaddress.IPv6Network("::/96")
+
+
+def _embedded_ipv4_addresses(ip: ipaddress.IPv6Address) -> list[ipaddress.IPv4Address]:
+    """Return embedded IPv4 address(es) for transition/translation IPv6 prefixes."""
+    if ip.ipv4_mapped is not None:
+        return [ip.ipv4_mapped]
+    if ip.sixtofour is not None:
+        return [ip.sixtofour]
+    if ip.teredo is not None:
+        return [ip.teredo[0], ip.teredo[1]]
+    if ip in _NAT64_WELL_KNOWN_NET or ip in _NAT64_LOCAL_USE_NET:
+        return [ipaddress.IPv4Address(int(ip) & 0xFFFFFFFF)]
+    if ip in _SIIT_NET:
+        return [ipaddress.IPv4Address(int(ip) & 0xFFFFFFFF)]
+    if ip in _IPV4_COMPAT_NET and ip not in (
+        ipaddress.IPv6Address("::"),
+        ipaddress.IPv6Address("::1"),
+    ):
+        return [ipaddress.IPv4Address(int(ip) & 0xFFFFFFFF)]
+    return []
+
+
 def _is_non_public_address(address: str) -> bool:
     try:
         ip = ipaddress.ip_address(_unescape_ipv6_zone(address))
     except ValueError:
         return True
-    return not ip.is_global or ip.is_multicast
+    if isinstance(ip, ipaddress.IPv6Address):
+        # CPython marks NAT64 well-known (64:ff9b::/96) as is_reserved=True even
+        # when wrapping a public IPv4 target. Judge both NAT64 well-known and
+        # IPv4-mapped addresses strictly by their embedded IPv4 address.
+        if ip.ipv4_mapped is not None:
+            return _is_non_public_address(str(ip.ipv4_mapped))
+        if ip in _NAT64_WELL_KNOWN_NET:
+            return _is_non_public_address(
+                str(ipaddress.IPv4Address(int(ip) & 0xFFFFFFFF))
+            )
+        for embedded in _embedded_ipv4_addresses(ip):
+            if _is_non_public_address(str(embedded)):
+                return True
+    return not ip.is_global or ip.is_multicast or ip.is_reserved
 
 
 class _PinnedHTTPConnection:

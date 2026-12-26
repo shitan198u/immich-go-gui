@@ -43,6 +43,8 @@ _SHN_UNDEF = 0
 _SHN_XINDEX = 0xFFFF
 _SHT_PROGBITS = 1
 _SHT_STRTAB = 3
+_MAX_STRTAB_BYTES = 1 * 1024 * 1024
+_MAX_UPD_INFO_BYTES = 64 * 1024
 
 
 @dataclass(frozen=True)
@@ -273,7 +275,9 @@ def _find_upd_info_section(
     if file_size is None:
         f.seek(0, 2)
         file_size = f.tell()
-    if not _range_in_bounds(strtab_header.offset, strtab_header.size, file_size):
+    if strtab_header.size > _MAX_STRTAB_BYTES or not _range_in_bounds(
+        strtab_header.offset, strtab_header.size, file_size
+    ):
         return None
     f.seek(strtab_header.offset)
     strtab = f.read(strtab_header.size)
@@ -312,7 +316,9 @@ def read_appimage_update_info(path: Path) -> str | None:
             section = _find_upd_info_section(f, headers, shstrndx, file_size)
             if section is None:
                 return None
-            if not _range_in_bounds(section.offset, section.size, file_size):
+            if section.size > _MAX_UPD_INFO_BYTES or not _range_in_bounds(
+                section.offset, section.size, file_size
+            ):
                 return None
             f.seek(section.offset)
             raw = f.read(section.size)

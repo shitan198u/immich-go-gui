@@ -364,6 +364,11 @@ def _quarantine_corrupt_file(path: Path) -> None:
     corrupt_path = path.with_suffix(path.suffix + f".corrupt-{stamp}")
     try:
         path.rename(corrupt_path)
+        if path.name == "secrets.toml" and os.name == "posix":
+            try:
+                os.chmod(corrupt_path, 0o600)
+            except OSError:
+                pass
     except OSError:
         pass
 
@@ -537,6 +542,27 @@ def save_server_url(
     _atomic_write_text(path, text, mode=0o644)
 
 
+def read_secrets_readonly(path: Path | None = None) -> dict:
+    """Read plaintext secrets from secrets.toml without quarantining or mutating disk."""
+    if path is None:
+        path = default_secrets_path()
+
+    if not path.exists():
+        return {}
+
+    try:
+        content = path.read_text(encoding="utf-8")
+        data = tomllib.loads(content)
+        return data if isinstance(data, dict) else {}
+    except Exception as exc:
+        _log.warning(
+            "Failed to read secrets (read-only) %s: %s",
+            path,
+            type(exc).__name__,
+        )
+        return {}
+
+
 def load_secrets(path: Path | None = None) -> dict:
     """Loads plaintext secrets from secrets.toml."""
     if path is None:
@@ -549,7 +575,7 @@ def load_secrets(path: Path | None = None) -> dict:
         content = path.read_text(encoding="utf-8")
         return tomllib.loads(content)
     except Exception as exc:
-        _log.warning("Failed to parse secrets %s: %s", path, exc)
+        _log.warning("Failed to parse secrets %s: %s", path, type(exc).__name__)
         _quarantine_corrupt_file(path)
         return {}
 

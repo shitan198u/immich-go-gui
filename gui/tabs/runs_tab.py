@@ -35,6 +35,7 @@ from core import (
     reconcile_interrupted_runs,
     resolve_profile_name,
 )
+from core.run_history import is_inside_profile_runs_dir
 from gui.widgets import TerminalCanvas
 
 
@@ -440,9 +441,12 @@ class RunsPage(QWidget):
 
         can_replay = self.reusable_plan_for(record) is not None
         self.btn_run_again.setVisible(can_replay or self.host is not None)
-        self.btn_open_log.setEnabled(
-            bool(record.log_path and Path(record.log_path).is_file())
+        log_ok = bool(
+            record.log_path
+            and Path(record.log_path).is_file()
+            and is_inside_profile_runs_dir(Path(record.log_path), record.profile_name)
         )
+        self.btn_open_log.setEnabled(log_ok)
         dest_ok = bool(
             record.destination_path and Path(record.destination_path).is_dir()
         )
@@ -664,7 +668,7 @@ class RunsPage(QWidget):
         if rec is None or not rec.log_path:
             return
         path = Path(rec.log_path)
-        if path.is_file():
+        if path.is_file() and is_inside_profile_runs_dir(path, rec.profile_name):
             QDesktopServices.openUrl(QUrl.fromLocalFile(str(path)))
 
     def _on_open_destination(self) -> None:

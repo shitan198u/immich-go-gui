@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import contextlib
 import hashlib
+import json
 import logging
 import re
 from collections.abc import Callable
@@ -11,7 +12,17 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, BinaryIO
 
-from core.binary_manager import clean_version
+from core.binary_manager import (
+    GITHUB_API_HOSTS,
+    GITHUB_DOWNLOAD_HOSTS,
+    GITHUB_HTML_HOSTS,
+    MAX_CHECKSUM_MANIFEST_BYTES,
+    MAX_GITHUB_API_BYTES,
+    clean_version,
+    github_safe_get,
+    is_allowed_github_url,
+    read_response_bytes_capped,
+)
 
 
 def __getattr__(name: str):
@@ -106,6 +117,16 @@ class GuiReleaseInfo:
     assets: list[GuiReleaseAsset] = field(default_factory=list)
 
 
+_SAFE_TAG_RE = re.compile(r"[A-Za-z0-9._+-]+", re.ASCII)
+
+
+def is_valid_release_tag(tag: str) -> bool:
+    """Return True when *tag* is safe for URLs and ``appimageupdatetool --update-info``."""
+    if not isinstance(tag, str) or not tag or ".." in tag:
+        return False
+    return _SAFE_TAG_RE.fullmatch(tag) is not None
+
+
 def get_latest_gui_release() -> GuiReleaseInfo | None:
     """Fetch the latest stable GUI release from GitHub (/releases/latest)."""
     try:
@@ -115,18 +136,31 @@ def get_latest_gui_release() -> GuiReleaseInfo | None:
 
             globals()["requests"] = req
 
-        res = req.get(LATEST_RELEASE_URL, timeout=15)
-        res.raise_for_status()
-        data = res.json()
+        with github_safe_get(
+            LATEST_RELEASE_URL,
+            allowed_hosts=GITHUB_API_HOSTS,
+            redirect_hosts=GITHUB_API_HOSTS,
+            http_get=req.get,
+            timeout=15,
+            stream=True,
+        ) as res:
+            res.raise_for_status()
+            raw = read_response_bytes_capped(res, MAX_GITHUB_API_BYTES)
+        data = json.loads(raw.decode("utf-8"))
         tag = str(data.get("tag_name", "")).strip()
         html_url = str(data.get("html_url", "")).strip()
-        if not tag:
+        if not tag or not is_valid_release_tag(tag):
+            if tag:
+                _log.warning("Rejected invalid release tag: %r", tag)
             return None
         version = clean_gui_release_version(tag)
         if not version:
             return None
         if not html_url:
             html_url = f"https://github.com/{GITHUB_REPO}/releases/latest"
+        elif not is_allowed_github_url(html_url, allowed_hosts=GITHUB_HTML_HOSTS):
+            _log.warning("Rejected untrusted release html_url: %r", html_url)
+            return None
         return GuiReleaseInfo(
             tag=tag,
             version=version,
@@ -175,6 +209,9 @@ def _parse_release_assets(raw: Any) -> list[GuiReleaseAsset]:
         name = str(entry.get("name", "")).strip()
         url = str(entry.get("browser_download_url", "")).strip()
         if not name or not url:
+            continue
+        if not is_allowed_github_url(url, allowed_hosts=GITHUB_DOWNLOAD_HOSTS):
+            _log.warning("Skipping release asset %r with disallowed URL: %r", name, url)
             continue
         assets.append(GuiReleaseAsset(name=name, browser_download_url=url))
     return assets
@@ -232,9 +269,19 @@ def fetch_linux_checksum_manifest(release: GuiReleaseInfo) -> dict[str, str]:
             import requests as req
 
             globals()["requests"] = req
-        res = req.get(asset.browser_download_url, timeout=15)
-        res.raise_for_status()
-        return parse_sha256_manifest(res.text)
+        with github_safe_get(
+            asset.browser_download_url,
+            allowed_hosts=GITHUB_DOWNLOAD_HOSTS,
+            redirect_hosts=GITHUB_DOWNLOAD_HOSTS,
+            http_get=req.get,
+            timeout=15,
+            stream=True,
+        ) as res:
+            res.raise_for_status()
+            text = read_response_bytes_capped(res, MAX_CHECKSUM_MANIFEST_BYTES).decode(
+                "utf-8", errors="replace"
+            )
+        return parse_sha256_manifest(text)
     except Exception as exc:
         _log.warning("Failed to fetch linux checksum manifest: %s", exc)
         return {}
@@ -265,7 +312,14 @@ def download_file(
             import requests as req
 
             globals()["requests"] = req
-        with req.get(url, stream=True, timeout=timeout) as res:
+        with github_safe_get(
+            url,
+            allowed_hosts=GITHUB_DOWNLOAD_HOSTS,
+            redirect_hosts=GITHUB_DOWNLOAD_HOSTS,
+            http_get=req.get,
+            timeout=timeout,
+            stream=True,
+        ) as res:
             res.raise_for_status()
             raw_len = res.headers.get("content-length")
             try:

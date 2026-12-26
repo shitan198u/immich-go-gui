@@ -135,3 +135,47 @@ def test_serverless_tabs_never_receive_api_key_env(tab_key, tmp_path):
         assert secret not in plan.env.values(), (
             f"Serverless tab {tab_key} received a secret in env: {plan.env}"
         )
+
+
+def test_is_secret_env_entry_unifies_key_and_url_detection():
+    from core.run_engine import is_secret_env_entry
+
+    assert is_secret_env_entry("IMMICH_GO_API_KEY", "abc") is True
+    assert is_secret_env_entry("custom_token", "xyz") is True
+    assert is_secret_env_entry("DB_PASSWORD", "pw") is True
+    assert is_secret_env_entry("CLIENT_SECRET", "s") is True
+    assert (
+        is_secret_env_entry("IMMICH_GO_SERVER", "https://user:pass@immich.example")
+        is True
+    )
+    assert is_secret_env_entry("IMMICH_GO_SERVER", "https://immich.example") is False
+    assert is_secret_env_entry("IMMICH_GO_LOG_LEVEL", "info") is False
+
+
+def test_redact_diagnostics_toml_redacts_entire_tree_and_url_credentials():
+    import tomllib
+
+    from gui.mixins.diagnostics import _redact_diagnostics_toml
+
+    raw = """
+schema_version = 3
+
+[server]
+url = "https://alice:s3cr3t@photos.example.com:2283"
+custom_key = "top-secret-key"
+
+[nested.section]
+api_token = "tok-123"
+password = "pw"
+note = "safe text with http://bob:pw2@internal.local/path"
+"""
+    redacted = _redact_diagnostics_toml(raw)
+    parsed = tomllib.loads(redacted)
+    assert parsed["server"]["custom_key"] == "***REDACTED***"
+    assert parsed["server"]["url"] == "https://***REDACTED***@photos.example.com:2283"
+    assert parsed["nested"]["section"]["api_token"] == "***REDACTED***"
+    assert parsed["nested"]["section"]["password"] == "***REDACTED***"
+    assert "s3cr3t" not in redacted
+    assert "pw2" not in redacted
+    assert "top-secret-key" not in redacted
+    assert "tok-123" not in redacted

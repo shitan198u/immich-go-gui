@@ -34,7 +34,7 @@ Repo-specific constraints and verification rules for `immich-go-gui`. Keep chang
 
 ## 3. Testing, Packaging & Releases
 
-- **Suite Metrics**: **804 tests across 36 modules** (75% `core` coverage gate in Linux CI). Normalize Windows paths in assertions with `_norm_argv(...)`; golden command states live in `tests/fixtures/command_states/*.json`.
+- **Suite Metrics**: **860 tests across 36 modules** (75% `core` coverage gate in Linux CI). Normalize Windows paths in assertions with `_norm_argv(...)`; golden command states live in `tests/fixtures/command_states/*.json`.
 - **Nuitka runtime data files** (must stay bundled in `app.py` pragmas and `.github/actions/build-and-verify`): `core/flags.toml`, `core/fixtures/cli_help/{version}/*` (`scripts/capture_cli_help.py`), `assets/icons/*`, `immich-go-gui.png`, `.ico` (Windows), `.icns` (macOS; `scripts/generate_build_icons.py`).
 - **Versioning**: `pyproject.toml` is version SSOT (`uv run python scripts/sync_version.py`); `.github/release-please-config.json` `extra-files` syncs `docs/README.md` and `docs/developer-guide/ci-cd-and-releases.md`.
 - **CI/Releases**: `pr-fast-feedback.yml` and `release.yml` share `.github/actions/build-and-verify`. PR gating lives in `scripts/ci_gate.py` (path rules + runtime dependency closure detection; docs changes run mkdocs/lychee via `📚 Docs Check`; dev-only lock bumps skip compiled smoke; `verify-build` forces all smoke). Keep its rules and `tests/test_ci_gate.py` in sync with packaging/runtime paths. CI builds are unsigned (Windows SmartScreen / macOS Gatekeeper warnings expected).

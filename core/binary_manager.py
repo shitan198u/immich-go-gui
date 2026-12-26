@@ -9,12 +9,15 @@ import json
 import os
 import platform
 import re
+import stat
 import subprocess
 import sys
 import tempfile
 from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import Any
+from urllib.parse import urljoin, urlsplit
 
 from .config_manager import DEFAULT_FLATPAK_APP_ID, flatpak_app_id, is_flatpak
 from .models import (
@@ -112,6 +115,203 @@ _BREAKING_RE = re.compile(
 # Maximum accepted release-archive size (512 MiB) — rejects oversized downloads.
 MAX_BINARY_ARCHIVE_BYTES = 512 * 1024 * 1024
 MAX_BINARY_EXTRACTED_BYTES = 512 * 1024 * 1024
+
+# GitHub HTTPS host allowlists and bounded read/redirect limits.
+GITHUB_API_HOSTS = frozenset({"api.github.com"})
+GITHUB_HTML_HOSTS = frozenset({"github.com"})
+GITHUB_DOWNLOAD_HOSTS = frozenset(
+    {
+        "github.com",
+        "objects.githubusercontent.com",
+        "release-assets.githubusercontent.com",
+    }
+)
+MAX_GITHUB_API_BYTES = 5 * 1024 * 1024
+MAX_CHECKSUM_MANIFEST_BYTES = 1 * 1024 * 1024
+MAX_REDIRECT_HOPS = 5
+_REDIRECT_STATUS_CODES = frozenset({301, 302, 303, 307, 308})
+
+
+def is_allowed_github_url(
+    url: str,
+    *,
+    allowed_hosts: frozenset[str] = GITHUB_DOWNLOAD_HOSTS,
+) -> bool:
+    """Return True iff *url* uses ``https://`` and an exact host in *allowed_hosts*."""
+    if not isinstance(url, str):
+        return False
+    text = url.strip()
+    if not text or any(ord(c) < 0x20 or ord(c) == 0x7F for c in text):
+        return False
+    try:
+        parsed = urlsplit(text)
+    except ValueError:
+        return False
+    if parsed.scheme.lower() != "https":
+        return False
+    if parsed.username is not None or parsed.password is not None:
+        return False
+    host = (parsed.hostname or "").lower()
+    if not host or host not in allowed_hosts:
+        return False
+    try:
+        port = parsed.port
+    except ValueError:
+        return False
+    return port in (None, 443)
+
+
+def github_safe_get(
+    url: str,
+    *,
+    allowed_hosts: frozenset[str],
+    redirect_hosts: frozenset[str] | None = None,
+    http_get: Callable[..., Any] | None = None,
+    timeout: int = 15,
+    headers: dict[str, str] | None = None,
+    stream: bool = False,
+    max_redirects: int = MAX_REDIRECT_HOPS,
+) -> Any:
+    """GET *url* enforcing HTTPS, exact host allowlists, and manual redirects."""
+    if http_get is None:
+        import requests
+
+        http_get = requests.get
+
+    effective_redirect_hosts = (
+        allowed_hosts if redirect_hosts is None else redirect_hosts
+    )
+    current_url = url.strip()
+    if not is_allowed_github_url(current_url, allowed_hosts=allowed_hosts):
+        raise ValueError(f"Disallowed URL for GitHub request: {current_url!r}")
+
+    req_headers = dict(headers) if headers else None
+    for hop in range(max_redirects + 1):
+        kwargs: dict[str, Any] = {
+            "timeout": timeout,
+            "allow_redirects": False,
+        }
+        if stream:
+            kwargs["stream"] = True
+        if req_headers:
+            kwargs["headers"] = req_headers
+
+        res = http_get(current_url, **kwargs)
+        status = getattr(res, "status_code", 200)
+        if not isinstance(status, int) or status not in _REDIRECT_STATUS_CODES:
+            return res
+
+        res_headers = getattr(res, "headers", None) or {}
+        location = str(
+            res_headers.get("location") or res_headers.get("Location") or ""
+        ).strip()
+        close_fn = getattr(res, "close", None)
+        if callable(close_fn):
+            close_fn()
+
+        if not location:
+            raise ValueError(f"Redirect (HTTP {status}) missing Location header")
+        next_url = urljoin(current_url, location)
+        if not is_allowed_github_url(next_url, allowed_hosts=effective_redirect_hosts):
+            raise ValueError(
+                f"Disallowed redirect target (HTTP {status}): {next_url!r}"
+            )
+        if hop >= max_redirects:
+            raise ValueError(f"Too many redirects ({max_redirects}) fetching {url!r}")
+
+        if (
+            req_headers
+            and urlsplit(next_url).hostname != urlsplit(current_url).hostname
+        ):
+            req_headers = {
+                k: v for k, v in req_headers.items() if k.lower() != "authorization"
+            }
+        current_url = next_url
+
+    raise ValueError(f"Too many redirects ({max_redirects}) fetching {url!r}")
+
+
+def read_response_bytes_capped(res: Any, max_bytes: int) -> bytes:
+    """Read up to *max_bytes* from a streamed HTTP response; raise on overflow."""
+    res_headers = getattr(res, "headers", None) or {}
+    raw_len = res_headers.get("content-length")
+    try:
+        declared = int(str(raw_len).strip()) if raw_len not in (None, "") else 0
+    except (TypeError, ValueError):
+        declared = 0
+    if declared > max_bytes:
+        raise ValueError(
+            f"Response content-length {declared} exceeds limit {max_bytes}"
+        )
+
+    chunks: list[bytes] = []
+    total = 0
+    iter_content = getattr(res, "iter_content", None)
+    if callable(iter_content):
+        for chunk in iter_content(chunk_size=64 * 1024):
+            if not chunk:
+                continue
+            total += len(chunk)
+            if total > max_bytes:
+                raise ValueError(f"Response body exceeds limit {max_bytes}")
+            chunks.append(chunk)
+        return b"".join(chunks)
+
+    raw = getattr(res, "content", None)
+    if isinstance(raw, (bytes, bytearray)):
+        if len(raw) > max_bytes:
+            raise ValueError(f"Response body exceeds limit {max_bytes}")
+        return bytes(raw)
+    raise ValueError("Response does not support streaming read")
+
+
+def _chmod_no_follow(path: str, mode: int) -> None:
+    """Set POSIX mode on *path* without following symlinks or requiring read access."""
+    o_nofollow = getattr(os, "O_NOFOLLOW", 0)
+    o_nonblock = getattr(os, "O_NONBLOCK", 0)
+    if o_nofollow and hasattr(os, "fchmod"):
+        try:
+            fd = os.open(path, os.O_RDONLY | o_nofollow | o_nonblock)
+        except PermissionError:
+            # Owned regular files with mode 0000/0200 cannot be opened O_RDONLY.
+            # On Linux, O_PATH|O_NOFOLLOW pins the inode without reading it, and
+            # chmod on /proc/self/fd/<fd> acts on that verified regular file.
+            o_path = getattr(os, "O_PATH", 0)
+            if o_path:
+                fd = os.open(path, o_path | o_nofollow)
+                try:
+                    st = os.fstat(fd)
+                    if not stat.S_ISREG(st.st_mode):
+                        raise OSError(f"Refusing to chmod non-regular file: {path}")
+                    os.chmod(f"/proc/self/fd/{fd}", mode)
+                finally:
+                    os.close(fd)
+                return
+            if os.chmod in os.supports_follow_symlinks:
+                st = os.lstat(path)
+                if not stat.S_ISREG(st.st_mode):
+                    raise OSError(
+                        f"Refusing to chmod symlink or non-regular file: {path}"
+                    )
+                os.chmod(path, mode, follow_symlinks=False)
+                return
+            st = os.lstat(path)
+            if stat.S_ISLNK(st.st_mode) or not stat.S_ISREG(st.st_mode):
+                raise OSError(f"Refusing to chmod symlink or non-regular file: {path}")
+            os.chmod(path, mode)
+            return
+        try:
+            st = os.fstat(fd)
+            if not stat.S_ISREG(st.st_mode):
+                raise OSError(f"Refusing to chmod non-regular file: {path}")
+            os.fchmod(fd, mode)
+        finally:
+            os.close(fd)
+        return
+    st = os.lstat(path)
+    if stat.S_ISLNK(st.st_mode) or not stat.S_ISREG(st.st_mode):
+        raise OSError(f"Refusing to chmod symlink or non-regular file: {path}")
+    os.chmod(path, mode)
 
 
 def _close_untransferred_fds(*fds: int | None) -> None:
@@ -340,7 +540,7 @@ class BinaryManager:
 
         if not self.os_name.startswith("win") and not os.access(binary_path, os.X_OK):
             try:
-                os.chmod(binary_path, 0o755)
+                _chmod_no_follow(binary_path, 0o755)
             except OSError:
                 return BinaryStatus(
                     state="err",
@@ -462,9 +662,18 @@ class BinaryManager:
             import requests
 
             url = "https://api.github.com/repos/simulot/immich-go/releases/latest"
-            res = requests.get(url, **self._github_request_kwargs(timeout=15))
-            res.raise_for_status()
-            data = res.json()
+            req_kwargs = self._github_request_kwargs(timeout=15)
+            with github_safe_get(
+                url,
+                allowed_hosts=GITHUB_API_HOSTS,
+                redirect_hosts=GITHUB_API_HOSTS,
+                http_get=requests.get,
+                stream=True,
+                **req_kwargs,
+            ) as res:
+                res.raise_for_status()
+                raw = read_response_bytes_capped(res, MAX_GITHUB_API_BYTES)
+            data = json.loads(raw.decode("utf-8"))
             tag = data.get("tag_name", "")
             return clean_version(tag) if tag else None
         except Exception:
@@ -587,9 +796,19 @@ class BinaryManager:
         req_kwargs = self._github_request_kwargs(timeout=timeout)
         for u in urls:
             try:
-                res = requests.get(u, **req_kwargs)
-                if res.status_code == 200:
-                    return res.json()
+                with github_safe_get(
+                    u,
+                    allowed_hosts=GITHUB_API_HOSTS,
+                    redirect_hosts=GITHUB_API_HOSTS,
+                    http_get=requests.get,
+                    stream=True,
+                    **req_kwargs,
+                ) as res:
+                    if res.status_code == 200:
+                        raw = read_response_bytes_capped(res, MAX_GITHUB_API_BYTES)
+                        data = json.loads(raw.decode("utf-8"))
+                        if isinstance(data, dict):
+                            return data
             except Exception:
                 pass
         return None
@@ -602,7 +821,12 @@ class BinaryManager:
         for asset in data.get("assets", []):
             name = asset.get("name", "")
             if name.lower() == "checksums.txt":
-                return asset.get("browser_download_url", "") or None
+                url = str(asset.get("browser_download_url", "") or "").strip()
+                if url and is_allowed_github_url(
+                    url, allowed_hosts=GITHUB_DOWNLOAD_HOSTS
+                ):
+                    return url
+                return None
         return None
 
     def fetch_checksums(self, version: str) -> dict[str, str]:
@@ -613,10 +837,20 @@ class BinaryManager:
         try:
             import requests
 
-            res = requests.get(url, timeout=15)
-            res.raise_for_status()
+            with github_safe_get(
+                url,
+                allowed_hosts=GITHUB_DOWNLOAD_HOSTS,
+                redirect_hosts=GITHUB_DOWNLOAD_HOSTS,
+                http_get=requests.get,
+                timeout=15,
+                stream=True,
+            ) as res:
+                res.raise_for_status()
+                text = read_response_bytes_capped(
+                    res, MAX_CHECKSUM_MANIFEST_BYTES
+                ).decode("utf-8", errors="replace")
             checksums: dict[str, str] = {}
-            for line in res.text.splitlines():
+            for line in text.splitlines():
                 line = line.strip()
                 if not line or line.startswith("#"):
                     continue
@@ -653,12 +887,15 @@ class BinaryManager:
         if data:
             for asset in data.get("assets", []):
                 name = asset.get("name", "").lower()
-                download_url = asset.get("browser_download_url", "")
+                download_url = str(asset.get("browser_download_url", "") or "").strip()
                 if (
                     target_os in name
                     and target_arch in name
                     and name.endswith(ext)
                     and download_url
+                    and is_allowed_github_url(
+                        download_url, allowed_hosts=GITHUB_DOWNLOAD_HOSTS
+                    )
                 ):
                     return download_url
 
@@ -676,7 +913,7 @@ class BinaryManager:
             return False
         if not self.os_name.startswith("win"):
             try:
-                os.chmod(binary_path, 0o755)
+                _chmod_no_follow(binary_path, 0o755)
             except OSError:
                 return False
         try:
@@ -741,7 +978,14 @@ class BinaryManager:
             if not url:
                 return False, f"Could not determine download URL for v{clean_v}"
 
-            with requests.get(url, stream=True, timeout=60) as res:
+            with github_safe_get(
+                url,
+                allowed_hosts=GITHUB_DOWNLOAD_HOSTS,
+                redirect_hosts=GITHUB_DOWNLOAD_HOSTS,
+                http_get=requests.get,
+                timeout=60,
+                stream=True,
+            ) as res:
                 res.raise_for_status()
                 raw_cl = res.headers.get("content-length")
                 total = int(raw_cl) if raw_cl and str(raw_cl).strip().isdigit() else 0

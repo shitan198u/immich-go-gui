@@ -1,3 +1,4 @@
+import logging
 import subprocess
 import webbrowser
 
@@ -15,7 +16,10 @@ from core.appimage_detect import (
     restore_appimage_ld_library_path,
 )
 from core.appimage_update import update_appimage
+from core.binary_manager import GITHUB_HTML_HOSTS, is_allowed_github_url
 from core.version import get_app_version as _gui_version
+
+_log = logging.getLogger(__name__)
 
 
 class _UpdateCheckSignals(QObject):
@@ -166,7 +170,20 @@ class AppUpdateMixin:
             if update_btn is not None and msg.clickedButton() == update_btn:
                 self._start_appimage_update(release)
             elif msg.clickedButton() == open_btn:
-                webbrowser.open(release.html_url)
+                if is_allowed_github_url(
+                    release.html_url, allowed_hosts=GITHUB_HTML_HOSTS
+                ):
+                    webbrowser.open(release.html_url)
+                else:
+                    _log.warning(
+                        "Refused to open untrusted release URL: %r", release.html_url
+                    )
+                    QMessageBox.warning(
+                        self,
+                        "Invalid Download URL",
+                        "Refused to open the release page because its URL is not "
+                        "an HTTPS link on github.com.",
+                    )
             return
 
         display = clean_display_version(installed)

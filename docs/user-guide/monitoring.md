@@ -131,7 +131,7 @@ Monitor settings are **per profile** and stored beside that profile's config:
 | `monitor_config.json` | Monitor settings (folders, schedule, network policy, activity rules, retries, tray options, advanced flags). |
 | `monitor_state.json` | Runtime state: per-folder last-success timestamps, retry counts/errors, pending files, last run results, and scheduled-occurrence markers. |
 
-Individual upload logs are written under `{config_dir}/logs/` as `upload-{timestamp}-{folder}.log`. See [Config Schema](../reference/config-schema.md) for config locations.
+Individual upload logs are written under `{config_dir}/profiles/{profile}/logs/` (or your configured custom log directory) as `upload-{timestamp}-{folder}.log`. GUI application logs are stored separately under `{config_dir}/logs/`. Both folders can be opened from the **File** menu (**Open Log Folder** and **Open Monitor Log Folder**). See [Config Schema](../reference/config-schema.md) for config locations.
 
 ## Related
 

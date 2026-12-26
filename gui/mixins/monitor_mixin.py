@@ -755,9 +755,28 @@ class MonitorMixin:
                 state.last_run_started_utc = datetime.now(UTC).isoformat()
                 MonitorStateStore.save(state, profile)
 
-            from core.config_manager import default_config_dir
+            from core.profile_manager import profile_dir
 
-            log_dir = cfg.log_dir or os.path.join(str(default_config_dir()), "logs")
+            if cfg.log_dir:
+                log_dir = cfg.log_dir
+            else:
+                default_log_dir = profile_dir(profile) / "logs"
+                try:
+                    if not default_log_dir.exists():
+                        default_log_dir.mkdir(parents=True, exist_ok=True)
+                        if os.name == "posix":
+                            try:
+                                os.chmod(default_log_dir, 0o700)
+                            except OSError:
+                                pass
+                except OSError as exc:
+                    self._monitor_signals.log_entry.emit(
+                        "monitor",
+                        f"Could not create monitor log directory {default_log_dir}: "
+                        f"{exc}; continuing without file logs.",
+                        "warn",
+                    )
+                log_dir = str(default_log_dir)
 
             total_uploaded = 0
             total_skipped = 0

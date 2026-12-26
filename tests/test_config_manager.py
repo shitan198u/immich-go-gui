@@ -87,3 +87,28 @@ def test_keyring_isolation_in_pytest():
     assert SecretStore.get_secret("test_prof", "api_key") == "mock_key_value"
     SecretStore.clear_secret("test_prof", "api_key")
     assert SecretStore.get_secret("test_prof", "api_key") == ""
+
+
+def test_corrupt_secrets_quarantine_enforces_0600_and_hides_exc_detail(
+    tmp_path, caplog
+):
+    import logging
+    import os
+    import stat
+
+    from core.config_manager import load_secrets
+
+    secrets_path = tmp_path / "secrets.toml"
+    secrets_path.write_text('api_key = "SUPER_SECRET_RAW_LEAK', encoding="utf-8")
+    if os.name == "posix":
+        os.chmod(secrets_path, 0o644)
+
+    with caplog.at_level(logging.WARNING, logger="core.config_manager"):
+        assert load_secrets(secrets_path) == {}
+
+    assert "SUPER_SECRET_RAW_LEAK" not in caplog.text
+    assert "TOMLDecodeError" in caplog.text
+    corrupt_files = list(tmp_path.glob("secrets.toml.corrupt-*"))
+    assert len(corrupt_files) == 1
+    if os.name == "posix":
+        assert stat.S_IMODE(corrupt_files[0].stat().st_mode) == 0o600
