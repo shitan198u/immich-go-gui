@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import contextlib
-import hashlib
 import json
 import logging
 import re
@@ -22,6 +21,7 @@ from core.binary_manager import (
     github_safe_get,
     is_allowed_github_url,
     read_response_bytes_capped,
+    sha256_file,
 )
 
 
@@ -287,7 +287,7 @@ def fetch_linux_checksum_manifest(release: GuiReleaseInfo) -> dict[str, str]:
         return {}
 
 
-def download_file(
+def _download_file_with_reason(
     url: str,
     dest: Path | None = None,
     *,
@@ -296,15 +296,12 @@ def download_file(
     timeout: int = 60,
     file_obj: BinaryIO | None = None,
     max_bytes: int = MAX_GUI_UPDATE_BYTES,
-) -> bool:
-    """Stream *url* to *dest* (or *file_obj*) in 1 MiB chunks.
+    safe_get: Callable[..., Any] | None = None,
+) -> tuple[bool, str]:
+    """Stream *url* to *dest* (or *file_obj*) returning ``(ok, reason)``.
 
-    False on any error/cancel or when the response exceeds *max_bytes*.
-    Callers pass a ``*.part`` path and delete it on failure; partial *dest*
-    files created here are also removed on size overflow. Progress is
-    reported as percent (0-100) when a content-length is available. When
-    *file_obj* is given, chunks are written into it and ownership
-    (open/close) stays with the caller.
+    ``reason`` is ``""`` on success, ``"cancelled"``, ``"size_limit"``, or the
+    stringified error on failure.
     """
     try:
         req = globals().get("requests")
@@ -312,7 +309,8 @@ def download_file(
             import requests as req
 
             globals()["requests"] = req
-        with github_safe_get(
+        fetcher = safe_get if safe_get is not None else github_safe_get
+        with fetcher(
             url,
             allowed_hosts=GITHUB_DOWNLOAD_HOSTS,
             redirect_hosts=GITHUB_DOWNLOAD_HOSTS,
@@ -334,7 +332,7 @@ def download_file(
                     total,
                     max_bytes,
                 )
-                return False
+                return False, "size_limit"
             downloaded = 0
             overflowed = False
             with contextlib.ExitStack() as stack:
@@ -345,7 +343,7 @@ def download_file(
                     sink = stack.enter_context(dest.open("wb"))
                 for chunk in res.iter_content(chunk_size=1024 * 1024):
                     if cancel_check and cancel_check():
-                        return False
+                        return False, "cancelled"
                     if not chunk:
                         continue
                     downloaded += len(chunk)
@@ -364,11 +362,42 @@ def download_file(
             if overflowed:
                 if file_obj is None and dest is not None:
                     dest.unlink(missing_ok=True)
-                return False
-        return True
+                return False, "size_limit"
+        return True, ""
     except Exception as exc:
         _log.warning("Download of %s failed: %s", url, exc)
-        return False
+        return False, str(exc)
+
+
+def download_file(
+    url: str,
+    dest: Path | None = None,
+    *,
+    progress_cb: Callable[[int], None] | None = None,
+    cancel_check: Callable[[], bool] | None = None,
+    timeout: int = 60,
+    file_obj: BinaryIO | None = None,
+    max_bytes: int = MAX_GUI_UPDATE_BYTES,
+) -> bool:
+    """Stream *url* to *dest* (or *file_obj*) in 1 MiB chunks.
+
+    False on any error/cancel or when the response exceeds *max_bytes*.
+    Callers pass a ``*.part`` path and delete it on failure; partial *dest*
+    files created here are also removed on size overflow. Progress is
+    reported as percent (0-100) when a content-length is available. When
+    *file_obj* is given, chunks are written into it and ownership
+    (open/close) stays with the caller.
+    """
+    ok, _reason = _download_file_with_reason(
+        url,
+        dest,
+        progress_cb=progress_cb,
+        cancel_check=cancel_check,
+        timeout=timeout,
+        file_obj=file_obj,
+        max_bytes=max_bytes,
+    )
+    return ok
 
 
 def verify_sha256_file(path: Path, expected: str) -> bool:
@@ -376,10 +405,7 @@ def verify_sha256_file(path: Path, expected: str) -> bool:
     if not expected:
         return False
     try:
-        digest = hashlib.sha256()
-        with open(path, "rb") as f:
-            for chunk in iter(lambda: f.read(1024 * 1024), b""):
-                digest.update(chunk)
+        actual = sha256_file(path)
     except OSError:
         return False
-    return digest.hexdigest().lower() == expected.lower()
+    return actual == expected.lower()

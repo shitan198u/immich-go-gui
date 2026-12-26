@@ -6,6 +6,7 @@ evaluations, and archive extractions without any PySide6 or Qt dependencies.
 
 import hashlib
 import json
+import logging
 import os
 import platform
 import re
@@ -59,6 +60,8 @@ TESTED_IMMICH_GO_VERSIONS = frozenset(
 
 MIN_SUPPORTED_IMMICH_GO_VERSION = "0.32.0"
 MAX_KNOWN_COMPATIBLE_IMMICH_GO_VERSION = "0.32.0"
+
+_log = logging.getLogger(__name__)
 
 _SENSITIVE_CHILD_ENV_KEYS = (
     "GITHUB_TOKEN",
@@ -408,6 +411,42 @@ def calculate_sha256(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
 
 
+def sha256_file(path: str | Path) -> str:
+    """Calculate streamed lowercase SHA-256 hex digest of *path*."""
+    digest = hashlib.sha256()
+    with open(path, "rb") as f:
+        for chunk in iter(lambda: f.read(1024 * 1024), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def _run_version_probe(binary_path: str, *, timeout: int) -> str:
+    """Run ``<binary> version`` with scrubbed env and return parsed version."""
+    # Resolve the path to an absolute string before invoking subprocess.
+    # On Windows, unresolved relative paths or paths with mixed separators
+    # can fail silently even when the file exists.
+    resolved_path = str(Path(binary_path).resolve())
+    res = subprocess.run(
+        [resolved_path, "version"],
+        env=scrub_sensitive_env(),
+        capture_output=True,
+        text=True,
+        timeout=timeout,
+        check=False,
+    )
+    return parse_version_output(res.stdout or res.stderr)
+
+
+def _terminate_process(proc: subprocess.Popen[Any], timeout: float = 5) -> None:
+    """Terminate *proc* gracefully, escalating to kill + wait on timeout."""
+    proc.terminate()
+    try:
+        proc.wait(timeout=timeout)
+    except subprocess.TimeoutExpired:
+        proc.kill()
+        proc.wait()
+
+
 def load_binary_metadata(metadata_path: str | None = None) -> dict:
     """
     Load binary metadata from disk and migrate records from schema version 1.
@@ -553,21 +592,7 @@ class BinaryManager:
                 )
 
         try:
-            # Resolve the path to an absolute string before invoking subprocess.
-            # On Windows, unresolved relative paths or paths with mixed separators
-            # can fail silently even when the file exists.
-            resolved_path = str(Path(binary_path).resolve())
-            res = subprocess.run(
-                [resolved_path, "version"],
-                env=scrub_sensitive_env(),
-                capture_output=True,
-                text=True,
-                timeout=3,
-                check=False,
-            )
-            version_text = parse_version_output(res.stdout or res.stderr)
-            if not version_text:
-                version_text = "Unknown"
+            version_text = _run_version_probe(binary_path, timeout=3) or "Unknown"
         except Exception as e:
             return BinaryStatus(
                 state="warn",
@@ -833,6 +858,8 @@ class BinaryManager:
 
     def fetch_checksums(self, version: str) -> dict[str, str]:
         """Fetch and parse checksums.txt for a release version."""
+        from .app_update import parse_sha256_manifest
+
         url = self.get_checksums_url(version)
         if not url:
             return {}
@@ -851,30 +878,16 @@ class BinaryManager:
                 text = read_response_bytes_capped(
                     res, MAX_CHECKSUM_MANIFEST_BYTES
                 ).decode("utf-8", errors="replace")
-            checksums: dict[str, str] = {}
-            for line in text.splitlines():
-                line = line.strip()
-                if not line or line.startswith("#"):
-                    continue
-                parts = line.split()
-                if len(parts) >= 2:
-                    checksums[parts[-1]] = parts[0]
-            return checksums
-        except Exception:
+            return parse_sha256_manifest(text)
+        except Exception as exc:
+            _log.warning("Failed to fetch checksums for v%s: %s", version, exc)
             return {}
 
     def verify_archive_checksum(self, archive_path: str, expected_hash: str) -> bool:
         """Verify SHA256 of an archive file against an expected hex digest."""
-        if not expected_hash:
-            return False
-        digest = hashlib.sha256()
-        try:
-            with open(archive_path, "rb") as f:
-                while chunk := f.read(1024 * 1024):
-                    digest.update(chunk)
-        except OSError:
-            return False
-        return digest.hexdigest().lower() == expected_hash.lower()
+        from .app_update import verify_sha256_file
+
+        return verify_sha256_file(Path(archive_path), expected_hash)
 
     def get_release_asset_url(self, version: str) -> str | None:
         """Fetch release metadata from GitHub API and discover asset URL for current OS/arch."""
@@ -919,17 +932,7 @@ class BinaryManager:
             except OSError:
                 return False
         try:
-            # Resolve the path before subprocess invocation (Windows robustness).
-            resolved_path = str(Path(binary_path).resolve())
-            res = subprocess.run(
-                [resolved_path, "version"],
-                env=scrub_sensitive_env(),
-                capture_output=True,
-                text=True,
-                timeout=5,
-                check=False,
-            )
-            v_text = parse_version_output(res.stdout or res.stderr)
+            v_text = _run_version_probe(binary_path, timeout=5)
             if expected_version is not None:
                 expected_clean = clean_version(expected_version)
                 return bool(expected_clean) and v_text == expected_clean
@@ -974,42 +977,31 @@ class BinaryManager:
             import tarfile
             import zipfile
 
-            import requests
+            from .app_update import _download_file_with_reason
 
             url = self.get_release_asset_url(clean_v)
             if not url:
                 return False, f"Could not determine download URL for v{clean_v}"
 
-            with github_safe_get(
-                url,
-                allowed_hosts=GITHUB_DOWNLOAD_HOSTS,
-                redirect_hosts=GITHUB_DOWNLOAD_HOSTS,
-                http_get=requests.get,
-                timeout=60,
-                stream=True,
-            ) as res:
-                res.raise_for_status()
-                raw_cl = res.headers.get("content-length")
-                total = int(raw_cl) if raw_cl and str(raw_cl).strip().isdigit() else 0
-                if total > MAX_BINARY_ARCHIVE_BYTES:
+            with _fdopen_transfer(temp_archive_fd, temp_archive_fd[0], "wb") as f:
+                ok, reason = _download_file_with_reason(
+                    url,
+                    file_obj=f,
+                    progress_cb=progress_cb,
+                    cancel_check=cancel_check,
+                    timeout=60,
+                    max_bytes=MAX_BINARY_ARCHIVE_BYTES,
+                    safe_get=github_safe_get,
+                )
+            if not ok:
+                if reason == "cancelled":
+                    return False, "Download cancelled by user"
+                if reason == "size_limit":
                     return (
                         False,
                         "Downloaded archive exceeds the maximum allowed size — install aborted",
                     )
-                downloaded = 0
-                with _fdopen_transfer(temp_archive_fd, temp_archive_fd[0], "wb") as f:
-                    for chunk in res.iter_content(chunk_size=1024 * 1024):
-                        if cancel_check and cancel_check():
-                            return False, "Download cancelled by user"
-                        downloaded += len(chunk)
-                        if downloaded > MAX_BINARY_ARCHIVE_BYTES:
-                            return (
-                                False,
-                                "Downloaded archive exceeds the maximum allowed size — install aborted",
-                            )
-                        f.write(chunk)
-                        if total > 0 and progress_cb:
-                            progress_cb(int(downloaded * 100 / total))
+                return False, reason or f"Failed to download archive from {url}"
 
             archive_name = os.path.basename(url.split("?")[0])
             checksums = self.fetch_checksums(clean_v)
@@ -1130,8 +1122,7 @@ class BinaryManager:
 
         if not sha256 and os.path.exists(binary_path):
             try:
-                with open(binary_path, "rb") as f:
-                    sha256 = calculate_sha256(f.read())
+                sha256 = sha256_file(binary_path)
             except OSError:
                 pass
 

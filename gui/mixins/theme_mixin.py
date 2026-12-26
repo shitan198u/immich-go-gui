@@ -34,17 +34,20 @@ class ThemeMixin:
         self._applied_theme_mode = mode
         self.refresh_sidebar_icons(resolved)
         if getattr(self, "_is_monitor_tab_built", lambda: True)():
-            if hasattr(self, "activity_feed") and hasattr(
-                self.activity_feed, "refresh_theme"
-            ):
-                self.activity_feed.refresh_theme()
-            if hasattr(self, "progress_card") and hasattr(
-                self.progress_card, "refresh_theme"
-            ):
-                self.progress_card.refresh_theme()
+            self._refresh_monitor_widgets_theme()
         if hasattr(self, "runs_page") and hasattr(self.runs_page, "refresh_theme"):
             self.runs_page.refresh_theme(resolved)
         self.update()
+
+    def _refresh_monitor_widgets_theme(self) -> None:
+        if hasattr(self, "activity_feed") and hasattr(
+            self.activity_feed, "refresh_theme"
+        ):
+            self.activity_feed.refresh_theme()
+        if hasattr(self, "progress_card") and hasattr(
+            self.progress_card, "refresh_theme"
+        ):
+            self.progress_card.refresh_theme()
 
     def refresh_sidebar_icons(self, theme: str):
         if not hasattr(self, "btn_config"):

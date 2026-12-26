@@ -14,7 +14,7 @@ from datetime import UTC, datetime
 from typing import Any
 
 from .appimage_detect import restore_appimage_ld_library_path
-from .binary_manager import scrub_sensitive_env
+from .binary_manager import _terminate_process, scrub_sensitive_env
 from .folder_filters import should_skip_file
 from .monitor_config import FolderFilter, MonitorConfig
 from .run_engine import extract_secret_env_values
@@ -406,11 +406,7 @@ def run_folder_upload(
                         if child_suspended:
                             _resume_process(proc.pid)
                             child_suspended = False
-                        proc.terminate()
-                        try:
-                            proc.wait(timeout=5)
-                        except subprocess.TimeoutExpired:
-                            proc.kill()
+                        _terminate_process(proc)
                         result.success = False
                         result.message = "Cancelled"
                         if on_log:

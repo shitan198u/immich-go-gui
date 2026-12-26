@@ -1,7 +1,6 @@
 import os
 import sys
 from pathlib import Path
-from typing import ClassVar
 
 from PySide6.QtCore import QSettings, QTimer
 from PySide6.QtWidgets import (
@@ -13,7 +12,6 @@ from PySide6.QtWidgets import (
 )
 
 from core.binary_manager import BinaryManager
-from core.command_builder import build_environment
 from core.config_manager import (
     SecretStore,
 )
@@ -111,15 +109,6 @@ class ImmichGoGUI(
     BrowseDialogsMixin,
     MonitorMixin,
 ):
-    TAB_KEYS: ClassVar[list[str]] = [
-        "config",
-        "upload",
-        "archive",
-        "stack",
-        "monitor",
-        "runs",
-    ]
-
     _MONITOR_WIDGET_ATTRS = (
         "progress_card",
         "monitor_enabled_check",
@@ -251,19 +240,7 @@ class ImmichGoGUI(
             and not self._probe_keyring()
             and self.app_config.secrets_provider == "keyring"
         ):
-            if os.environ.get("IMMICH_GO_GUI_HEADLESS"):
-                self.log.warning(
-                    "OS keyring unavailable in headless mode; secrets will fall back to secrets.toml."
-                )
-            else:
-                QMessageBox.warning(
-                    self,
-                    "Keyring Unavailable",
-                    "The OS keyring is not available on this system.\n\n"
-                    "API keys will be stored in plaintext in secrets.toml.\n"
-                    "Consider installing a Secret Service provider "
-                    "(GNOME Keyring, KWallet) for secure storage.",
-                )
+            self._warn_keyring_unavailable()
 
         self.stacked_widget.currentChanged.connect(self._on_main_tab_changed)
 
@@ -443,31 +420,6 @@ class ImmichGoGUI(
             if hasattr(self, "log"):
                 self.log.warning("Unable to configure Windows startup: %s", exc)
             return False
-
-    def build_environment(self, tab_key: str | None = None) -> dict:
-        if tab_key is None:
-            tab_key = self._get_active_tab_key()
-        server = (
-            self.inputs.get("config", {}).get("server").text().strip()
-            if self.inputs.get("config", {}).get("server")
-            else ""
-        )
-        api_key = (
-            self.inputs.get("config", {}).get("api_key").text().strip()
-            if self.inputs.get("config", {}).get("api_key")
-            else ""
-        )
-        from_server = (
-            self.inputs.get("upload-immich", {}).get("from-server").text().strip()
-            if self.inputs.get("upload-immich", {}).get("from-server")
-            else ""
-        )
-        from_api_key = (
-            self.inputs.get("upload-immich", {}).get("from-api-key").text().strip()
-            if self.inputs.get("upload-immich", {}).get("from-api-key")
-            else ""
-        )
-        return build_environment(tab_key, server, api_key, from_server, from_api_key)
 
     def closeEvent(self, event):
         if getattr(self, "_force_close", False):

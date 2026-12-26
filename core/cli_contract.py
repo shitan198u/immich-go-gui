@@ -15,7 +15,7 @@ from .cli_help import (
     parse_help_bool_defaults,
     parse_help_flags,
 )
-from .cli_schema import COMPATIBILITY_MATRIX, TAB_ALLOWED_FLAGS
+from .cli_schema import COMPATIBILITY_MATRIX, TAB_ALLOWED_FLAGS, TAB_COMMANDS
 
 IGNORED_UPSTREAM_FLAGS = frozenset(
     {
@@ -43,6 +43,23 @@ class CompatibilityReport:
 
     def is_fully_compatible(self) -> bool:
         return self.supported and not any(self.missing_flags_by_tab.values())
+
+
+def _record_flag_diff(
+    report: CompatibilityReport,
+    tab_key: str,
+    gui_allowed: set[str] | frozenset[str],
+    detected_flags: set[str] | frozenset[str],
+) -> None:
+    """Populate missing/unknown flag entries on *report* for *tab_key*."""
+    missing = set(gui_allowed) - set(detected_flags)
+    unknown = set(detected_flags) - set(gui_allowed) - IGNORED_UPSTREAM_FLAGS
+
+    if missing:
+        report.missing_flags_by_tab[tab_key] = missing
+        report.supported = False
+    if unknown:
+        report.unknown_flags_by_tab[tab_key] = unknown
 
 
 def check_fixtures(version: str = TESTED_IMMICH_GO_VERSION) -> CompatibilityReport:
@@ -76,37 +93,15 @@ def check_fixtures(version: str = TESTED_IMMICH_GO_VERSION) -> CompatibilityRepo
             report.notes += f"\n[Warning] Missing or empty help fixture for tab '{tab_key}' ({fixture_name}.txt)"
             continue
 
-        missing = set(gui_allowed) - fixture_flags
-        unknown = fixture_flags - set(gui_allowed) - IGNORED_UPSTREAM_FLAGS
-
-        if missing:
-            report.missing_flags_by_tab[tab_key] = missing
-            report.supported = False
-        if unknown:
-            report.unknown_flags_by_tab[tab_key] = unknown
+        _record_flag_diff(report, tab_key, gui_allowed, fixture_flags)
 
     return report
-
-
-_TAB_SUBCOMMANDS: dict[str, list[str]] = {
-    "upload-folder": ["upload", "from-folder"],
-    "upload-gp": ["upload", "from-google-photos"],
-    "upload-icloud": ["upload", "from-icloud"],
-    "upload-picasa": ["upload", "from-picasa"],
-    "upload-immich": ["upload", "from-immich"],
-    "archive-folder": ["archive", "from-folder"],
-    "archive-gp": ["archive", "from-google-photos"],
-    "archive-icloud": ["archive", "from-icloud"],
-    "archive-picasa": ["archive", "from-picasa"],
-    "archive-immich": ["archive", "from-immich"],
-    "stack": ["stack"],
-}
 
 
 def collect_bool_defaults_from_binary(binary_path: Path) -> dict[str, dict[str, bool]]:
     """Run --help on each tab subcommand and parse bool flag defaults."""
     result: dict[str, dict[str, bool]] = {}
-    for tab_key, args in _TAB_SUBCOMMANDS.items():
+    for tab_key, args in TAB_COMMANDS.items():
         cmd = [str(binary_path)] + args + ["--help"]
         try:
             res = subprocess.run(
@@ -142,7 +137,7 @@ def check_binary_help(
     notes_val = matrix_entry.get("notes", "")
     report.notes = str(notes_val) if notes_val else ""
 
-    for tab_key, args in _TAB_SUBCOMMANDS.items():
+    for tab_key, args in TAB_COMMANDS.items():
         gui_allowed = TAB_ALLOWED_FLAGS.get(tab_key, set())
         cmd = [str(binary_path)] + args + ["--help"]
         try:
@@ -160,13 +155,6 @@ def check_binary_help(
             report.notes += f"\nError checking {tab_key}: {e}"
             continue
 
-        missing = set(gui_allowed) - binary_flags
-        unknown = binary_flags - set(gui_allowed) - IGNORED_UPSTREAM_FLAGS
-
-        if missing:
-            report.missing_flags_by_tab[tab_key] = missing
-            report.supported = False
-        if unknown:
-            report.unknown_flags_by_tab[tab_key] = unknown
+        _record_flag_diff(report, tab_key, gui_allowed, binary_flags)
 
     return report

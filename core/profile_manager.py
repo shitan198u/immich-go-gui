@@ -21,6 +21,7 @@ import tomli_w
 
 from .config_manager import (
     SecretStore,
+    _atomic_replace_with_retry,
     _atomic_write_text,
     _file_override_keys,
     _keyring_disabled,
@@ -419,7 +420,7 @@ def _copy_secret_file_0600(src_path: Path, dst_path: Path) -> None:
             shutil.copyfileobj(src_fh, dst_fh)
         if os.name == "posix":
             os.chmod(tmp_path, 0o600)
-        os.replace(tmp_path, dst_path)
+        _atomic_replace_with_retry(tmp_path, dst_path)
     except BaseException:
         try:
             tmp_path.unlink(missing_ok=True)

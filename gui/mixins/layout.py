@@ -351,15 +351,10 @@ class LayoutMixin:
             self._refresh_watcher_status()
         if hasattr(self, "_sync_monitor_run_controls"):
             self._sync_monitor_run_controls()
-        if getattr(self, "_applied_theme", None) is not None:
-            if hasattr(self, "activity_feed") and hasattr(
-                self.activity_feed, "refresh_theme"
-            ):
-                self.activity_feed.refresh_theme()
-            if hasattr(self, "progress_card") and hasattr(
-                self.progress_card, "refresh_theme"
-            ):
-                self.progress_card.refresh_theme()
+        if getattr(self, "_applied_theme", None) is not None and hasattr(
+            self, "_refresh_monitor_widgets_theme"
+        ):
+            self._refresh_monitor_widgets_theme()
 
     def _on_main_tab_changed(self, index: int) -> None:
         if index == 4:

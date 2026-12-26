@@ -174,20 +174,16 @@ def test_archive_folder_no_server_in_argv(gui):
     assert not any("--api-key" in p for p in plan.argv)
 
 
-def test_build_environment_upload(gui):
-    gui.inputs["config"]["server"].setText("http://test:2283")
-    gui.inputs["config"]["api_key"].setText("my_key")
-    env = gui.build_environment("upload-folder")
+def test_build_environment_upload():
+    env = build_environment("upload-folder", "http://test:2283", "my_key", "", "")
     assert env["IMMICH_GO_UPLOAD_SERVER"] == "http://test:2283"
     assert env["IMMICH_GO_UPLOAD_API_KEY"] == "my_key"
 
 
-def test_build_environment_upload_immich(gui):
-    gui.inputs["config"]["server"].setText("http://new:2283")
-    gui.inputs["config"]["api_key"].setText("new_key")
-    gui.inputs["upload-immich"]["from-server"].setText("http://old:2283")
-    gui.inputs["upload-immich"]["from-api-key"].setText("old_key")
-    env = gui.build_environment("upload-immich")
+def test_build_environment_upload_immich():
+    env = build_environment(
+        "upload-immich", "http://new:2283", "new_key", "http://old:2283", "old_key"
+    )
     assert env["IMMICH_GO_UPLOAD_SERVER"] == "http://new:2283"
     assert env["IMMICH_GO_UPLOAD_API_KEY"] == "new_key"
     assert env["IMMICH_GO_UPLOAD_FROM_IMMICH_FROM_SERVER"] == "http://old:2283"
