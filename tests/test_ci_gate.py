@@ -203,6 +203,15 @@ def test_packaging_verification_scripts_trigger_linux_smoke_only():
     assert not d.smoke_macos
 
 
+def test_build_flatpak_script_triggers_linux_smoke_only():
+    d = classify_changes(["scripts/build_flatpak.sh"])
+    assert d.run_tests
+    assert d.run_quality
+    assert d.smoke_linux
+    assert not d.smoke_windows
+    assert not d.smoke_macos
+
+
 def test_non_packaging_script_does_not_trigger_smoke():
     d = classify_changes(["scripts/bundle_codebase.py"])
     assert d.run_tests

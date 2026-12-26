@@ -7,7 +7,7 @@ set -euo pipefail
 
 E2E_PROJECT="${E2E_PROJECT:-immich-gui-e2e}"
 E2E_DEFAULT_ROOT="${XDG_CACHE_HOME:-$HOME/.cache}"
-E2E_INSTALL_DIR="${E2E_INSTALL_DIR:-${E2E_DEFAULT_ROOT}/immich-gui-e2e-server}"
+E2E_INSTALL_DIR="${E2E_INSTALL_DIR-${E2E_DEFAULT_ROOT}/immich-gui-e2e-server}"
 E2E_PORT="${E2E_PORT:-2283}"
 IMMICH_VERSION="${IMMICH_VERSION:-release}"
 E2E_ADMIN_EMAIL="${E2E_ADMIN_EMAIL:-e2e-admin@example.com}"
@@ -42,17 +42,67 @@ compose() {
     "$@"
 }
 
-if [[ "${1:-}" == "--cleanup" ]]; then
-  if [[ -f "$E2E_INSTALL_DIR/docker-compose.yml" && -f "$E2E_INSTALL_DIR/docker-compose.e2e.yml" ]]; then
-    if ! compose down --volumes --remove-orphans; then
-      echo "ERROR: docker compose teardown failed; keeping manifests in $E2E_INSTALL_DIR for retry" >&2
-      exit 1
-    fi
+validate_cleanup_install_dir() {
+  local dir="$1"
+  if [[ -z "$dir" ]]; then
+    echo "ERROR: E2E_INSTALL_DIR must not be empty" >&2
+    exit 1
   fi
-  if [[ -e "$E2E_INSTALL_DIR" ]]; then
-    if ! rm -rf "$E2E_INSTALL_DIR" 2>/dev/null; then
-      sudo rm -rf "$E2E_INSTALL_DIR" || {
-        echo "ERROR: failed to remove $E2E_INSTALL_DIR" >&2
+  local trimmed="$dir"
+  while [[ "$trimmed" == */ ]]; do
+    trimmed="${trimmed%/}"
+  done
+  if [[ -z "$trimmed" ]]; then
+    echo "ERROR: refusing to remove unsafe E2E_INSTALL_DIR: $dir" >&2
+    exit 1
+  fi
+  if [[ -L "$trimmed" ]]; then
+    echo "ERROR: E2E_INSTALL_DIR must not be a symlink: $dir" >&2
+    exit 1
+  fi
+  if [[ ! -e "$trimmed" ]]; then
+    CLEANUP_DIR=""
+    return 0
+  fi
+  python3 - "$trimmed" <<'PY' || exit 1
+import os
+import stat
+import sys
+
+path = sys.argv[1]
+norm = os.path.normpath(path)
+if norm in ("/", ".", ".."):
+    raise SystemExit(f"ERROR: refusing to remove unsafe E2E_INSTALL_DIR: {path}")
+st = os.lstat(path)
+if stat.S_ISLNK(st.st_mode) or not stat.S_ISDIR(st.st_mode):
+    raise SystemExit(
+        f"ERROR: invalid E2E_INSTALL_DIR (must be a non-symlink directory): {path}"
+    )
+real = os.path.realpath(path)
+home = os.path.realpath(os.path.expanduser("~"))
+if real == "/" or real == home:
+    raise SystemExit(f"ERROR: refusing to remove unsafe E2E_INSTALL_DIR: {path}")
+if st.st_uid != os.getuid():
+    raise SystemExit(
+        f"ERROR: E2E_INSTALL_DIR {path} is owned by uid {st.st_uid}, expected {os.getuid()}"
+    )
+PY
+  CLEANUP_DIR="$trimmed"
+}
+
+if [[ "${1:-}" == "--cleanup" ]]; then
+  CLEANUP_DIR=""
+  validate_cleanup_install_dir "$E2E_INSTALL_DIR"
+  if [[ -n "$CLEANUP_DIR" ]]; then
+    if [[ -f "$CLEANUP_DIR/docker-compose.yml" && -f "$CLEANUP_DIR/docker-compose.e2e.yml" ]]; then
+      if ! compose down --volumes --remove-orphans; then
+        echo "ERROR: docker compose teardown failed; keeping manifests in $CLEANUP_DIR for retry" >&2
+        exit 1
+      fi
+    fi
+    if ! rm -rf "$CLEANUP_DIR" 2>/dev/null; then
+      sudo rm -rf "$CLEANUP_DIR" || {
+        echo "ERROR: failed to remove $CLEANUP_DIR" >&2
         exit 1
       }
     fi
