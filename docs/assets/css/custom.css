@@ -63,7 +63,7 @@
   --igg-accent-border: rgba(79, 179, 164, 0.36);
   --igg-primary: #C84020;           /* WCAG AA >= 4.8:1 with #FFFFFF */
   --igg-primary-bright: #E1512E;
-  --igg-primary-hover: #DC4B29;
+  --igg-primary-hover: #B83A1C;     /* WCAG AA 5.74:1 with #FFFFFF */
   --igg-primary-subtle: rgba(225, 81, 46, 0.14);
   --igg-primary-border: rgba(225, 81, 46, 0.38);
   --igg-warning: #E5C07B;
@@ -452,6 +452,23 @@ body {
 }
 
 .md-typeset .highlight {
+  /* Complete dark syntax palette so code blocks stay legible in both Dark and Light modes */
+  --md-code-fg-color: #E8ECEF;
+  --md-code-bg-color: var(--igg-terminal-bg);
+  --md-code-hl-color: #4FB3A4;
+  --md-code-hl-color--light: rgba(79, 179, 164, 0.16);
+  --md-code-hl-number-color: #E6695B;
+  --md-code-hl-special-color: #F06090;
+  --md-code-hl-function-color: #C973D9;
+  --md-code-hl-constant-color: #9383E2;
+  --md-code-hl-keyword-color: #6791E0;
+  --md-code-hl-string-color: #4FB3A4;
+  --md-code-hl-name-color: #E8ECEF;
+  --md-code-hl-operator-color: #97A1AA;
+  --md-code-hl-punctuation-color: #97A1AA;
+  --md-code-hl-comment-color: #8B97A1;
+  --md-code-hl-generic-color: #DCE3E8;
+  --md-code-hl-variable-color: #E5C07B;
   border: 1px solid var(--igg-border);
   border-radius: var(--igg-radius);
   overflow: hidden;

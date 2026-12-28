@@ -125,6 +125,16 @@ def main() -> int:
             r"Tag `v[^`]+` or manual",
             "Tag `v[0-9]*` or manual",
         ),
+        (
+            ROOT_DIR / "overrides" / "home.html",
+            r"<span data-igg-version-chip>v[^<]+<!-- x-release-please-version --></span>",
+            "<span data-igg-version-chip>v{version}<!-- x-release-please-version --></span>",
+        ),
+        (
+            ROOT_DIR / "overrides" / "partials" / "footer.html",
+            r'<span class="igg-footer__chip" data-igg-version-chip>v[^<]+<!-- x-release-please-version --></span>',
+            '<span class="igg-footer__chip" data-igg-version-chip>v{version}<!-- x-release-please-version --></span>',
+        ),
     ]
 
     all_ok = True

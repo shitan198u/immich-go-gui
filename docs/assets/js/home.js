@@ -20,6 +20,9 @@
       var label = heroDl.querySelector("[data-igg-hero-dl-label]");
       if (label) label.textContent = "Download for " + os.label;
       heroDl.dataset.preferredAsset = os.asset;
+      if (typeof window.iggApplyHeroAsset === "function") {
+        window.iggApplyHeroAsset();
+      }
     }
     var card = document.querySelector("[data-igg-dl-card='" + os.id + "']");
     if (card) {
@@ -121,7 +124,7 @@
 
     var modes = {
       "upload-folder": {
-        cmd: "immich-go upload from-folder \\\n  --folder-as-album=FOLDER --stack-burst=BestShot",
+        cmd: "immich-go upload from-folder \\\n  --folder-as-album=FOLDER --manage-burst=StackKeepJPEG",
         arg: "/mnt/photos/2026-japan-trip",
         serverless: false,
         env: [
@@ -148,7 +151,7 @@
         adminEnv: null
       },
       "stack": {
-        cmd: "immich-go stack \\\n  --stack-raw-jpg=true --stack-burst=BestShot",
+        cmd: "immich-go stack \\\n  --manage-raw-jpeg=StackCoverJPG --manage-burst=StackKeepJPEG",
         arg: "",
         serverless: false,
         env: [
@@ -164,7 +167,9 @@
       var m = modes[current];
       var cmd = m.cmd;
       if (dryToggle && dryToggle.checked) cmd += " \\\n  --dry-run";
-      if (pauseToggle && pauseToggle.checked && !m.serverless) cmd += " \\\n  --pause-immich-jobs";
+      if (pauseToggle && !m.serverless) {
+        cmd += pauseToggle.checked ? " \\\n  --pause-immich-jobs" : " \\\n  --pause-immich-jobs=false";
+      }
       if (m.arg) cmd += " \\\n  " + m.arg;
       cmdEl.textContent = cmd;
 

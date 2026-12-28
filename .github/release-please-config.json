@@ -22,6 +22,14 @@
         {
           "type": "generic",
           "path": "docs/developer-guide/ci-cd-and-releases.md"
+        },
+        {
+          "type": "generic",
+          "path": "overrides/home.html"
+        },
+        {
+          "type": "generic",
+          "path": "overrides/partials/footer.html"
         }
       ],
       "changelog-sections": [

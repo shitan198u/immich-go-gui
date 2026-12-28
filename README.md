@@ -37,7 +37,7 @@
 `immich-go` is a powerful CLI for bulk [Immich](https://immich.app/) media workflows, but managing long flag lists, multiple servers, and API credentials manually is error-prone. **Immich-Go GUI** provides a PySide6 desktop interface that keeps every command transparent, validated, and secret-safe before execution.
 
 - **11 CLI-parity workflow tabs** covering every current `immich-go` upload, archive, and stack subcommand
-- **Zero-leak secret handling** — API keys stored in the OS keyring, passed strictly in memory via `IMMICH_GO_*` environment variables, and redacted in previews and transcripts
+- **Zero-leak secret handling** — API keys stored in the OS keyring by default (with a `0600` `secrets.toml` fallback if the keyring is unavailable or disabled — see [Security & Privacy](docs/user-guide/security-and-privacy.md)), passed strictly in memory via `IMMICH_GO_*` environment variables, and redacted in previews and transcripts
 - **Masked command preview & dry run** — inspect the exact constructed command and flag sources before transferring files
 - **Embedded Runs terminal** — live Alacritty-backed PTY with transcript search, cancellation, and per-profile run history
 - **Automated Backup Monitor** — real-time folder watching, debounced uploads, schedules, and network policies

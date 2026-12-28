@@ -100,7 +100,7 @@ Immich-Go GUI wraps the separate `immich-go` command-line binary. Filing your re
 Include the details below so maintainers can reproduce the issue quickly:
 
 1. **Operating system & architecture** (e.g., Windows 11 x64, macOS arm64, Ubuntu 24.04 x64) and install method (Setup.exe, DMG, AppImage, Flatpak, `.deb`, `.rpm`, or from source).
-2. **Versions** of both Immich-Go GUI (shown in the footer or Settings) and the `immich-go` binary.
+2. **Versions** of both Immich-Go GUI (**Help → About Immich-Go GUI** or **Configuration → Binary & Updates → Application → Current Version**) and the `immich-go` binary.
 3. **Workflow tab & command preview** — copy the masked preview from the Confirm Execution dialog.
 4. **Redacted error output** — confirm API keys, tokens, and private hostnames are removed before posting. See [Security & Privacy](user-guide/security-and-privacy.md) for how transcript redaction works.
 
