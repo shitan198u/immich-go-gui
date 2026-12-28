@@ -65,7 +65,7 @@
   }
 
   window.iggApplyHeroAsset = function () {
-    applyHeroAsset(latestRelease || readCache(RELEASE_KEY, RELEASE_TTL_MS));
+    applyHeroAsset(latestRelease);
   };
 
   function readCache(key, ttl) {
