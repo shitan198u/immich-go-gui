@@ -231,28 +231,38 @@ jobs:
           echo "ERROR: failed to upload assets to $RELEASE_TAG" >&2
           exit 1
 
-  finalize-production:
-    name: 🚀 Verify & Publish Production Release
+  verify-production-draft:
+    name: ✅ Verify Draft Assets (Ready to Publish)
     needs: [prepare-release, build]
     if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/') && needs.prepare-release.outputs.is_prerelease == 'false' && needs.prepare-release.result == 'success' && needs.build.result == 'success'
     runs-on: ubuntu-latest
+    # Draft release metadata and asset downloads require contents: write for GITHUB_TOKEN.
     permissions:
       contents: write
-    environment:
-      name: production-release
     steps:
       - name: Checkout Code
         uses: actions/checkout@v7
         with:
           persist-credentials: false
 
-      - name: Verify All 12 Assets and Publish Release
+      - name: Verify All 12 Assets and SHA256 Checksums
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GH_REPO: ${{ github.repository }}
           RELEASE_TAG: ${{ needs.prepare-release.outputs.release_tag }}
           VERSION: ${{ needs.prepare-release.outputs.version }}
-        run: python3 scripts/verify_release_assets.py --tag "$RELEASE_TAG" --version "$VERSION" --publish
+        run: |
+          set -euo pipefail
+          python3 scripts/verify_release_assets.py --tag "$RELEASE_TAG" --version "$VERSION"
+          DRAFT_URL=$(gh release view "$RELEASE_TAG" --json url -q '.url')
+          {
+            echo "## ✅ Draft Release Verified: \`$RELEASE_TAG\`"
+            echo ""
+            echo "All 12 expected assets (9 deliverables + 3 SHA256 manifests) passed completeness and digest verification."
+            echo ""
+            echo "Review the draft at [GitHub Releases](${DRAFT_URL}) and click **Publish release** (keeping *Set as the latest release* checked) when ready."
+            echo "Publishing in the GitHub UI automatically triggers \`docs.yml\` to deploy the website."
+          } >> "$GITHUB_STEP_SUMMARY"
 
   finalize-prerelease:
     name: 🚀 Verify & Publish Prerelease
