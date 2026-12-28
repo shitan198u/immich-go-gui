@@ -1,14 +1,11 @@
-site_name: Immich-Go GUI Documentation
-site_description: Complete documentation for Immich-Go GUI — a desktop GUI for immich-go bulk media operations.
+site_name: Immich-Go GUI
+site_description: Cross-platform desktop GUI for immich-go — configure, preview, and launch Immich media upload, archive, stack, and background backup workflows.
 site_author: shitan198u
 site_url: https://shitan198u.github.io/immich-go-gui/
 repo_url: https://github.com/shitan198u/immich-go-gui
 repo_name: shitan198u/immich-go-gui
-# Point edit links at master (active development branch for docs edits).
 edit_uri: edit/master/docs/
 
-# absolute_links: warn under --strict fails the build on absolute self-links.
-# Prefer relative paths within the docs tree; keep absolute only for external URLs.
 validation:
   links:
     absolute_links: warn
@@ -21,21 +18,21 @@ theme:
   custom_dir: overrides
   logo: assets/logo.png
   favicon: assets/favicon.png
+  # Self-hosted Inter & JetBrains Mono live under docs/assets/fonts/ (zero external CDN requests)
+  font: false
   palette:
-    - media: "(prefers-color-scheme: light)"
-      scheme: default
-      primary: custom        # was: slate
-      accent: custom         # was: slate
+    - scheme: slate
+      primary: custom
+      accent: custom
       toggle:
         icon: material/brightness-7
-        name: Switch to dark mode
-    - media: "(prefers-color-scheme: dark)"
-      scheme: slate
-      primary: custom        # was: slate
-      accent: custom         # was: slate
+        name: Switch to light mode
+    - scheme: default
+      primary: custom
+      accent: custom
       toggle:
         icon: material/brightness-4
-        name: Switch to light mode
+        name: Switch to dark mode
   features:
     - navigation.tabs
     - navigation.tabs.sticky
@@ -43,20 +40,20 @@ theme:
     - navigation.top
     - navigation.footer
     - navigation.indexes
+    - navigation.tracking
     - search.highlight
     - search.suggest
     - search.share
     - content.code.copy
     - content.code.annotate
     - toc.follow
-    - header.autohide
   icon:
     repo: fontawesome/brands/github
     admonition:
       note: octicons/tag-16
       abstract: octicons/checklist-16
       info: octicons/info-16
-      tip: octicons/squirrel-16
+      tip: octicons/light-bulb-16
       success: octicons/check-16
       question: octicons/question-16
       warning: octicons/alert-16
@@ -66,8 +63,6 @@ theme:
       example: octicons/beaker-16
       quote: octicons/quote-16
 
-# No emoji in nav labels — Material's tab bar is cleaner without them,
-# and duplicate icons (📦, 📜) added no information for screen readers.
 nav:
   - Home: README.md
   - User Guide:
@@ -98,6 +93,7 @@ nav:
       - Environment Variables: reference/environment-variables.md
       - immich-go Compatibility: reference/immich-go-compatibility.md
   - Contributing: CONTRIBUTING.md
+  - Support: support.md
 
 docs_dir: docs
 site_dir: site
@@ -107,9 +103,10 @@ plugins:
   - social:
       cards: true
       cards_layout_options:
-        background_color: "#0E1113"   # was: "#121520"
-        color: "#ffffff"
+        background_color: "#0E1113"
+        color: "#E8ECEF"
         background_image: null
+        font_family: Inter
   - autorefs
   - git-revision-date-localized:
       enable_creation_date: true
@@ -150,9 +147,6 @@ extra_css:
 extra_javascript:
   - assets/js/github-stats.js
 
-# Mermaid is loaded by Material when it sees the superfences mermaid fence.
-# Do not add a third-party unpkg mermaid CDN (double-init race + unpinned major).
-
 extra:
   social:
     - icon: fontawesome/brands/github
@@ -164,9 +158,6 @@ extra:
     - icon: fontawesome/solid/mug-hot
       link: https://www.buymeacoffee.com/shivashitan
       name: Buy Me a Coffee
-    - icon: fontawesome/brands/discord
-      link: https://discord.immich.app
-      name: Immich Discord
 
 copyright: |
   Copyright &copy; 2024–2026 shitan198u
