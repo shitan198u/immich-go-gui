@@ -82,11 +82,11 @@ The same check is available from **File → Check for Application Updates…**.
 
 ```mermaid
 flowchart TD
-    classDef startEnd fill:#6366f1,stroke:#4338ca,color:#fff,stroke-width:2px
-    classDef check fill:#f59e0b,stroke:#b45309,color:#fff,stroke-width:2px
-    classDef download fill:#0ea5e9,stroke:#0369a1,color:#fff,stroke-width:2px
-    classDef run fill:#8b5cf6,stroke:#6d28d9,color:#fff,stroke-width:2px
-    classDef done fill:#10b981,stroke:#047857,color:#fff,stroke-width:2px
+    classDef startEnd stroke:#6B757D,stroke-width:1.5px
+    classDef check stroke:#E1512E,stroke-width:2px
+    classDef download stroke:#4FB3A4,stroke-width:1.5px
+    classDef run stroke:#4FB3A4,stroke-width:2px
+    classDef done stroke:#4FB3A4,stroke-width:2px
 
     Start([Download / update requested<br/>from Config tab]):::startEnd
     Check{"Binary installed?"}:::check

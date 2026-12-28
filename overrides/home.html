@@ -1,0 +1,706 @@
+{% extends "main.html" %}
+
+{% block styles %}
+  {{ super() }}
+  <link rel="stylesheet" href="{{ 'assets/css/home.css' | url }}">
+{% endblock %}
+
+{% block tabs %}
+  {{ super() }}
+{% endblock %}
+
+{% block content %}
+<div class="igg-home">
+
+  {# ── 1. Hero ──────────────────────────────────────────────────────────── #}
+  <section class="igg-hero">
+    <div class="igg-container">
+      <div class="igg-eyebrow-pill">
+        <span class="igg-eyebrow-pill__dot" aria-hidden="true"></span>
+        <span data-igg-version-chip>v1.7.0</span>
+        <span class="igg-eyebrow-pill__sep" aria-hidden="true">/</span>
+        <span>immich-go 0.32.0 tested</span>
+        <span class="igg-eyebrow-pill__sep igg-eyebrow-pill__hide-sm" aria-hidden="true">/</span>
+        <span class="igg-eyebrow-pill__hide-sm">Open Source · MIT</span>
+      </div>
+
+      <h1 class="igg-hero__title">
+        Bulk media workflows, <em>without the flag forest.</em>
+      </h1>
+
+      <p class="igg-hero__lead">
+        A cross-platform PySide6 desktop GUI for <strong>immich-go</strong> — configure
+        upload, archive, stack, and background backup jobs visually, inspect masked
+        commands before running, and stream output in an embedded Alacritty terminal.
+      </p>
+
+      <div class="igg-hero__actions">
+        <a href="https://github.com/shitan198u/immich-go-gui/releases/latest"
+           class="igg-btn igg-btn--primary"
+           data-igg-hero-dl>
+          <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>
+            <polyline points="7 10 12 15 17 10"/>
+            <line x1="12" y1="15" x2="12" y2="3"/>
+          </svg>
+          <span data-igg-hero-dl-label>Download Latest Release</span>
+        </a>
+        <a href="{{ 'user-guide/getting-started/' | url }}" class="igg-btn igg-btn--secondary">
+          Read the Docs
+        </a>
+      </div>
+
+      <div class="igg-hero__meta">
+        <span>Windows · macOS · Linux</span>
+        <span aria-hidden="true">·</span>
+        <a href="#download">All packages</a>
+        <span aria-hidden="true">·</span>
+        <a href="{{ 'user-guide/security-and-privacy/' | url }}">OS keyring secrets</a>
+        <span aria-hidden="true">·</span>
+        <a href="https://github.com/shitan198u/immich-go-gui" rel="noopener">Source on GitHub</a>
+      </div>
+    </div>
+  </section>
+
+  {# ── 2. Interactive Product Stage ─────────────────────────────────────── #}
+  <section class="igg-stage" aria-label="Application preview">
+    <div class="igg-container">
+      <div class="igg-stage__toolbar">
+        <div class="igg-tablist" role="tablist" aria-label="App views" data-igg-stage-tabs>
+          <button class="igg-tab" role="tab" type="button" aria-selected="true" aria-controls="stage-upload" id="tab-upload" data-window-title="Immich-Go GUI — upload · from-folder">Upload</button>
+          <button class="igg-tab" role="tab" type="button" aria-selected="false" aria-controls="stage-confirm" id="tab-confirm" tabindex="-1" data-window-title="Confirm Execution — Dry Run Preview">Preview &amp; Mask</button>
+          <button class="igg-tab" role="tab" type="button" aria-selected="false" aria-controls="stage-runs" id="tab-runs" tabindex="-1" data-window-title="Immich-Go GUI — runs · embedded PTY">Runs Terminal</button>
+          <button class="igg-tab" role="tab" type="button" aria-selected="false" aria-controls="stage-monitor" id="tab-monitor" tabindex="-1" data-window-title="Immich-Go GUI — backup monitor">Backup Monitor</button>
+          <button class="igg-tab" role="tab" type="button" aria-selected="false" aria-controls="stage-config" id="tab-config" tabindex="-1" data-window-title="Immich-Go GUI — configuration · keyring">Configuration</button>
+          <button class="igg-tab" role="tab" type="button" aria-selected="false" aria-controls="stage-demo" id="tab-demo" tabindex="-1" data-window-title="Immich-Go GUI — walkthrough clip" data-is-video="true">Demo Video</button>
+        </div>
+
+        <div class="igg-theme-switch" role="group" aria-label="Preview theme">
+          <button type="button" class="igg-theme-switch__btn" data-igg-shot-theme="dark" aria-pressed="true">Dark</button>
+          <button type="button" class="igg-theme-switch__btn" data-igg-shot-theme="light" aria-pressed="false">Light</button>
+        </div>
+      </div>
+
+      <div class="igg-window">
+        <div class="igg-window__bar">
+          <div class="igg-window__dots" aria-hidden="true">
+            <span></span><span></span><span></span>
+          </div>
+          <span class="igg-window__title" data-igg-window-title>Immich-Go GUI — upload · from-folder</span>
+          <span class="igg-window__spacer" aria-hidden="true"></span>
+        </div>
+
+        <div class="igg-window__body">
+          <div class="igg-stage__panel" id="stage-upload" role="tabpanel" aria-labelledby="tab-upload">
+            <img src="{{ 'assets/screenshots/upload-dark.webp' | url }}"
+                 data-src-dark="{{ 'assets/screenshots/upload-dark.webp' | url }}"
+                 data-src-light="{{ 'assets/screenshots/upload-light.webp' | url }}"
+                 alt="Immich-Go GUI Upload tab showing folder import options, profile selector, and Ready status."
+                 width="1860" height="1110">
+          </div>
+          <div class="igg-stage__panel" id="stage-confirm" role="tabpanel" aria-labelledby="tab-confirm" hidden>
+            <img src="{{ 'assets/screenshots/confirm-dark.webp' | url }}"
+                 data-src-dark="{{ 'assets/screenshots/confirm-dark.webp' | url }}"
+                 data-src-light="{{ 'assets/screenshots/confirm-light.webp' | url }}"
+                 alt="Confirm Execution dialog showing command preview, masked IMMICH_GO_* environment variables, and flag sources."
+                 width="1860" height="1110" loading="lazy">
+          </div>
+          <div class="igg-stage__panel" id="stage-runs" role="tabpanel" aria-labelledby="tab-runs" hidden>
+            <img src="{{ 'assets/screenshots/runs-dark.webp' | url }}"
+                 data-src-dark="{{ 'assets/screenshots/runs-dark.webp' | url }}"
+                 data-src-light="{{ 'assets/screenshots/runs-light.webp' | url }}"
+                 alt="Runs view with embedded Alacritty-backed terminal transcript, completion summary, and per-profile run history."
+                 width="1860" height="1110" loading="lazy">
+          </div>
+          <div class="igg-stage__panel" id="stage-monitor" role="tabpanel" aria-labelledby="tab-monitor" hidden>
+            <img src="{{ 'assets/screenshots/monitor-dark.webp' | url }}"
+                 data-src-dark="{{ 'assets/screenshots/monitor-dark.webp' | url }}"
+                 data-src-light="{{ 'assets/screenshots/monitor-light.webp' | url }}"
+                 alt="Backup Monitor tab with active real-time folder watcher, watched directory list, and scan controls."
+                 width="1860" height="1110" loading="lazy">
+          </div>
+          <div class="igg-stage__panel" id="stage-config" role="tabpanel" aria-labelledby="tab-config" hidden>
+            <img src="{{ 'assets/screenshots/config-dark.webp' | url }}"
+                 data-src-dark="{{ 'assets/screenshots/config-dark.webp' | url }}"
+                 data-src-light="{{ 'assets/screenshots/config-light.webp' | url }}"
+                 alt="Configuration tab with server connection test, OS keyring secret storage, and admin key settings."
+                 width="1860" height="1110" loading="lazy">
+          </div>
+          <div class="igg-stage__panel igg-stage__panel--video" id="stage-demo" role="tabpanel" aria-labelledby="tab-demo" hidden>
+            <video controls loop muted playsinline preload="none"
+                   poster="{{ 'assets/media/demo-poster.webp' | url }}"
+                   data-igg-demo-video
+                   aria-label="Walkthrough recording of Immich-Go GUI">
+              <source src="{{ 'assets/media/demo.webm' | url }}" type="video/webm">
+              <source src="{{ 'assets/media/demo.mp4' | url }}" type="video/mp4">
+            </video>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  {# ── 3. Capability Strip ──────────────────────────────────────────────── #}
+  <section class="igg-strip" aria-label="Key capabilities">
+    <div class="igg-container">
+      <div class="igg-strip__row">
+        <div class="igg-strip__item">
+          <span class="igg-strip__kicker">Workflows</span>
+          <span class="igg-strip__val">11 CLI-Parity Tabs</span>
+        </div>
+        <div class="igg-strip__item">
+          <span class="igg-strip__kicker">Secrets</span>
+          <span class="igg-strip__val">OS Keyring + Env Only</span>
+        </div>
+        <div class="igg-strip__item">
+          <span class="igg-strip__kicker">Execution</span>
+          <span class="igg-strip__val">Embedded Alacritty PTY</span>
+        </div>
+        <div class="igg-strip__item">
+          <span class="igg-strip__kicker">Automation</span>
+          <span class="igg-strip__val">Real-Time Backup Monitor</span>
+        </div>
+        <div class="igg-strip__item">
+          <span class="igg-strip__kicker">Verification</span>
+          <span class="igg-strip__val">SHA256 Binary Checks</span>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  {# ── 4. Bento Feature Grid ────────────────────────────────────────────── #}
+  <section class="igg-section">
+    <div class="igg-container">
+      <div class="igg-section__head">
+        <span class="igg-eyebrow">core · architecture</span>
+        <h2 class="igg-h2">Built like a tool you trust with 50,000 photos.</h2>
+        <p class="igg-sub">
+          Every workflow validates inputs against <code>core/flags.toml</code>, masks secrets
+          before anything reaches a screen or log, and shows the exact command before a single byte moves.
+        </p>
+      </div>
+
+      <div class="igg-bento">
+        {# Tile 1: Interactive CLI Preview (span 7) #}
+        <article class="igg-tile igg-tile--7">
+          <div>
+            <div class="igg-tile__crumb">command_builder · live preview</div>
+            <h3 class="igg-tile__title">See the exact command before it runs</h3>
+            <p class="igg-tile__desc">
+              Try switching tabs below. Notice how local Archive workflows stay strictly serverless —
+              never emitting <code>--server</code> or API keys.
+            </p>
+          </div>
+          <div class="igg-cli-sim" data-igg-cli-sim>
+            <div class="igg-cli-sim__controls">
+              <div class="igg-cli-sim__tabs" role="group" aria-label="Sample workflow">
+                <button type="button" class="igg-cli-chip" data-igg-cli-tab="upload-folder" aria-pressed="true">upload-folder</button>
+                <button type="button" class="igg-cli-chip" data-igg-cli-tab="upload-gp" aria-pressed="false">google-photos</button>
+                <button type="button" class="igg-cli-chip" data-igg-cli-tab="archive-folder" aria-pressed="false">archive-folder</button>
+                <button type="button" class="igg-cli-chip" data-igg-cli-tab="stack" aria-pressed="false">stack</button>
+              </div>
+              <div class="igg-cli-sim__toggles">
+                <label class="igg-cli-toggle"><input type="checkbox" checked data-igg-cli-dry> dry-run</label>
+                <label class="igg-cli-toggle"><input type="checkbox" data-igg-cli-pause> pause-jobs</label>
+              </div>
+            </div>
+            <div class="igg-cli-sim__body">
+              <div class="igg-cli-sim__label">
+                <span>Constructed argv</span>
+                <span class="igg-cli-sim__badge" data-igg-cli-badge>Secrets masked · In-memory env</span>
+              </div>
+              <pre class="igg-cli-sim__cmd" data-igg-cli-cmd></pre>
+              <div class="igg-cli-sim__label"><span>Environment (in-memory child PTY)</span></div>
+              <pre class="igg-cli-sim__env" data-igg-cli-env></pre>
+            </div>
+          </div>
+        </article>
+
+        {# Tile 2: Secrets Flow (span 5) #}
+        <article class="igg-tile igg-tile--5">
+          <div>
+            <div class="igg-tile__crumb">security · zero argv leaks</div>
+            <h3 class="igg-tile__title">Secrets never touch argv or logs</h3>
+            <p class="igg-tile__desc">
+              API keys stay out of command history, process lists, and saved run transcripts on Windows, macOS, and Linux.
+            </p>
+          </div>
+          <div class="igg-flow">
+            <div class="igg-flow__step">
+              <span class="igg-flow__num">01</span>
+              <div class="igg-flow__text">
+                <strong>Stored in OS Keyring</strong>
+                <span>Keychain · Credential Manager · KWallet</span>
+              </div>
+            </div>
+            <div class="igg-flow__step">
+              <span class="igg-flow__num">02</span>
+              <div class="igg-flow__text">
+                <strong>Passed in memory via env</strong>
+                <span>IMMICH_GO_* → alacritty_pty child</span>
+              </div>
+            </div>
+            <div class="igg-flow__step">
+              <span class="igg-flow__num">03</span>
+              <div class="igg-flow__text">
+                <strong>Redacted everywhere else</strong>
+                <span>Previews, transcripts &amp; diagnostics</span>
+              </div>
+            </div>
+          </div>
+        </article>
+
+        {# Tile 3: 11-Tab Matrix (span 4) #}
+        <article class="igg-tile igg-tile--4">
+          <div>
+            <div class="igg-tile__crumb">registry · 11 tabs</div>
+            <h3 class="igg-tile__title">Simple defaults, full CLI surface</h3>
+            <p class="igg-tile__desc">
+              Toggle between clean everyday fields and every advanced flag backed by a single TOML schema.
+            </p>
+          </div>
+          <div class="igg-pill-matrix" aria-label="Supported workflow tabs">
+            <span class="igg-pill">upload · folder</span>
+            <span class="igg-pill">upload · takeout</span>
+            <span class="igg-pill">upload · icloud</span>
+            <span class="igg-pill">upload · picasa</span>
+            <span class="igg-pill">upload · immich</span>
+            <span class="igg-pill igg-pill--local">archive · folder</span>
+            <span class="igg-pill igg-pill--local">archive · takeout</span>
+            <span class="igg-pill igg-pill--local">archive · icloud</span>
+            <span class="igg-pill igg-pill--local">archive · picasa</span>
+            <span class="igg-pill">archive · immich</span>
+            <span class="igg-pill">stack</span>
+          </div>
+        </article>
+
+        {# Tile 4: Runs Terminal (span 4) #}
+        <article class="igg-tile igg-tile--4">
+          <div>
+            <div class="igg-tile__crumb">runs · alacritty_pty</div>
+            <h3 class="igg-tile__title">Embedded Runs terminal</h3>
+            <p class="igg-tile__desc">
+              Live interactive TUI inside the app with transcript search, cancellation, and per-profile history.
+            </p>
+          </div>
+          <div class="igg-mini-term" aria-hidden="true">
+            <div class="igg-mini-term__head">
+              <span>upload from-folder</span>
+              <span class="igg-live-dot">Completed · 0</span>
+            </div>
+            <div><span class="dim">Scanned files     </span> 1,326</div>
+            <div><span class="ok">Uploaded assets   </span> 1,284 (14.8 GB)</div>
+            <div><span class="dim">Albums created    </span> 9</div>
+            <div><span class="dim">Errors            </span> 0</div>
+          </div>
+        </article>
+
+        {# Tile 5: Backup Monitor (span 4) #}
+        <article class="igg-tile igg-tile--4">
+          <div>
+            <div class="igg-tile__crumb">monitor · background</div>
+            <h3 class="igg-tile__title">Automated Backup Monitor</h3>
+            <p class="igg-tile__desc">
+              Watch local folders with debounced uploads, weekly/monthly schedules, Wi-Fi rules, and tray mode.
+            </p>
+          </div>
+          <div class="igg-monitor-list">
+            <div class="igg-monitor-row"><strong>Real-time watch</strong><span class="igg-status-ok">active</span></div>
+            <div class="igg-monitor-row"><strong>Wi-Fi SSID policy</strong><span>Home-5G</span></div>
+            <div class="igg-monitor-row"><strong>Auto-pause</strong><span>CPU / Fullscreen</span></div>
+          </div>
+        </article>
+
+        {# Tile 6: Multi-Server Profiles (span 6) #}
+        <article class="igg-tile igg-tile--6">
+          <div>
+            <div class="igg-tile__crumb">profiles · multi-target</div>
+            <h3 class="igg-tile__title">Switch servers in one click</h3>
+            <p class="igg-tile__desc">
+              Keep isolated configs, keyring entries, monitor rules, and run history for home, family, or staging instances.
+            </p>
+          </div>
+          <div class="igg-profiles">
+            <div class="igg-profile-card igg-profile-card--active">
+              <strong>home</strong>
+              <span>photos.home.arpa</span>
+            </div>
+            <div class="igg-profile-card">
+              <strong>family</strong>
+              <span>immich.example.org</span>
+            </div>
+            <div class="igg-profile-card">
+              <strong>staging</strong>
+              <span>localhost:2283</span>
+            </div>
+          </div>
+        </article>
+
+        {# Tile 7: Pre-flight Safety (span 6) #}
+        <article class="igg-tile igg-tile--6">
+          <div>
+            <div class="igg-tile__crumb">safety · pre-flight</div>
+            <h3 class="igg-tile__title">Guardrails before long jobs start</h3>
+            <p class="igg-tile__desc">
+              Catch expired keys, SSL issues, invalid paths, and missing binaries before transferring terabytes.
+            </p>
+          </div>
+          <div class="igg-safety-grid">
+            <div class="igg-safety-item">Connection pre-flight test</div>
+            <div class="igg-safety-item">Single active run lock</div>
+            <div class="igg-safety-item">SHA256 binary verification</div>
+            <div class="igg-safety-item">Explicit SSL bypass banner</div>
+          </div>
+        </article>
+      </div>
+    </div>
+  </section>
+
+  {# ── 5. Interactive Workflow Finder ───────────────────────────────────── #}
+  <section class="igg-section" id="workflows">
+    <div class="igg-container">
+      <div class="igg-section__head">
+        <span class="igg-eyebrow">guide · pick a path</span>
+        <h2 class="igg-h2">What are you moving today?</h2>
+        <p class="igg-sub">Jump directly to the guide that matches your source or destination.</p>
+      </div>
+
+      <div class="igg-tablist" role="tablist" aria-label="Workflow categories" data-igg-wf-tabs>
+        <button class="igg-tab" role="tab" type="button" aria-selected="true" aria-controls="wf-upload" id="tab-wf-upload">Upload to Immich</button>
+        <button class="igg-tab" role="tab" type="button" aria-selected="false" aria-controls="wf-archive" id="tab-wf-archive" tabindex="-1">Archive Locally</button>
+        <button class="igg-tab" role="tab" type="button" aria-selected="false" aria-controls="wf-organize" id="tab-wf-organize" tabindex="-1">Organize &amp; Automate</button>
+      </div>
+
+      <div class="igg-wf-panel" id="wf-upload" role="tabpanel" aria-labelledby="tab-wf-upload">
+        <div class="igg-wf-grid">
+          <a class="igg-wf-card" href="{{ 'user-guide/upload-workflows/#upload-from-folder' | url }}">
+            <div>
+              <span class="igg-wf-card__cmd">upload from-folder</span>
+              <h3>Local Folder or Drive</h3>
+              <p>Import camera rolls, NAS shares, or ZIP archives with optional album mapping.</p>
+            </div>
+            <span class="igg-wf-card__link">Open guide →</span>
+          </a>
+          <a class="igg-wf-card" href="{{ 'user-guide/upload-workflows/#upload-from-google-photos' | url }}">
+            <div>
+              <span class="igg-wf-card__cmd">upload from-google-photos</span>
+              <h3>Google Takeout</h3>
+              <p>Migrate exports with JSON sidecar metadata, albums, and archived flags intact.</p>
+            </div>
+            <span class="igg-wf-card__link">Open guide →</span>
+          </a>
+          <a class="igg-wf-card" href="{{ 'user-guide/upload-workflows/#upload-from-icloud' | url }}">
+            <div>
+              <span class="igg-wf-card__cmd">upload from-icloud</span>
+              <h3>iCloud Export</h3>
+              <p>Bring Apple Photos data exports into Immich cleanly with full dry-run preview.</p>
+            </div>
+            <span class="igg-wf-card__link">Open guide →</span>
+          </a>
+          <a class="igg-wf-card" href="{{ 'user-guide/upload-workflows/#upload-from-immich' | url }}">
+            <div>
+              <span class="igg-wf-card__cmd">upload from-immich</span>
+              <h3>Immich to Immich</h3>
+              <p>Migrate or mirror assets between two servers with tag, album, and date filters.</p>
+            </div>
+            <span class="igg-wf-card__link">Open guide →</span>
+          </a>
+        </div>
+      </div>
+
+      <div class="igg-wf-panel" id="wf-archive" role="tabpanel" aria-labelledby="tab-wf-archive" hidden>
+        <div class="igg-wf-grid">
+          <a class="igg-wf-card" href="{{ 'user-guide/archive-workflows/' | url }}">
+            <div>
+              <span class="igg-wf-card__cmd">archive from-folder · serverless</span>
+              <h3>Reorganize on Disk</h3>
+              <p>Deduplicate and structure messy folders locally without connecting to a server.</p>
+            </div>
+            <span class="igg-wf-card__link">Open guide →</span>
+          </a>
+          <a class="igg-wf-card" href="{{ 'user-guide/archive-workflows/' | url }}">
+            <div>
+              <span class="igg-wf-card__cmd">archive from-google-photos · serverless</span>
+              <h3>Clean Takeout Offline</h3>
+              <p>Convert Google Takeout archives into a clean chronological folder tree on disk.</p>
+            </div>
+            <span class="igg-wf-card__link">Open guide →</span>
+          </a>
+          <a class="igg-wf-card" href="{{ 'user-guide/archive-workflows/' | url }}">
+            <div>
+              <span class="igg-wf-card__cmd">archive from-icloud · serverless</span>
+              <h3>Clean iCloud &amp; Picasa</h3>
+              <p>Process legacy exports into a portable local archive before ever uploading.</p>
+            </div>
+            <span class="igg-wf-card__link">Open guide →</span>
+          </a>
+          <a class="igg-wf-card" href="{{ 'user-guide/archive-workflows/' | url }}">
+            <div>
+              <span class="igg-wf-card__cmd">archive from-immich</span>
+              <h3>Export from Immich</h3>
+              <p>Pull an offline backup directly from an Immich instance to local storage.</p>
+            </div>
+            <span class="igg-wf-card__link">Open guide →</span>
+          </a>
+        </div>
+      </div>
+
+      <div class="igg-wf-panel" id="wf-organize" role="tabpanel" aria-labelledby="tab-wf-organize" hidden>
+        <div class="igg-wf-grid">
+          <a class="igg-wf-card" href="{{ 'user-guide/stack/' | url }}">
+            <div>
+              <span class="igg-wf-card__cmd">stack</span>
+              <h3>Stack Bursts &amp; RAW+JPEG</h3>
+              <p>Group related photos already living on your Immich server safely with dry run.</p>
+            </div>
+            <span class="igg-wf-card__link">Open guide →</span>
+          </a>
+          <a class="igg-wf-card" href="{{ 'user-guide/monitoring/' | url }}">
+            <div>
+              <span class="igg-wf-card__cmd">backup monitor</span>
+              <h3>Background Watching</h3>
+              <p>Watch local folders in real time with scheduled rescans and network policies.</p>
+            </div>
+            <span class="igg-wf-card__link">Open guide →</span>
+          </a>
+          <a class="igg-wf-card" href="{{ 'user-guide/profiles/' | url }}">
+            <div>
+              <span class="igg-wf-card__cmd">profiles</span>
+              <h3>Multi-Server Setups</h3>
+              <p>Separate home, family, and staging libraries with isolated secrets and logs.</p>
+            </div>
+            <span class="igg-wf-card__link">Open guide →</span>
+          </a>
+          <a class="igg-wf-card" href="{{ 'user-guide/choose-your-workflow/' | url }}">
+            <div>
+              <span class="igg-wf-card__cmd">decision tree</span>
+              <h3>Still Not Sure?</h3>
+              <p>Follow the quick decision tree and common recipes for every migration path.</p>
+            </div>
+            <span class="igg-wf-card__link">Open guide →</span>
+          </a>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  {# ── 6. Adaptive Inline SVG Architecture Diagram ──────────────────────── #}
+  <section class="igg-section">
+    <div class="igg-container">
+      <div class="igg-section__head">
+        <span class="igg-eyebrow">design · separation of concerns</span>
+        <h2 class="igg-h2">Clean boundary from UI to CLI.</h2>
+        <p class="igg-sub">
+          Business logic in <code>core/</code> stays completely Qt-free and covered by automated unit and contract tests.
+          <a href="{{ 'developer-guide/architecture/' | url }}">Explore the architecture →</a>
+        </p>
+      </div>
+
+      <div class="igg-arch-frame">
+        <svg class="igg-arch-svg" viewBox="0 0 1040 180" role="img" aria-label="Architecture flow: User to Qt UI to Qt-free Core to alacritty_pty to immich-go CLI to Immich Server">
+          <defs>
+            <marker id="igg-arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+              <path d="M 0 1 L 8 5 L 0 9 z" fill="currentColor" style="color: var(--igg-border-strong)"/>
+            </marker>
+            <marker id="igg-arrow-accent" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+              <path d="M 0 1 L 8 5 L 0 9 z" fill="currentColor" style="color: var(--igg-accent)"/>
+            </marker>
+          </defs>
+
+          <rect class="box" x="14" y="48" width="122" height="84" rx="10"/>
+          <text x="75" y="84" text-anchor="middle" font-size="14" font-weight="600">User</text>
+          <text class="mono" x="75" y="106" text-anchor="middle" font-size="10">forms · profiles</text>
+
+          <line class="edge" x1="136" y1="90" x2="178" y2="90" marker-end="url(#igg-arrow)"/>
+
+          <rect class="box" x="184" y="48" width="146" height="84" rx="10"/>
+          <text x="257" y="84" text-anchor="middle" font-size="14" font-weight="600">Qt UI Layer</text>
+          <text class="mono" x="257" y="106" text-anchor="middle" font-size="10">app.py · gui/</text>
+
+          <line class="edge" x1="330" y1="90" x2="372" y2="90" marker-end="url(#igg-arrow)"/>
+
+          <rect class="box-accent" x="378" y="34" width="182" height="112" rx="10"/>
+          <text x="469" y="72" text-anchor="middle" font-size="14" font-weight="700">Qt-Free Core</text>
+          <text class="mono" x="469" y="94" text-anchor="middle" font-size="10">core/flags.toml</text>
+          <text class="mono" x="469" y="112" text-anchor="middle" font-size="10">builder · validator</text>
+          <text class="mono" x="469" y="130" text-anchor="middle" font-size="10">keyring · monitor</text>
+
+          <line class="edge-accent" x1="560" y1="90" x2="606" y2="90" marker-end="url(#igg-arrow-accent)"/>
+
+          <rect class="box" x="612" y="48" width="136" height="84" rx="10"/>
+          <text x="680" y="84" text-anchor="middle" font-size="14" font-weight="600">PTY Engine</text>
+          <text class="mono" x="680" y="106" text-anchor="middle" font-size="10">alacritty_pty</text>
+
+          <line class="edge-accent" x1="748" y1="90" x2="790" y2="90" marker-end="url(#igg-arrow-accent)"/>
+
+          <rect class="box-primary" x="796" y="48" width="110" height="84" rx="10"/>
+          <text x="851" y="84" text-anchor="middle" font-size="13.5" font-weight="700">immich-go</text>
+          <text class="mono" x="851" y="106" text-anchor="middle" font-size="10">SHA256 verified</text>
+
+          <line class="edge" x1="906" y1="90" x2="938" y2="90" marker-end="url(#igg-arrow)"/>
+
+          <rect class="box" x="944" y="48" width="84" height="84" rx="10"/>
+          <text x="986" y="84" text-anchor="middle" font-size="13" font-weight="600">Immich</text>
+          <text class="mono" x="986" y="106" text-anchor="middle" font-size="10">server</text>
+        </svg>
+      </div>
+    </div>
+  </section>
+
+  {# ── 7. Downloads ─────────────────────────────────────────────────────── #}
+  <section class="igg-section" id="download">
+    <div class="igg-container">
+      <div class="igg-section__head">
+        <span class="igg-eyebrow">install · pre-built binaries</span>
+        <h2 class="igg-h2">Download Immich-Go GUI.</h2>
+        <p class="igg-sub">
+          Standalone builds include Python, Qt, and the embedded terminal runtime — no setup required.
+          First run can download a compatible <code>immich-go</code> binary automatically.
+        </p>
+      </div>
+
+      <div class="igg-dl-grid">
+        <div class="igg-dl-card" data-igg-dl-card="windows">
+          <div>
+            <div class="igg-dl-card__top">
+              <span class="igg-dl-card__os">Windows</span>
+              <span class="igg-dl-card__badge" data-igg-dl-badge hidden>Detected</span>
+            </div>
+            <p class="igg-dl-card__desc">x86_64 installer or portable archive for Windows 10/11.</p>
+            <div class="igg-dl-card__assets">
+              <a class="igg-dl-asset" href="https://github.com/shitan198u/immich-go-gui/releases/latest" data-igg-asset="win-setup" rel="noopener">
+                <span>Setup.exe (Installer)</span><span data-igg-size>→</span>
+              </a>
+              <a class="igg-dl-asset" href="https://github.com/shitan198u/immich-go-gui/releases/latest" data-igg-asset="win-zip" rel="noopener">
+                <span>Portable.zip</span><span data-igg-size>→</span>
+              </a>
+            </div>
+          </div>
+          <p class="igg-dl-note">Unsigned Nuitka build — see <a href="{{ 'user-guide/platform-notes/' | url }}">Platform Notes</a> for SmartScreen tips.</p>
+        </div>
+
+        <div class="igg-dl-card" data-igg-dl-card="macos">
+          <div>
+            <div class="igg-dl-card__top">
+              <span class="igg-dl-card__os">macOS</span>
+              <span class="igg-dl-card__badge" data-igg-dl-badge hidden>Detected</span>
+            </div>
+            <p class="igg-dl-card__desc">Native Apple Silicon (arm64) disk image ready to drag into Applications.</p>
+            <div class="igg-dl-card__assets">
+              <a class="igg-dl-asset" href="https://github.com/shitan198u/immich-go-gui/releases/latest" data-igg-asset="mac-dmg" rel="noopener">
+                <span>macOS-arm64.dmg</span><span data-igg-size>→</span>
+              </a>
+            </div>
+          </div>
+          <p class="igg-dl-note">Unsigned build — see <a href="{{ 'user-guide/platform-notes/' | url }}">Platform Notes</a> for Gatekeeper instructions.</p>
+        </div>
+
+        <div class="igg-dl-card" data-igg-dl-card="linux">
+          <div>
+            <div class="igg-dl-card__top">
+              <span class="igg-dl-card__os">Linux</span>
+              <span class="igg-dl-card__badge" data-igg-dl-badge hidden>Detected</span>
+            </div>
+            <p class="igg-dl-card__desc">x86_64 builds across every major packaging format.</p>
+            <div class="igg-dl-card__assets">
+              <a class="igg-dl-asset" href="https://github.com/shitan198u/immich-go-gui/releases/latest" data-igg-asset="linux-appimage" rel="noopener">
+                <span>AppImage</span><span data-igg-size>→</span>
+              </a>
+              <a class="igg-dl-asset" href="https://github.com/shitan198u/immich-go-gui/releases/latest" data-igg-asset="linux-flatpak" rel="noopener">
+                <span>Flatpak bundle</span><span data-igg-size>→</span>
+              </a>
+              <a class="igg-dl-asset" href="https://github.com/shitan198u/immich-go-gui/releases/latest" data-igg-asset="linux-deb" rel="noopener">
+                <span>.deb · Debian / Ubuntu</span><span data-igg-size>→</span>
+              </a>
+              <a class="igg-dl-asset" href="https://github.com/shitan198u/immich-go-gui/releases/latest" data-igg-asset="linux-rpm" rel="noopener">
+                <span>.rpm · Fedora / RHEL</span><span data-igg-size>→</span>
+              </a>
+              <a class="igg-dl-asset" href="https://github.com/shitan198u/immich-go-gui/releases/latest" data-igg-asset="linux-tar" rel="noopener">
+                <span>Portable .tar.gz</span><span data-igg-size>→</span>
+              </a>
+            </div>
+          </div>
+          <p class="igg-dl-note">Remember <code>chmod +x</code> for AppImage. See <a href="{{ 'user-guide/platform-notes/' | url }}">Platform Notes</a>.</p>
+        </div>
+      </div>
+
+      <div class="igg-source-bar">
+        <span class="igg-source-bar__label">Run from source</span>
+        <code class="igg-source-bar__cmd">git clone https://github.com/shitan198u/immich-go-gui.git &amp;&amp; cd immich-go-gui &amp;&amp; uv sync --dev &amp;&amp; uv run app.py</code>
+        <button type="button" class="igg-btn igg-btn--secondary igg-btn--sm" data-igg-copy="git clone https://github.com/shitan198u/immich-go-gui.git && cd immich-go-gui && uv sync --dev && uv run app.py">Copy</button>
+      </div>
+    </div>
+  </section>
+
+  {# ── 8. Documentation Sitemap + Version Strip ─────────────────────────── #}
+  <section class="igg-section">
+    <div class="igg-container">
+      <div class="igg-section__head">
+        <span class="igg-eyebrow">documentation · index</span>
+        <h2 class="igg-h2">Everything documented, in one place.</h2>
+      </div>
+
+      <div class="igg-sitemap">
+        <div>
+          <h3 class="igg-sitemap__heading">User Guide</h3>
+          <ul>
+            <li><a href="{{ 'user-guide/getting-started/' | url }}">Getting Started</a></li>
+            <li><a href="{{ 'user-guide/platform-notes/' | url }}">Platform Notes</a></li>
+            <li><a href="{{ 'user-guide/choose-your-workflow/' | url }}">Choose Your Workflow</a></li>
+            <li><a href="{{ 'user-guide/configuration/' | url }}">Configuration</a></li>
+            <li><a href="{{ 'user-guide/profiles/' | url }}">Profiles</a></li>
+            <li><a href="{{ 'user-guide/upload-workflows/' | url }}">Upload Workflows</a></li>
+            <li><a href="{{ 'user-guide/monitoring/' | url }}">Backup Monitor</a></li>
+            <li><a href="{{ 'user-guide/archive-workflows/' | url }}">Archive Workflows</a></li>
+            <li><a href="{{ 'user-guide/stack/' | url }}">Stack</a></li>
+          </ul>
+        </div>
+        <div>
+          <h3 class="igg-sitemap__heading">Safety &amp; Help</h3>
+          <ul>
+            <li><a href="{{ 'user-guide/advanced-flags/' | url }}">Advanced Flags</a></li>
+            <li><a href="{{ 'user-guide/security-and-privacy/' | url }}">Security &amp; Privacy</a></li>
+            <li><a href="{{ 'user-guide/troubleshooting/' | url }}">Troubleshooting</a></li>
+            <li><a href="{{ 'user-guide/faq/' | url }}">FAQ</a></li>
+            <li><a href="{{ 'user-guide/glossary/' | url }}">Glossary</a></li>
+          </ul>
+        </div>
+        <div>
+          <h3 class="igg-sitemap__heading">Developer Guide</h3>
+          <ul>
+            <li><a href="{{ 'developer-guide/architecture/' | url }}">Architecture</a></li>
+            <li><a href="{{ 'developer-guide/core-modules/' | url }}">Core Modules</a></li>
+            <li><a href="{{ 'developer-guide/adding-tabs-and-flags/' | url }}">Adding Tabs &amp; Flags</a></li>
+            <li><a href="{{ 'developer-guide/testing/' | url }}">Testing</a></li>
+            <li><a href="{{ 'developer-guide/ci-cd-and-releases/' | url }}">CI/CD &amp; Releases</a></li>
+            <li><a href="{{ 'developer-guide/scripts/' | url }}">Scripts</a></li>
+          </ul>
+        </div>
+        <div>
+          <h3 class="igg-sitemap__heading">Reference &amp; Project</h3>
+          <ul>
+            <li><a href="{{ 'reference/cli-command-mapping/' | url }}">CLI Command Mapping</a></li>
+            <li><a href="{{ 'reference/config-schema/' | url }}">Config Schema</a></li>
+            <li><a href="{{ 'reference/environment-variables/' | url }}">Environment Variables</a></li>
+            <li><a href="{{ 'reference/immich-go-compatibility/' | url }}">immich-go Compatibility</a></li>
+            <li><a href="{{ 'CONTRIBUTING/' | url }}">Contributing</a></li>
+            <li><a href="{{ 'support/' | url }}">Support</a></li>
+            <li><a href="https://github.com/shitan198u/immich-go-gui/blob/master/CHANGELOG.md" rel="noopener">Changelog</a></li>
+            <li><a href="https://github.com/shitan198u/immich-go-gui/blob/master/LICENSE" rel="noopener">MIT License</a></li>
+          </ul>
+        </div>
+      </div>
+
+      <div class="igg-version-slot">
+        {{ page.content }}
+      </div>
+    </div>
+  </section>
+
+</div>
+{% endblock %}
+
+{% block scripts %}
+  {{ super() }}
+  <script src="{{ 'assets/js/home.js' | url }}"></script>
+{% endblock %}

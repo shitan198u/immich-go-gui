@@ -1,113 +1,107 @@
-// Client-side dynamic GitHub repository statistics fetcher (stars & forks)
+// Client-side latest release metadata hydrator (version chips + OS asset links).
+// Header repo stars/forks are rendered natively by MkDocs Material (no duplicate rows).
+// Falls back silently to static HTML links when offline or rate-limited.
 (function () {
-  const REPO = "shitan198u/immich-go-gui";
-  const CACHE_KEY = "igg_gh_stats_cache";
-  const CACHE_TTL_MS = 60 * 1000; // 1 minute cache TTL
+  var REPO = "shitan198u/immich-go-gui";
+  var RELEASE_KEY = "igg_gh_release_v2";
+  var RELEASE_TTL_MS = 10 * 60 * 1000;
 
-  function updateDOM(stars, forks) {
-    if (stars === undefined || stars === null) return;
-
-    const sources = document.querySelectorAll(".md-source, [data-md-component='source']");
-    sources.forEach(function (source) {
-      const repoDiv = source.querySelector(".md-source__repository");
-      if (!repoDiv) return;
-
-      let factsUl = repoDiv.querySelector(".md-source__facts");
-      if (!factsUl) {
-        factsUl = document.createElement("ul");
-        factsUl.className = "md-source__facts";
-
-        const starLi = document.createElement("li");
-        starLi.className = "md-source__fact md-source__fact--stars";
-        starLi.textContent = stars.toLocaleString();
-        factsUl.appendChild(starLi);
-
-        if (forks !== undefined && forks !== null) {
-          const forkLi = document.createElement("li");
-          forkLi.className = "md-source__fact md-source__fact--forks";
-          forkLi.textContent = forks.toLocaleString();
-          factsUl.appendChild(forkLi);
-        }
-
-        repoDiv.appendChild(factsUl);
-      } else {
-        const starLi = factsUl.querySelector(".md-source__fact--stars");
-        if (starLi) {
-          starLi.textContent = stars.toLocaleString();
-        } else {
-          const newStarLi = document.createElement("li");
-          newStarLi.className = "md-source__fact md-source__fact--stars";
-          newStarLi.textContent = stars.toLocaleString();
-          factsUl.insertBefore(newStarLi, factsUl.firstChild);
-        }
-
-        if (forks !== undefined && forks !== null) {
-          const forkLi = factsUl.querySelector(".md-source__fact--forks");
-          if (forkLi) {
-            forkLi.textContent = forks.toLocaleString();
-          } else {
-            const newForkLi = document.createElement("li");
-            newForkLi.className = "md-source__fact md-source__fact--forks";
-            newForkLi.textContent = forks.toLocaleString();
-            factsUl.appendChild(newForkLi);
-          }
-        }
-      }
-    });
+  function formatBytes(bytes) {
+    if (!bytes || bytes <= 0) return "";
+    var mb = bytes / (1024 * 1024);
+    return mb >= 1 ? mb.toFixed(1) + " MB" : Math.round(bytes / 1024) + " KB";
   }
 
-  function fetchStats() {
-    let isReload = false;
-    try {
-      if (window.performance && window.performance.getEntriesByType) {
-        const navEntries = window.performance.getEntriesByType("navigation");
-        if (navEntries.length > 0 && navEntries[0].type === "reload") {
-          isReload = true;
-        }
-      }
-    } catch (e) {}
-
-    if (!isReload) {
-      try {
-        const cached = sessionStorage.getItem(CACHE_KEY);
-        if (cached) {
-          const parsed = JSON.parse(cached);
-          if (Date.now() - parsed.timestamp < CACHE_TTL_MS) {
-            updateDOM(parsed.stars, parsed.forks);
-            return;
-          }
-        }
-      } catch (e) {}
+  function findAsset(assets, matcher) {
+    if (!Array.isArray(assets)) return null;
+    for (var i = 0; i < assets.length; i++) {
+      if (matcher.test(assets[i].name || "")) return assets[i];
     }
+    return null;
+  }
 
-    fetch("https://api.github.com/repos/" + REPO)
-      .then(function (response) {
-        if (!response.ok) return null;
-        return response.json();
-      })
-      .then(function (data) {
-        if (!data) return;
-        const stars = data.stargazers_count;
-        const forks = data.forks_count;
-        updateDOM(stars, forks);
-        try {
-          sessionStorage.setItem(
-            CACHE_KEY,
-            JSON.stringify({ stars: stars, forks: forks, timestamp: Date.now() })
-          );
-        } catch (e) {}
+  function updateRelease(data) {
+    if (!data || !data.tag_name) return;
+    document.querySelectorAll("[data-igg-version-chip]").forEach(function (el) {
+      el.textContent = data.tag_name;
+    });
+
+    var assets = data.assets || [];
+    var mapping = [
+      { key: "win-setup", rx: /Windows.*Setup\.exe$/i },
+      { key: "win-zip", rx: /Windows.*Portable\.zip$/i },
+      { key: "mac-dmg", rx: /macOS.*\.dmg$/i },
+      { key: "linux-appimage", rx: /\.AppImage$/i },
+      { key: "linux-flatpak", rx: /\.flatpak$/i },
+      { key: "linux-deb", rx: /\.deb$/i },
+      { key: "linux-rpm", rx: /\.rpm$/i },
+      { key: "linux-tar", rx: /Linux.*\.tar\.gz$/i }
+    ];
+
+    mapping.forEach(function (item) {
+      var asset = findAsset(assets, item.rx);
+      if (!asset) return;
+      document.querySelectorAll("[data-igg-asset='" + item.key + "']").forEach(function (a) {
+        a.href = asset.browser_download_url;
+        var sizeEl = a.querySelector("[data-igg-size]");
+        if (sizeEl && asset.size) sizeEl.textContent = formatBytes(asset.size);
+      });
+    });
+
+    var heroCta = document.querySelector("[data-igg-hero-dl]");
+    if (heroCta && heroCta.dataset.preferredAsset) {
+      var preferred = findAsset(assets, new RegExp(heroCta.dataset.preferredAsset, "i"));
+      if (preferred) heroCta.href = preferred.browser_download_url;
+    }
+  }
+
+  function readCache(key, ttl) {
+    try {
+      var raw = sessionStorage.getItem(key);
+      if (!raw) return null;
+      var parsed = JSON.parse(raw);
+      if (Date.now() - parsed.ts < ttl) return parsed.data;
+    } catch (e) {}
+    return null;
+  }
+
+  function writeCache(key, data) {
+    try {
+      sessionStorage.setItem(key, JSON.stringify({ ts: Date.now(), data: data }));
+    } catch (e) {}
+  }
+
+  function isHardReload() {
+    try {
+      var nav = window.performance && window.performance.getEntriesByType("navigation");
+      return nav && nav.length > 0 && nav[0].type === "reload";
+    } catch (e) {
+      return false;
+    }
+  }
+
+  function hydrate() {
+    if (!document.querySelector("[data-igg-version-chip], [data-igg-asset]")) return;
+    var cached = !isHardReload() && readCache(RELEASE_KEY, RELEASE_TTL_MS);
+    if (cached) {
+      updateRelease(cached);
+      return;
+    }
+    fetch("https://api.github.com/repos/" + REPO + "/releases/latest")
+      .then(function (r) { return r.ok ? r.json() : null; })
+      .then(function (d) {
+        if (!d) return;
+        updateRelease(d);
+        writeCache(RELEASE_KEY, { tag_name: d.tag_name, assets: d.assets });
       })
       .catch(function () {});
   }
 
-  // Hook into MkDocs Material document$ observable if available, otherwise DOMContentLoaded
   if (typeof document$ !== "undefined") {
-    document$.subscribe(fetchStats);
+    document$.subscribe(hydrate);
+  } else if (document.readyState === "loading") {
+    document.addEventListener("DOMContentLoaded", hydrate);
   } else {
-    if (document.readyState === "loading") {
-      document.addEventListener("DOMContentLoaded", fetchStats);
-    } else {
-      fetchStats();
-    }
+    hydrate();
   }
 })();

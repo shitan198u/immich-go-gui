@@ -6,12 +6,12 @@ Not sure which tab to open? Start here. Immich-Go GUI maps each use case to a sp
 
 ```mermaid
 flowchart TB
-    classDef startEnd fill:#6366f1,stroke:#4338ca,color:#fff,stroke-width:2px
-    classDef source fill:#0ea5e9,stroke:#0369a1,color:#fff,stroke-width:2px
-    classDef config fill:#8b5cf6,stroke:#6d28d9,color:#fff,stroke-width:2px
-    classDef preview fill:#f59e0b,stroke:#b45309,color:#fff,stroke-width:2px
-    classDef run fill:#ec4899,stroke:#be185d,color:#fff,stroke-width:2px
-    classDef done fill:#10b981,stroke:#047857,color:#fff,stroke-width:2px
+    classDef startEnd stroke:#6B757D,stroke-width:1.5px
+    classDef source stroke:#6B757D,stroke-width:1.5px
+    classDef config stroke:#4FB3A4,stroke-width:1.5px
+    classDef preview stroke:#4FB3A4,stroke-width:2px
+    classDef run stroke:#E1512E,stroke-width:2px
+    classDef done stroke:#4FB3A4,stroke-width:2px
 
     Start([Start]):::startEnd
     Select[Select source tab]:::source
