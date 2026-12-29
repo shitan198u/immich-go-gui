@@ -1627,3 +1627,43 @@ def test_immich_to_immich_advanced_from_skip_ssl_false_no_conflict_or_warning():
         )
         assert plan_true.argv.count("--from-skip-verify-ssl") == 1
         assert sum("Source SSL verification" in w for w in plan_true.warnings) == 1
+
+
+def test_create_profile_reconciles_committed_index_on_interrupt(tmp_path, monkeypatch):
+    from core import profile_manager as pm
+    from core.profile_manager import list_profiles
+
+    cfg_dir = tmp_path / "cfg"
+    monkeypatch.setenv("IMMICH_GO_GUI_CONFIG", str(cfg_dir / "config.toml"))
+    monkeypatch.setenv("IMMICH_GO_GUI_NO_KEYRING", "1")
+    clear_profiles_cache()
+
+    create_profile("src")
+    profile_config_path("src").write_text(
+        '[secrets]\nprovider = "config"\n', encoding="utf-8"
+    )
+    profile_secrets_path("src").write_text('api_key = "src-key"\n', encoding="utf-8")
+
+    real_save = pm._save_profiles_index
+    calls = {"n": 0}
+
+    def _interrupt_after_commit(idx: dict) -> None:
+        real_save(idx)
+        calls["n"] += 1
+        if calls["n"] == 1:
+            raise KeyboardInterrupt("interrupted after index commit")
+
+    monkeypatch.setattr(pm, "_save_profiles_index", _interrupt_after_commit)
+
+    with pytest.raises(KeyboardInterrupt):
+        create_profile("dst", copy_from="src")
+
+    names = [p.name for p in list_profiles()]
+    assert "dst" not in names
+    assert not profile_secrets_path("dst").exists()
+    # Retrying must succeed instead of failing with duplicate profile name
+    create_profile("dst", copy_from="src")
+    assert "dst" in [p.name for p in list_profiles()]
+    assert profile_secrets_path("dst").read_text(encoding="utf-8") == (
+        'api_key = "src-key"\n'
+    )

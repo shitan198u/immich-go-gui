@@ -748,11 +748,21 @@ def create_profile(name: str, copy_from: str | None = None) -> ProfileInfo:
                     # rereading the live source files to avoid a TOCTOU race.
                     missing_keys = _missing_non_keyring_secret_keys(dst_cfg, dst_sec)
                     dst_provider = _read_secrets_provider(dst_cfg)
-                    if not missing_keys or (
+                    if not missing_keys:
+                        copied_ok = True
+                    elif (
                         _keyring_disabled()
                         and dst_provider in ("config", "file")
                         and "api_key" not in missing_keys
                     ):
+                        _log.warning(
+                            "Copied profile '%s' to '%s' while keyring is disabled; "
+                            "any keyring-only values for %s could not be transferred "
+                            "and may need to be re-entered.",
+                            clean_copy_from,
+                            clean_name,
+                            ", ".join(missing_keys),
+                        )
                         copied_ok = True
                     elif _keyring_disabled():
                         raise RuntimeError(
@@ -787,22 +797,43 @@ def create_profile(name: str, copy_from: str | None = None) -> ProfileInfo:
         try:
             _save_profiles_index(idx_data)
         except BaseException:
-            if rollback_fn is not None:
-                rollback_fn()
-            elif not p_dir_existed:
-                shutil.rmtree(p_dir, ignore_errors=True)
-            if secrets_copied and prev_dst_secrets is not None:
-                for k, prev_val in prev_dst_secrets.items():
-                    try:
-                        curr_val = SecretStore._get_secret_strict(clean_name, k)
-                    except Exception:
-                        curr_val = None
-                    if curr_val == prev_val:
-                        continue
-                    if prev_val:
-                        SecretStore.set_secret(clean_name, k, prev_val)
-                    else:
-                        SecretStore.clear_secret(clean_name, k)
+            index_still_registered = False
+            try:
+                persisted = _load_profiles_index(force_reload=True)
+                persisted_profiles = persisted.get("profiles", [])
+                if any(
+                    isinstance(item, dict) and item.get("name") == clean_name
+                    for item in persisted_profiles
+                ):
+                    persisted["profiles"] = [
+                        item
+                        for item in persisted_profiles
+                        if not (
+                            isinstance(item, dict) and item.get("name") == clean_name
+                        )
+                    ]
+                    if persisted.get("active_profile") == clean_name:
+                        persisted["active_profile"] = "default"
+                    _save_profiles_index(persisted)
+            except BaseException:
+                index_still_registered = True
+            if not index_still_registered:
+                if rollback_fn is not None:
+                    rollback_fn()
+                elif not p_dir_existed:
+                    shutil.rmtree(p_dir, ignore_errors=True)
+                if secrets_copied and prev_dst_secrets is not None:
+                    for k, prev_val in prev_dst_secrets.items():
+                        try:
+                            curr_val = SecretStore._get_secret_strict(clean_name, k)
+                        except Exception:
+                            curr_val = None
+                        if curr_val == prev_val:
+                            continue
+                        if prev_val:
+                            SecretStore.set_secret(clean_name, k, prev_val)
+                        else:
+                            SecretStore.clear_secret(clean_name, k)
             raise
 
     return ProfileInfo(
@@ -912,7 +943,16 @@ def rename_profile(old_name: str, new_name: str) -> None:
                 and old_provider in ("config", "file")
                 and "api_key" not in missing_keys
             )
-            if missing_keys and not skip_keyring_copy:
+            if missing_keys and skip_keyring_copy:
+                _log.warning(
+                    "Renamed profile '%s' to '%s' while keyring is disabled; "
+                    "any keyring-only values for %s could not be transferred "
+                    "and may need to be re-entered.",
+                    clean_old,
+                    clean_new,
+                    ", ".join(missing_keys),
+                )
+            elif missing_keys:
                 if _keyring_disabled():
                     raise RuntimeError(
                         "Cannot rename profile while keyring is disabled because "

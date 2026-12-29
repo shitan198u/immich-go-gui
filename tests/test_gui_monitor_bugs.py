@@ -1359,12 +1359,17 @@ def test_resume_uploads_keeps_idle_progress_card_idle(gui, monkeypatch):
 def test_export_diagnostics_ignores_symlinked_log(gui, tmp_path, monkeypatch):
     import zipfile
 
+    import pytest
+
     cfg_dir = tmp_path / "cfg"
     log_dir = cfg_dir / "logs"
     log_dir.mkdir(parents=True)
     secret_target = tmp_path / "secret_outside.txt"
     secret_target.write_text("CANARY_DO_NOT_EXPORT", encoding="utf-8")
-    (log_dir / "immich-go-gui.log").symlink_to(secret_target)
+    try:
+        (log_dir / "immich-go-gui.log").symlink_to(secret_target)
+    except OSError as exc:
+        pytest.skip(f"Symlink creation unavailable: {exc}")
     cfg_path = cfg_dir / "config.toml"
     cfg_path.write_text('server = "http://localhost:2283"\n', encoding="utf-8")
     zip_path = tmp_path / "diag.zip"
@@ -1404,22 +1409,16 @@ def test_export_diagnostics_ignores_symlinked_log(gui, tmp_path, monkeypatch):
 
 def test_config_tab_inline_url_validation(gui):
     assert gui.switch_to_section("configuration") is True
-    gui.server_url_edit.setText("not-a-url")
-    res = gui.validate_inputs_light()
-    assert "server" in res.field_errors
-    assert res.errors
+    for bad in ("ftp://example.com", "http://localhost:99999", "http://host name"):
+        gui.server_url_edit.setText(bad)
+        res = gui.validate_inputs_light()
+        assert "server" in res.field_errors
+        assert res.errors
 
-    gui.server_url_edit.setText("http://127.0.0.1:2283")
-    res_ok = gui.validate_inputs_light()
-    assert "server" not in res_ok.field_errors
-
-    gui.server_url_edit.setText("localhost:2283")
-    res_local = gui.validate_inputs_light()
-    assert "server" not in res_local.field_errors
-
-    gui.server_url_edit.setText("")
-    res_empty = gui.validate_inputs_light()
-    assert "server" not in res_empty.field_errors
+    for ok in ("http://127.0.0.1:2283", "localhost:2283", "immich", ""):
+        gui.server_url_edit.setText(ok)
+        res_ok = gui.validate_inputs_light()
+        assert "server" not in res_ok.field_errors
 
 
 def test_binary_check_updates_keeps_checking_caption_during_local_probe(
@@ -1477,3 +1476,41 @@ def test_eliding_labels_used_for_config_footer_and_runs_meta(gui):
     assert isinstance(gui.lbl_secrets_path_hint, ElidingLabel)
     assert isinstance(gui.lbl_footer_status, ElidingLabel)
     assert isinstance(gui.runs_page.lbl_run_meta, ElidingLabel)
+
+
+def test_profile_switch_keeps_network_pause_until_check_returns(gui, monkeypatch):
+    from core.monitor_config import MonitorConfig
+
+    _ = gui.monitor_enabled_check
+    gui._monitor_initialized = True
+    gui._network_pause_reason = "Network paused: old profile"
+    gui._auto_pause_reason = "Network paused: old profile"
+    enabled_cfg = MonitorConfig(monitor_enabled=True)
+    monkeypatch.setattr(
+        "core.monitor_config.MonitorConfigStore.load", lambda _p: enabled_cfg
+    )
+    monkeypatch.setattr(gui, "_configure_monitor_activation", lambda **_k: None)
+    gui._load_monitor_state()
+    assert gui._network_pause_reason == "Network paused: re-checking policy"
+    assert gui._auto_pause_reason == "Network paused: re-checking policy"
+
+
+def test_rename_profile_updates_secrets_path_tooltip(gui, monkeypatch):
+    from core.config_manager import default_secrets_path
+
+    monkeypatch.setattr(gui, "_session_profile_name", lambda: "alpha")
+    monkeypatch.setattr(
+        "gui.mixins.profiles_ui.QInputDialog.getText",
+        lambda *_a, **_k: ("beta", True),
+    )
+    monkeypatch.setattr(
+        "gui.mixins.profiles_ui.rename_profile",
+        lambda _old, _new: None,
+    )
+    monkeypatch.setattr(gui, "update_profiles_menu", lambda: None)
+    monkeypatch.setattr(gui, "update_window_title", lambda: None)
+
+    gui.on_rename_profile_clicked()
+    expected = str(default_secrets_path("beta"))
+    assert gui.lbl_secrets_path_hint.toolTip() == expected
+    assert expected in gui.lbl_secrets_path_hint.text()

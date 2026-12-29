@@ -192,9 +192,11 @@ class ProfilesUIMixin:
                 if hasattr(self, "lbl_secrets_path_hint"):
                     from core.config_manager import default_secrets_path
 
+                    secrets_path_str = str(default_secrets_path(clean_n))
                     self.lbl_secrets_path_hint.setText(
-                        f"Local secrets path: {default_secrets_path(clean_n)}"
+                        f"Local secrets path: {secrets_path_str}"
                     )
+                    self.lbl_secrets_path_hint.setToolTip(secrets_path_str)
                 self.update_profiles_menu()
                 self.update_window_title()
                 if hasattr(self, "runs_page") and hasattr(

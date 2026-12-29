@@ -581,7 +581,9 @@ class PersistenceMixin:
 
         if getattr(self, "_monitor_initialized", False):
             self._network_check_gen = getattr(self, "_network_check_gen", 0) + 1
-            self._network_pause_reason = None
+            self._network_pause_reason = (
+                "Network paused: re-checking policy" if config.monitor_enabled else None
+            )
             self._auto_pause_reason = None
             self._pending_retry = False
             if hasattr(self, "_retry_timer"):

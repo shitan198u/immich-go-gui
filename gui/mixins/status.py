@@ -15,16 +15,6 @@ def _validate_config_server_url(raw_url: str) -> str | None:
     clean = raw_url.strip()
     if not clean:
         return None
-    if (
-        "://" not in clean
-        and "." not in clean
-        and ":" not in clean
-        and clean.lower() != "localhost"
-    ):
-        return (
-            "Enter a valid server URL (e.g. http://localhost:2283 or "
-            "https://immich.example.com)."
-        )
     ok, err = validate_server_url(normalize_server_url(clean))
     return None if ok else (err or "Invalid server URL format")
 
