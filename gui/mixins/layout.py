@@ -230,6 +230,29 @@ class LayoutMixin:
         def _build():
             real_tab = _build_lazy_tab_widget(self, tab_key)
             slot_layout.addWidget(real_tab)
+            slot = slot_layout.parentWidget()
+            parent_tabs: QWidget | None = (
+                slot.parentWidget() if slot is not None else None
+            )
+            while parent_tabs is not None and not isinstance(parent_tabs, QTabWidget):
+                parent_tabs = parent_tabs.parentWidget()
+            if isinstance(parent_tabs, QTabWidget):
+                tab_bar = parent_tabs.tabBar()
+                win = tab_bar.window()
+                focusable = [
+                    w
+                    for w in real_tab.findChildren(QWidget)
+                    if w.focusPolicy() != Qt.FocusPolicy.NoFocus
+                    and w.isEnabled()
+                    and w.objectName() != "qt_scrollarea_viewport"
+                    and not w.inherits("QAbstractScrollArea")
+                    and w.window() is win
+                ]
+                if focusable:
+                    prev_w: QWidget = tab_bar
+                    for nxt_w in focusable:
+                        QWidget.setTabOrder(prev_w, nxt_w)
+                        prev_w = nxt_w
             self._connect_tab_signals(tab_key)
             if tab_key in ("archive-immich", "stack") and hasattr(
                 self, "_sync_target_server_labels"
@@ -535,14 +558,16 @@ class LayoutMixin:
 
         header = QFrame()
         header.setObjectName("HeaderFrame")
-        header.setFixedHeight(60)
+        header.setFixedHeight(64)
         header_layout = QHBoxLayout(header)
-        header_layout.setContentsMargins(24, 0, 24, 0)
+        header_layout.setContentsMargins(24, 8, 24, 6)
 
         title_box = QVBoxLayout()
+        title_box.setContentsMargins(0, 0, 0, 0)
+        title_box.setSpacing(1)
         self.lbl_app_name = QLabel("Configuration")
         self.lbl_app_name.setObjectName("AppName")
-        self.lbl_crumb = QLabel("configuration")
+        self.lbl_crumb = QLabel("Configuration")
         self.lbl_crumb.setObjectName("Crumb")
         title_box.addWidget(self.lbl_app_name)
         title_box.addWidget(self.lbl_crumb)
@@ -637,12 +662,12 @@ class LayoutMixin:
             self.update_status()
 
     _SECTION_ROUTES: ClassVar[dict[str, tuple[int, str, str]]] = {
-        "configuration": (0, "configuration", "btn_config"),
+        "configuration": (0, "Configuration", "btn_config"),
         "upload": (1, "upload \u00b7 from-folder", "btn_upload"),
         "archive": (2, "archive \u00b7 from-folder", "btn_archive"),
-        "stack": (3, "stack", "btn_stack"),
-        "monitor": (4, "monitor", "btn_monitor"),
-        "runs": (5, "runs", "btn_runs"),
+        "stack": (3, "Stack Assets", "btn_stack"),
+        "monitor": (4, "Monitor", "btn_monitor"),
+        "runs": (5, "Runs", "btn_runs"),
     }
 
     def switch_to_section(self, section: str) -> bool:
@@ -666,9 +691,9 @@ class LayoutMixin:
             a = self.archive_tabs.currentIndex()
             crumb = _ARCHIVE_TABS[min(a, len(_ARCHIVE_TABS) - 1)][2]
         elif index == 4:
-            crumb = "monitor"
+            crumb = "Monitor"
         elif index == 5:
-            crumb = "runs"
+            crumb = "Runs"
         self.update_header_crumb(crumb)
         for w in (
             self.btn_config,

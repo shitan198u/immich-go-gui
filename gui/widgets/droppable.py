@@ -20,7 +20,9 @@ class DroppableLineEdit(QLineEdit):
         ]
         if paths:
             self.setText(paths[0])
-        event.acceptProposedAction()
+            event.acceptProposedAction()
+        else:
+            event.ignore()
 
 
 class DroppablePlainTextEdit(QPlainTextEdit):
@@ -42,4 +44,6 @@ class DroppablePlainTextEdit(QPlainTextEdit):
         ]
         if paths:
             self.setPlainText("\n".join(paths))
-        event.acceptProposedAction()
+            event.acceptProposedAction()
+        else:
+            event.ignore()

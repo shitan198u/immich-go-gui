@@ -45,7 +45,7 @@ class ActivityFeed(QFrame):
 
     max_entries = 500
 
-    def __init__(self, parent: QWidget | None = None):
+    def __init__(self, parent: QWidget | None = None, *, show_title: bool = True):
         super().__init__(parent)
         self.setObjectName("ActivityFeed")
 
@@ -62,9 +62,10 @@ class ActivityFeed(QFrame):
 
         # Header
         header = QHBoxLayout()
-        title = QLabel("Activity")
-        title.setStyleSheet("font-weight: 600; font-size: 13px;")
-        header.addWidget(title)
+        if show_title:
+            title = QLabel("Activity")
+            title.setStyleSheet("font-weight: 600; font-size: 13px;")
+            header.addWidget(title)
         header.addStretch()
 
         btn_clear = QPushButton("Clear")

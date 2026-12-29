@@ -285,3 +285,85 @@ def test_eliding_label_defers_elision_until_shown_and_caches_refresh(
     # Repeating _refresh without state change is a cached no-op.
     label._refresh()
     assert elide_calls["n"] == first_count
+
+
+def test_droppable_widgets_ignore_non_local_drops(qapp):
+    from unittest.mock import MagicMock
+
+    from PySide6.QtCore import QMimeData, QUrl
+
+    from gui.widgets.droppable import DroppableLineEdit, DroppablePlainTextEdit
+
+    mime = QMimeData()
+    mime.setUrls([QUrl("https://example.com/not-local")])
+    for widget in (DroppableLineEdit(), DroppablePlainTextEdit()):
+        ev = MagicMock()
+        ev.mimeData.return_value = mime
+        widget.dropEvent(ev)
+        ev.ignore.assert_called_once()
+        ev.acceptProposedAction.assert_not_called()
+
+
+def test_activity_feed_show_title_false_omits_inner_heading(qapp):
+    from PySide6.QtWidgets import QLabel
+
+    from gui.widgets.activity_feed import ActivityFeed
+
+    with_title = ActivityFeed(show_title=True)
+    assert any(lbl.text() == "Activity" for lbl in with_title.findChildren(QLabel))
+
+    without_title = ActivityFeed(show_title=False)
+    assert not any(
+        lbl.text() == "Activity" for lbl in without_title.findChildren(QLabel)
+    )
+
+
+def test_folder_list_rejects_nonexistent_folder(qapp, tmp_path, monkeypatch):
+    from gui.tabs.monitor_tab import FolderListWidget
+
+    warnings: list[tuple] = []
+    monkeypatch.setattr(
+        "PySide6.QtWidgets.QMessageBox.warning",
+        lambda *args: warnings.append(args),
+    )
+
+    fl = FolderListWidget()
+    missing = str(tmp_path / "does-not-exist")
+    fl._folder_input.setText(missing)
+    fl._add_current()
+    assert fl.get_folders() == []
+    assert len(warnings) == 1
+
+    existing = tmp_path / "real"
+    existing.mkdir()
+    fl._folder_input.setText(str(existing))
+    fl._add_current()
+    assert fl.get_folders() == [str(existing)]
+
+
+def test_upload_tab_focus_chain_reaches_form_controls(gui):
+    from PySide6.QtWidgets import QComboBox, QLineEdit, QPushButton
+
+    gui.switch_to_section("upload")
+    gui.show()
+    cur = gui.upload_tabs.tabBar()
+    visited = []
+    for _ in range(15):
+        visited.append(cur)
+        nxt = cur.nextInFocusChain()
+        if nxt is None or nxt is gui.upload_tabs.tabBar():
+            break
+        cur = nxt
+
+    assert any(isinstance(w, QLineEdit) for w in visited)
+    assert any(isinstance(w, QPushButton) for w in visited)
+    assert any(isinstance(w, QComboBox) for w in visited)
+
+
+def test_standalone_breadcrumbs_capitalized(gui):
+    gui.switch_to_section("configuration")
+    assert gui.lbl_crumb.text() == "Configuration"
+    gui.switch_to_section("monitor")
+    assert gui.lbl_crumb.text() == "Monitor"
+    gui.switch_to_section("runs")
+    assert gui.lbl_crumb.text() == "Runs"

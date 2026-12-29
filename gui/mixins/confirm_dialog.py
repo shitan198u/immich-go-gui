@@ -304,8 +304,13 @@ class ConfirmDialogMixin:
         cmd_block.setObjectName("CmdBlock")
         cmd_block.setPlainText(cmd_str)
         cmd_block.setReadOnly(True)
-        cmd_block.setMinimumHeight(80)
-        cmd_block.setMaximumHeight(120)
+        doc = cmd_block.document()
+        doc.setTextWidth(620)
+        doc_lines = max(3, int(doc.size().height()) + 1)
+        fm_h = cmd_block.fontMetrics().lineSpacing()
+        target_h = min(max(doc_lines * fm_h + 18, 84), 150)
+        cmd_block.setMinimumHeight(target_h)
+        cmd_block.setMaximumHeight(160)
         layout.addWidget(cmd_block)
 
         theme = getattr(self, "_applied_theme", None) or "dark"
