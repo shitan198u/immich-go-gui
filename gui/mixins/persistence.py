@@ -452,6 +452,16 @@ class PersistenceMixin:
             self._network_monitor, "set_server_url"
         ):
             self._network_monitor.set_server_url(server_url)
+            if (
+                getattr(self, "_monitor_initialized", False)
+                and not (
+                    hasattr(self, "_is_monitor_inactive")
+                    and self._is_monitor_inactive()
+                )
+                and hasattr(self, "_on_network_tick")
+            ):
+                self._network_check_gen = getattr(self, "_network_check_gen", 0) + 1
+                self._on_network_tick()
         self._api_key_saved_in_gen = getattr(self, "_secrets_load_gen", 0)
         self._update_secret_status()
         self._mark_server_details_clean()

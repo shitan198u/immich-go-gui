@@ -757,11 +757,10 @@ def create_profile(name: str, copy_from: str | None = None) -> ProfileInfo:
                     ):
                         _log.warning(
                             "Copied profile '%s' to '%s' while keyring is disabled; "
-                            "any keyring-only values for %s could not be transferred "
-                            "and may need to be re-entered.",
+                            "any keyring-only optional credentials could not be "
+                            "transferred and may need to be re-entered.",
                             clean_copy_from,
                             clean_name,
-                            ", ".join(missing_keys),
                         )
                         copied_ok = True
                     elif _keyring_disabled():
@@ -946,11 +945,10 @@ def rename_profile(old_name: str, new_name: str) -> None:
             if missing_keys and skip_keyring_copy:
                 _log.warning(
                     "Renamed profile '%s' to '%s' while keyring is disabled; "
-                    "any keyring-only values for %s could not be transferred "
-                    "and may need to be re-entered.",
+                    "any keyring-only optional credentials could not be "
+                    "transferred and may need to be re-entered.",
                     clean_old,
                     clean_new,
-                    ", ".join(missing_keys),
                 )
             elif missing_keys:
                 if _keyring_disabled():

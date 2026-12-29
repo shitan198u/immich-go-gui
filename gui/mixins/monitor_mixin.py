@@ -441,17 +441,16 @@ class MonitorMixin:
         if not files or self._is_monitor_inactive():
             return
         signals = getattr(self, "_monitor_signals", None)
-        if self._auto_pause_reason:
-            if signals is not None:
-                try:
-                    signals.log_entry.emit(
-                        "",
-                        f"Deferred {len(files)} changed files (paused: {self._auto_pause_reason})",
-                        "warn",
-                    )
-                except RuntimeError:
-                    pass
-            return
+        paused_reason = self._auto_pause_reason
+        if paused_reason and signals is not None:
+            try:
+                signals.log_entry.emit(
+                    "",
+                    f"Deferred {len(files)} changed files (paused: {paused_reason})",
+                    "warn",
+                )
+            except RuntimeError:
+                pass
 
         # Queue files by folder using a locked snapshot so this worker thread
         # never initializes Qt/monitor backends or races a profile reload.
@@ -476,7 +475,7 @@ class MonitorMixin:
         ):
             return
 
-        if signals is not None:
+        if not paused_reason and signals is not None:
             try:
                 signals.log_entry.emit(
                     "",
@@ -516,12 +515,16 @@ class MonitorMixin:
                 folder_state = state.get_folder_state(folder)
                 folder_state.pending_files.extend(folder_files)
             MonitorStateStore.save(state, owner_profile)
+            paused_now = bool(paused_reason or self._auto_pause_reason)
+            if paused_now:
+                self._pending_retry = True
 
         # The debounce callback runs on threading.Timer's worker thread.
         # Request the run through a Qt signal so _start_run executes on the
         # GUI thread rather than mutating widgets from the watcher thread.
         if (
-            signals is not None
+            not paused_now
+            and signals is not None
             and not self._is_monitor_inactive()
             and self._monitor_profile_name() == owner_profile
             and self.monitor_state is state

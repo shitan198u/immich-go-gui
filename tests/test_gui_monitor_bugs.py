@@ -1514,3 +1514,81 @@ def test_rename_profile_updates_secrets_path_tooltip(gui, monkeypatch):
     expected = str(default_secrets_path("beta"))
     assert gui.lbl_secrets_path_hint.toolTip() == expected
     assert expected in gui.lbl_secrets_path_hint.text()
+
+
+def test_watcher_batch_retained_while_network_paused_and_resumed(
+    gui, tmp_path, monkeypatch
+):
+    from core.monitor_config import MonitorConfig
+    from core.monitor_state import MonitorState
+
+    _ = gui.monitor_enabled_check
+    gui._ensure_monitor_backends()
+    folder = tmp_path / "photos"
+    folder.mkdir()
+    photo = folder / "img.jpg"
+    photo.write_bytes(b"img")
+
+    gui.monitor_config = MonitorConfig(monitor_enabled=True, folders=[str(folder)])
+    gui.monitor_state = MonitorState()
+    gui._monitor_state_owner = gui._monitor_profile_name()
+    gui._network_pause_reason = "Network paused: re-checking policy"
+    gui._auto_pause_reason = "Network paused: re-checking policy"
+    gui._pending_retry = False
+
+    requested: list[tuple[bool, str]] = []
+    started: list[tuple[bool, str]] = []
+    monkeypatch.setattr(
+        "core.monitor_state.MonitorStateStore.save", lambda *_a, **_k: None
+    )
+    gui._monitor_signals.run_requested.connect(
+        lambda full, trig: requested.append((full, trig))
+    )
+    monkeypatch.setattr(
+        gui,
+        "_start_run",
+        lambda full_rescan, trigger: started.append((full_rescan, trigger)),
+    )
+
+    gui._on_watcher_batch_ready([str(photo)])
+    assert requested == []
+    assert gui._pending_retry is True
+    assert (
+        str(photo)
+        in gui.monitor_state.get_folder_state(str(folder.resolve())).pending_files
+    )
+
+    gui._network_pause_reason = None
+    gui._sync_auto_pause_state()
+    assert started == [(False, "retry")]
+    assert gui._pending_retry is False
+
+
+def test_save_server_details_restarts_network_check_when_monitor_active(
+    gui, monkeypatch
+):
+    from unittest.mock import MagicMock
+
+    _ = gui.monitor_enabled_check
+    gui._monitor_initialized = True
+    gui.monitor_config.monitor_enabled = True
+    nm = MagicMock()
+    gui._network_monitor = nm
+    ticks: list[int] = []
+    monkeypatch.setattr(gui, "_is_monitor_inactive", lambda: False)
+    monkeypatch.setattr(
+        gui, "_on_network_tick", lambda: ticks.append(gui._network_check_gen)
+    )
+    monkeypatch.setattr(
+        "gui.mixins.persistence.save_server_url", lambda *_a, **_k: None
+    )
+    monkeypatch.setattr(
+        gui, "_resolve_and_save_secret", lambda **_k: (MagicMock(message=""), False)
+    )
+    gui.server_url_edit.setText("http://127.0.0.1:2283")
+    gui.api_key_edit.setText("dummy-key")
+    prev_gen = getattr(gui, "_network_check_gen", 0)
+
+    gui.save_server_details(show_popup=False)
+    nm.set_server_url.assert_called_once_with("http://127.0.0.1:2283")
+    assert ticks == [prev_gen + 1]
