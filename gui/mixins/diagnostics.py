@@ -148,6 +148,12 @@ class DiagnosticsMixin:
                     )
 
                 def _read_regular_no_follow(path: Path) -> bytes | None:
+                    try:
+                        lst = os.lstat(path)
+                    except OSError:
+                        return None
+                    if not stat.S_ISREG(lst.st_mode):
+                        return None
                     flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0)
                     try:
                         fd = os.open(path, flags)
@@ -155,7 +161,9 @@ class DiagnosticsMixin:
                         return None
                     try:
                         st = os.fstat(fd)
-                        if not stat.S_ISREG(st.st_mode):
+                        if not stat.S_ISREG(st.st_mode) or (
+                            st.st_ino != lst.st_ino or st.st_dev != lst.st_dev
+                        ):
                             return None
                         with os.fdopen(fd, "rb", closefd=False) as fh:
                             return fh.read()
