@@ -90,7 +90,15 @@ class DiagnosticsMixin:
             if custom
             else profile_dir(self._session_profile_name()) / "logs"
         )
-        log_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
+        try:
+            log_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
+        except OSError as exc:
+            QMessageBox.warning(
+                self,
+                "Cannot Open Folder",
+                f"Could not create monitor log directory:\n{log_dir}\n\n{exc}",
+            )
+            return
         QDesktopServices.openUrl(QUrl.fromLocalFile(str(log_dir)))
 
     def export_diagnostics(self):

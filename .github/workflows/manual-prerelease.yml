@@ -111,8 +111,8 @@ jobs:
           echo "Latest stable tag: $LATEST_TAG"
 
           if [[ -n "$CUSTOM_VERSION" ]]; then
-            if [[ ! "$CUSTOM_VERSION" =~ ^v?[0-9]+\.[0-9]+\.[0-9]+(-[A-Za-z0-9.-]+)?$ ]]; then
-              echo "ERROR: invalid custom_version '$CUSTOM_VERSION'" >&2
+            if [[ ! "$CUSTOM_VERSION" =~ ^v?[0-9]+\.[0-9]+\.[0-9]+-[A-Za-z0-9.-]+$ ]]; then
+              echo "ERROR: invalid custom_version '$CUSTOM_VERSION' (must include prerelease suffix, e.g. 1.8.0-rc1)" >&2
               exit 1
             fi
             NEXT_VERSION="$CUSTOM_VERSION"
@@ -161,7 +161,7 @@ jobs:
       - name: Run Pytest Suite
         env:
           QT_QPA_PLATFORM: offscreen
-        run: xvfb-run uv run pytest
+        run: xvfb-run uv run pytest -n auto --dist loadscope
 
       - name: Create and Push Tag
         env:
@@ -209,5 +209,5 @@ jobs:
             echo "**Commit:** \`$(git rev-parse --short HEAD)\`"
             echo ""
             echo "🚀 **Triggered Multi-Platform Build Pipeline** (\`release.yml\`)"
-            echo "Building standalone desktop assets: Windows Setup/Portable, macOS DMG, Linux AppImage/DEB/RPM."
+            echo "Building standalone desktop assets: Windows Setup/Portable, macOS DMG, Linux AppImage (+ .zsync)/DEB/RPM/Portable/Flatpak."
           } >> "$GITHUB_STEP_SUMMARY"

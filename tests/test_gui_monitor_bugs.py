@@ -1195,3 +1195,127 @@ def test_windows_startup_toggle_rolls_back_registry_when_save_fails(gui, monkeyp
     assert calls == [True, False]
     assert len(warns) == 1
     assert "Out of Sync" in warns[0][1]
+
+
+def test_rename_active_profile_syncs_monitor_owner_and_secrets_hint(gui, monkeypatch):
+    from core.profile_manager import create_profile, set_active_profile_name
+
+    create_profile("watchprof")
+    set_active_profile_name("watchprof")
+    gui.load_configuration()
+    gui._monitor_state_owner = "watchprof"
+
+    monkeypatch.setattr(
+        "gui.mixins.profiles_ui.QInputDialog.getText",
+        lambda *_a, **_k: ("watchprof2", True),
+    )
+    gui.on_rename_profile_clicked()
+    assert gui.app_config.profile_name == "watchprof2"
+    assert gui._monitor_state_owner == "watchprof2"
+    if hasattr(gui, "lbl_secrets_path_hint"):
+        assert "watchprof2" in gui.lbl_secrets_path_hint.text()
+
+
+def test_tray_quit_resets_force_close_when_deferred(gui, monkeypatch):
+    from gui.tray import TrayManager
+
+    tm = TrayManager.__new__(TrayManager)
+    tm._window = gui
+    monkeypatch.setattr(gui, "close", lambda: False)
+
+    tm._quit_app()
+    assert gui._force_close is False
+    assert gui._quit_on_deferred_close is True
+
+
+def test_apply_monitor_config_clears_unlisted_advanced_flags(gui):
+    from core.monitor_config import MonitorConfig
+
+    _ = gui.monitor_enabled_check
+    if hasattr(gui, "_ensure_monitor_tab_built"):
+        gui._ensure_monitor_tab_built()
+    mon_rows = gui.adv_rows.get("monitor", {})
+    assert mon_rows
+    first_key, first_row = next(iter(mon_rows.items()))
+    first_row.set_state({"enabled": True, "value": first_row.def_.default})
+
+    gui._apply_monitor_config_to_widgets(MonitorConfig())
+    assert first_row.state()["enabled"] is False
+
+
+def test_resume_uploads_tolerates_missing_runner_state(gui, monkeypatch):
+    monkeypatch.setattr(gui, "_monitor_runner_state", None, raising=False)
+    gui._resume_uploads()
+
+
+def test_open_monitor_log_folder_handles_oserror(gui, monkeypatch, tmp_path):
+    from pathlib import Path
+
+    warns: list[tuple] = []
+    monkeypatch.setattr(gui.monitor_config, "log_dir", str(tmp_path / "blocked"))
+    monkeypatch.setattr(
+        Path,
+        "mkdir",
+        lambda *_a, **_k: (_ for _ in ()).throw(OSError("read-only")),
+    )
+    monkeypatch.setattr(
+        "gui.mixins.diagnostics.QMessageBox.warning",
+        lambda *args: warns.append(args),
+    )
+    gui.open_monitor_log_folder()
+    assert len(warns) == 1
+    assert "read-only" in warns[0][2]
+
+
+def test_deferred_close_prompts_before_saving_edits_made_during_wait(gui, monkeypatch):
+    from PySide6.QtWidgets import QMessageBox
+
+    from core.models import RunRecord, RunStatus
+
+    prompts: list[str] = []
+    saved: list[bool] = []
+    monkeypatch.setattr(gui, "_pending_close_after_cancel", True, raising=False)
+    monkeypatch.setattr(gui, "_discard_config_on_deferred_close", False, raising=False)
+    monkeypatch.setattr(gui, "has_unsaved_changes", lambda: True)
+    monkeypatch.setattr(gui, "has_unsaved_server_details", lambda: False)
+    monkeypatch.setattr(
+        gui,
+        "_prompt_save_pending_configuration",
+        lambda ctx: (prompts.append(ctx), QMessageBox.StandardButton.Cancel)[1],
+    )
+    monkeypatch.setattr(
+        gui,
+        "_save_pending_configuration",
+        lambda **_k: (saved.append(True), True)[1],
+    )
+
+    rec = RunRecord(
+        run_id="r1",
+        profile_name="default",
+        tab_key="upload-folder",
+        dry_run=True,
+        display_command="immich-go upload from-folder --dry-run /photos",
+        status=RunStatus.CANCELLED,
+        exit_code=-1,
+        started_at="2026-01-01T00:00:00+00:00",
+        finished_at="2026-01-01T00:00:01+00:00",
+        log_path="",
+    )
+    gui._on_manual_run_finished(rec)
+    assert prompts == ["closing"]
+    assert saved == []
+    assert gui._pending_close_after_cancel is False
+
+
+def test_set_monitor_enabled_reverts_when_save_fails(gui, monkeypatch):
+    _ = gui.monitor_enabled_check
+    gui.monitor_config.monitor_enabled = False
+    gui.monitor_enabled_check.blockSignals(True)
+    gui.monitor_enabled_check.setChecked(True)
+    gui.monitor_enabled_check.blockSignals(False)
+    monkeypatch.setattr(gui, "_save_monitor_state", lambda **_k: False)
+    monkeypatch.setattr(gui, "_configure_monitor_activation", lambda **_k: None)
+
+    gui.set_monitor_enabled(True)
+    assert gui.monitor_config.monitor_enabled is False
+    assert gui.monitor_enabled_check.isChecked() is False

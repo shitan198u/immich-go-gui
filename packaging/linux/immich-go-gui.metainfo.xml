@@ -47,20 +47,20 @@
   <screenshots>
     <screenshot type="default">
       <caption>Configure the Immich server connection, keyring storage, and managed immich-go binary</caption>
-      <image>https://raw.githubusercontent.com/shitan198u/immich-go-gui/master/docs/assets/screenshot-1.png</image>
+      <image>https://raw.githubusercontent.com/shitan198u/immich-go-gui/master/docs/assets/screenshots/config-dark.webp</image>
     </screenshot>
     <screenshot>
       <caption>Select a folder or ZIP archive to upload and configure album and stacking options</caption>
-      <image>https://raw.githubusercontent.com/shitan198u/immich-go-gui/master/docs/assets/screenshot-2.png</image>
+      <image>https://raw.githubusercontent.com/shitan198u/immich-go-gui/master/docs/assets/screenshots/upload-dark.webp</image>
     </screenshot>
     <screenshot>
-      <caption>Preview the generated immich-go command before running it</caption>
-      <image>https://raw.githubusercontent.com/shitan198u/immich-go-gui/master/docs/assets/screenshot-3.png</image>
+      <caption>Run commands inside the embedded terminal and inspect redacted run history</caption>
+      <image>https://raw.githubusercontent.com/shitan198u/immich-go-gui/master/docs/assets/screenshots/runs-dark.webp</image>
     </screenshot>
   </screenshots>
   <releases>
-    <release version="1.6.0" date="2026-12-17">
-      <url type="details">https://github.com/shitan198u/immich-go-gui/releases/tag/v1.6.0</url>
+    <release version="1.7.0" date="2026-12-20"> <!-- x-release-please-version -->
+      <url type="details">https://github.com/shitan198u/immich-go-gui/releases/tag/v1.7.0</url> <!-- x-release-please-version -->
     </release>
   </releases>
   <content_rating type="oars-1.1"/>

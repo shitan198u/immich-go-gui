@@ -281,7 +281,7 @@ def _get_ssid_linux() -> str | None:
         )
         for line in result.stdout.splitlines():
             if 'ESSID:"' in line:
-                ssid = line.split('ESSID:"', 1)[1].rstrip('"')
+                ssid = line.split('ESSID:"', 1)[1].split('"', 1)[0]
                 if ssid and ssid != "off/any":
                     return ssid
     except Exception:

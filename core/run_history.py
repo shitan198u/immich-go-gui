@@ -11,7 +11,7 @@ import os
 import sys
 import threading
 import tomllib
-from collections.abc import Iterator
+from collections.abc import Generator
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -39,7 +39,7 @@ def _thread_lock_for_path(lock_path: Path) -> threading.RLock:
 
 
 @contextlib.contextmanager
-def _profile_history_lock(profile_name: str | None = None) -> Iterator[None]:
+def _profile_history_lock(profile_name: str | None = None) -> Generator[None]:
     """Serialize per-profile history read-modify-write across threads and processes."""
     lock_path = ensure_profile_runs_dir(profile_name) / ".history.lock"
     thread_lock = _thread_lock_for_path(lock_path)

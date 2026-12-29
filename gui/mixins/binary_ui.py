@@ -1,5 +1,6 @@
 import os
 import sys
+import threading
 
 from PySide6.QtCore import (
     QEventLoop,
@@ -439,6 +440,7 @@ class BinaryUIMixin:
         finally:
             if loop in loops:
                 loops.remove(loop)
+            signals.deleteLater()
         return result_box["ver"]
 
     def _update_binary_impl(
@@ -472,7 +474,8 @@ class BinaryUIMixin:
                 self._select_version(clean_v, binary_path)
                 return True
 
-        cancelled = False
+        cancel_event = threading.Event()
+        self._binary_install_cancel = cancel_event
         worker_done = False
 
         class _DownloadProgressDialog(QDialog):
@@ -505,8 +508,7 @@ class BinaryUIMixin:
         )
 
         def request_cancel() -> None:
-            nonlocal cancelled
-            cancelled = True
+            cancel_event.set()
             status_label.setText("Cancelling…")
             cancel_button.setEnabled(False)
 
@@ -519,7 +521,7 @@ class BinaryUIMixin:
 
         result_box = {"success": False, "message": ""}
 
-        worker = InstallWorker(self.binary_manager, clean_v, lambda: cancelled)
+        worker = InstallWorker(self.binary_manager, clean_v, cancel_event.is_set)
         worker.progress.connect(progress_bar.setValue)
 
         def on_finished(ok, msg):
@@ -530,10 +532,16 @@ class BinaryUIMixin:
             progress_dialog.accept()
 
         worker.finished.connect(on_finished)
-        worker.start()
-        progress_dialog.exec()
-        worker.wait()
+        try:
+            worker.start()
+            progress_dialog.exec()
+            worker.wait()
+        finally:
+            if getattr(self, "_binary_install_cancel", None) is cancel_event:
+                self._binary_install_cancel = None
+            progress_dialog.deleteLater()
 
+        cancelled = cancel_event.is_set()
         success = result_box["success"]
         message = result_box["message"]
 

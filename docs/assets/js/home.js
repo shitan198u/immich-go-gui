@@ -8,7 +8,7 @@
     var p = (platform + " " + ua).toLowerCase();
     if (p.indexOf("win") !== -1) return { id: "windows", label: "Windows", asset: "Windows.*Setup\\.exe$" };
     if (p.indexOf("mac") !== -1) return { id: "macos", label: "macOS", asset: "macOS.*\\.dmg$" };
-    if (p.indexOf("linux") !== -1) return { id: "linux", label: "Linux", asset: "\\.AppImage$" };
+    if (p.indexOf("android") === -1 && p.indexOf("linux") !== -1) return { id: "linux", label: "Linux", asset: "\\.AppImage$" };
     return null;
   }
 
@@ -84,9 +84,24 @@
       btn.addEventListener("click", function () { applyTheme(btn.dataset.iggShotTheme); });
     });
 
-    // Follow initial site color scheme toggle when user switches page theme
-    var siteScheme = document.body && document.body.getAttribute("data-md-color-scheme");
-    if (siteScheme === "default") applyTheme("light");
+    function syncFromSiteScheme() {
+      var siteScheme = document.body && document.body.getAttribute("data-md-color-scheme");
+      applyTheme(siteScheme === "default" ? "light" : "dark");
+    }
+
+    // Follow initial site color scheme and subsequent palette toggles
+    syncFromSiteScheme();
+    if (document.body && typeof MutationObserver !== "undefined") {
+      var mo = new MutationObserver(function (mutations) {
+        for (var i = 0; i < mutations.length; i++) {
+          if (mutations[i].attributeName === "data-md-color-scheme") {
+            syncFromSiteScheme();
+            break;
+          }
+        }
+      });
+      mo.observe(document.body, { attributes: true, attributeFilter: ["data-md-color-scheme"] });
+    }
   }
 
   function initStageVideo() {
@@ -134,7 +149,7 @@
         adminEnv: "IMMICH_GO_UPLOAD_ADMIN_API_KEY=********"
       },
       "upload-gp": {
-        cmd: "immich-go upload from-google-photos \\\n  --sync-albums --include-archived=false",
+        cmd: "immich-go upload from-google-photos \\\n  --include-archived=false",
         arg: "~/Downloads/takeout-*.zip",
         serverless: false,
         env: [
@@ -208,11 +223,31 @@
       btn.addEventListener("click", function () {
         var text = btn.dataset.iggCopy || "";
         var orig = btn.textContent;
+        function showFeedback(msg) {
+          btn.textContent = msg;
+          setTimeout(function () { btn.textContent = orig; }, 1600);
+        }
         if (navigator.clipboard && navigator.clipboard.writeText) {
           navigator.clipboard.writeText(text).then(function () {
-            btn.textContent = "Copied";
-            setTimeout(function () { btn.textContent = orig; }, 1600);
-          }).catch(function () {});
+            showFeedback("Copied");
+          }).catch(function () {
+            showFeedback("Copy failed");
+          });
+          return;
+        }
+        try {
+          var ta = document.createElement("textarea");
+          ta.value = text;
+          ta.setAttribute("readonly", "");
+          ta.style.position = "fixed";
+          ta.style.opacity = "0";
+          document.body.appendChild(ta);
+          ta.select();
+          var ok = document.execCommand && document.execCommand("copy");
+          document.body.removeChild(ta);
+          showFeedback(ok ? "Copied" : "Copy failed");
+        } catch (e) {
+          showFeedback("Copy failed");
         }
       });
     });

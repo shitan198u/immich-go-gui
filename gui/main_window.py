@@ -427,11 +427,12 @@ class ImmichGoGUI(
             self._discard_config_on_deferred_close = False
             self._discarded_config_snapshot = None
             if self._cancel_active_manual_run() is False:
-                # A forced close (tray Quit) defers until the run finishes;
-                # the later quit intent supersedes any earlier restart, so
-                # the pending restart must not survive the deferral.
-                self._pending_restart_command = None
+                # A tray Quit supersedes any earlier restart, whereas a
+                # deferred restart re-entering closeEvent must keep its command.
+                if getattr(self, "_quit_on_deferred_close", False):
+                    self._pending_restart_command = None
                 self._pending_close_after_cancel = True
+                self._force_close = False
                 event.ignore()
                 return
             self._quit_on_deferred_close = False
@@ -442,6 +443,18 @@ class ImmichGoGUI(
             cancel_event = getattr(self, "_appimage_update_cancel", None)
             if cancel_event is not None:
                 cancel_event.set()
+            progress = getattr(self, "_appimage_update_progress", None)
+            if progress is not None:
+                progress.close()
+                progress.deleteLater()
+                self._appimage_update_progress = None
+            bin_cancel = getattr(self, "_binary_install_cancel", None)
+            if bin_cancel is not None:
+                bin_cancel.set()
+            if getattr(self, "_appimage_update_active", False):
+                from PySide6.QtCore import QThreadPool
+
+                QThreadPool.globalInstance().waitForDone(3000)
             self._shutdown_monitor_safely()
             if hasattr(self, "log"):
                 self.log.info("GUI closed")
@@ -577,6 +590,18 @@ class ImmichGoGUI(
         cancel_event = getattr(self, "_appimage_update_cancel", None)
         if cancel_event is not None:
             cancel_event.set()
+        progress = getattr(self, "_appimage_update_progress", None)
+        if progress is not None:
+            progress.close()
+            progress.deleteLater()
+            self._appimage_update_progress = None
+        bin_cancel = getattr(self, "_binary_install_cancel", None)
+        if bin_cancel is not None:
+            bin_cancel.set()
+        if getattr(self, "_appimage_update_active", False):
+            from PySide6.QtCore import QThreadPool
+
+            QThreadPool.globalInstance().waitForDone(3000)
         self._shutdown_monitor_safely()
         if hasattr(self, "log"):
             self.log.info("GUI closed")

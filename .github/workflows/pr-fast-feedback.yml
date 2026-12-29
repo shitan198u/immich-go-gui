@@ -323,7 +323,10 @@ jobs:
         uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
 
       - name: Audit Python Dependencies
-        run: uv run --with pip-audit pip-audit --desc
+        # Temporary ignore: pillow 13.0.0 CVE-2026-137940 (ImageMath TIFF SIGFPE)
+        # is dev-only (mkdocs-material[imaging], scripts/generate_build_icons.py)
+        # with no PyPI fix until Pillow 13.1.0. Remove once 13.1.0 is locked.
+        run: uv run --with pip-audit pip-audit --desc --ignore-vuln CVE-2026-137940
 
       - name: Dependency Review
         if: github.event_name == 'pull_request'

@@ -145,7 +145,11 @@ class TrayManager:
             elif style == "monochrome-dark":
                 theme = "dark"
             else:
-                theme = active_theme or detect_system_theme()
+                theme = (
+                    active_theme
+                    if active_theme in ("light", "dark")
+                    else detect_system_theme()
+                )
             key = (style, theme)
             if getattr(self, "_applied_tray_icon_key", None) == key:
                 self._refresh_tray_availability()
@@ -231,7 +235,11 @@ class TrayManager:
         # Force close flag to skip confirmation
         self._window._force_close = True
         self._window._quit_on_deferred_close = True
-        if self._window.close():
+        try:
+            closed = self._window.close()
+        finally:
+            self._window._force_close = False
+        if closed:
             self._window._quit_on_deferred_close = False
             app = QApplication.instance()
             if app is not None:

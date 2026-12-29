@@ -179,6 +179,22 @@ class ProfilesUIMixin:
                 rename_profile(active, clean_n)
                 if hasattr(self, "app_config") and self.app_config is not None:
                     self.app_config.profile_name = clean_n
+                if getattr(self, "_monitor_state_owner", None) == active:
+                    state_lock = getattr(self, "_state_lock", None)
+                    if state_lock is not None:
+                        with state_lock:
+                            if getattr(self, "_monitor_state_owner", None) == active:
+                                self._monitor_state_owner = clean_n
+                    else:
+                        self._monitor_state_owner = clean_n
+                if hasattr(self, "_invalidate_pending_confirmation"):
+                    self._invalidate_pending_confirmation()
+                if hasattr(self, "lbl_secrets_path_hint"):
+                    from core.config_manager import default_secrets_path
+
+                    self.lbl_secrets_path_hint.setText(
+                        f"Local secrets path: {default_secrets_path(clean_n)}"
+                    )
                 self.update_profiles_menu()
                 self.update_window_title()
                 if hasattr(self, "runs_page") and hasattr(

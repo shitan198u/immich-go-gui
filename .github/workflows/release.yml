@@ -18,11 +18,6 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: false
 
-env:
-  CREATE_DMG_VERSION: '8.1.0'
-  APPIMAGETOOL_VERSION: '1.9.1'
-  NFPM_VERSION: '2.47.0'
-
 jobs:
   test:
     runs-on: ubuntu-22.04
@@ -119,8 +114,31 @@ jobs:
           echo "release_tag=$RELEASE_TAG" >> "$GITHUB_OUTPUT"
           echo "is_prerelease=$IS_PRERELEASE" >> "$GITHUB_OUTPUT"
 
-          if gh release view "$RELEASE_TAG" --json isDraft >/dev/null 2>&1; then
-            IS_DRAFT=$(gh release view "$RELEASE_TAG" --json isDraft -q '.isDraft')
+          IS_DRAFT=""
+          DRAFT_EXISTS="false"
+          for lookup in $(seq 1 5); do
+            if VIEW_OUT="$(gh release view "$RELEASE_TAG" --json isDraft -q '.isDraft' 2>&1)"; then
+              IS_DRAFT="$VIEW_OUT"
+              DRAFT_EXISTS="true"
+              break
+            fi
+            if grep -qiE 'release not found|HTTP 404' <<<"$VIEW_OUT"; then
+              if [[ "$REF" == refs/tags/* && "$IS_PRERELEASE" == "false" && "$lookup" -lt 5 ]]; then
+                echo "Draft release $RELEASE_TAG not visible yet (attempt $lookup/5); waiting for Release Please..."
+                sleep 3
+                continue
+              fi
+              break
+            fi
+            echo "WARNING: transient gh release view error (attempt $lookup/5): $VIEW_OUT" >&2
+            if [[ "$lookup" -eq 5 ]]; then
+              echo "ERROR: failed to query release '$RELEASE_TAG' reliably; aborting instead of overwriting." >&2
+              exit 1
+            fi
+            sleep 3
+          done
+
+          if [[ "$DRAFT_EXISTS" == "true" ]]; then
             if [[ "$IS_DRAFT" != "true" ]]; then
               echo "ERROR: Release '$RELEASE_TAG' is already published (isDraft=$IS_DRAFT); refusing to modify a published release." >&2
               exit 1
@@ -181,9 +199,6 @@ jobs:
           os-name: ${{ matrix.name }}
           version: ${{ needs.prepare-release.outputs.version }}
           release-tag: ${{ needs.prepare-release.outputs.release_tag }}
-          create-dmg-version: ${{ env.CREATE_DMG_VERSION }}
-          appimagetool-version: ${{ env.APPIMAGETOOL_VERSION }}
-          nfpm-version: ${{ env.NFPM_VERSION }}
           screenshot-dir: ${{ runner.temp }}/smoke-screenshots
 
       - name: Upload GUI smoke screenshots

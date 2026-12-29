@@ -30,6 +30,7 @@ import logging
 import os
 import secrets
 import shutil
+import signal
 import stat
 import subprocess
 import tempfile
@@ -38,6 +39,7 @@ import time
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
 
 from core.app_update import (
     GITHUB_REPO,
@@ -58,6 +60,42 @@ from core.appimage_detect import (
 from core.binary_manager import _terminate_process, scrub_sensitive_env
 
 _log = logging.getLogger(__name__)
+
+
+def _stop_delta_process(proc: subprocess.Popen[Any], *, force: bool = False) -> None:
+    """Stop the delta update tool and any child processes it spawned."""
+    pid = getattr(proc, "pid", None)
+    if os.name == "posix" and isinstance(pid, int) and pid > 0:
+        sig = signal.SIGKILL if force else signal.SIGTERM
+        try:
+            os.killpg(pid, sig)
+        except ProcessLookupError:
+            proc.wait()
+            return
+        except OSError:
+            pass
+        if force:
+            try:
+                proc.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+                proc.wait()
+            return
+        try:
+            proc.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            try:
+                os.killpg(pid, signal.SIGKILL)
+            except OSError:
+                proc.kill()
+            proc.wait()
+        return
+    if force:
+        proc.kill()
+        proc.wait()
+    else:
+        _terminate_process(proc)
+
 
 # Pinned upstream appimageupdatetool release (AppImage/AppImageUpdate).
 APPIMAGEUPDATE_VERSION = "2.0.0-alpha-1-20251018"
@@ -194,9 +232,11 @@ def _run_delta_update(
             # threads below must drain both pipes without blocking.
             proc = subprocess.Popen(
                 args,
+                cwd=staging,
                 env=restore_appimage_ld_library_path(scrub_sensitive_env()),
                 stdout=subprocess.PIPE,
                 stderr=subprocess.PIPE,
+                start_new_session=(os.name == "posix"),
             )
         except OSError as exc:
             _log.warning("appimageupdatetool staging/run failed: %s", exc)
@@ -233,12 +273,11 @@ def _run_delta_update(
             if rc is not None:
                 break
             if cancel_check and cancel_check():
-                _terminate_process(proc)
+                _stop_delta_process(proc, force=False)
                 _log.warning("appimageupdatetool cancelled by user")
                 return None, None
             if time.monotonic() >= deadline:
-                proc.kill()
-                proc.wait()
+                _stop_delta_process(proc, force=True)
                 _log.warning("appimageupdatetool timed out")
                 return None, None
             time.sleep(_DELTA_POLL_INTERVAL)
@@ -398,6 +437,7 @@ def _full_download_update(
         )
     result: AppImageUpdateResult | None = None
     ready_to_replace = False
+    replaced = False
     try:
         with os.fdopen(fd, "wb") as wf:
             fd = -1  # ownership moved to the file object
@@ -431,6 +471,7 @@ def _full_download_update(
             # The staging fd is closed now (with-block exited), so the
             # rename is legal on Windows too.
             os.replace(tmp, info_path)
+            replaced = True
             result = AppImageUpdateResult(
                 True,
                 f"AppImage updated to v{release.version}.",
@@ -445,7 +486,8 @@ def _full_download_update(
                 os.close(fd)
             except OSError:
                 pass
-        tmp.unlink(missing_ok=True)
+        if not replaced:
+            tmp.unlink(missing_ok=True)
     if result is None:
         return AppImageUpdateResult(False, "Update failed: could not stage download.")
     return result

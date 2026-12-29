@@ -453,7 +453,7 @@ def check_preflight_server_connection(
     if not res.ok:
         return res
 
-    if tab_key == "upload-immich" and tab_state:
+    if tab_key in ("upload-immich", "archive-immich") and tab_state:
         from_srv = tab_state.get("from-server", "")
         from_key = tab_state.get("from-api-key", "")
         from_ssl = bool(tab_state.get("from-skip-ssl", skip_ssl))

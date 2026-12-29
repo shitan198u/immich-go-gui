@@ -1207,3 +1207,115 @@ def test_create_profile_refuses_unindexed_leftover_dir(tmp_path, monkeypatch):
         create_profile("orphan")
     assert "orphan" not in [p.name for p in list_profiles()]
     assert secret_file.read_text(encoding="utf-8") == 'api_key = "stale"\n'
+
+
+def test_setup_logging_refuses_symlink_fail_closed(tmp_path, monkeypatch):
+    import logging
+    import os
+
+    from core import logging_config
+
+    if os.name != "posix":
+        pytest.skip("POSIX symlink guard test")
+
+    cfg_dir = tmp_path / "cfg"
+    monkeypatch.setenv("IMMICH_GO_GUI_CONFIG", str(cfg_dir / "config.toml"))
+    log_dir = cfg_dir / "logs"
+    log_dir.mkdir(parents=True, mode=0o700)
+    target = tmp_path / "outside.log"
+    (log_dir / "immich-go-gui.log").symlink_to(target)
+
+    logger = logging.getLogger("immich_go_gui")
+    orig_handlers = list(logger.handlers)
+    for h in orig_handlers:
+        logger.removeHandler(h)
+    try:
+        logging_config.setup_logging()
+        logger.info("must-not-follow-symlink")
+        assert not target.exists()
+        assert logger.handlers == []
+    finally:
+        for h in list(logger.handlers):
+            logger.removeHandler(h)
+            h.close()
+        for h in orig_handlers:
+            logger.addHandler(h)
+
+
+def test_iwconfig_essid_strips_trailing_whitespace_and_quote(monkeypatch):
+    import subprocess
+    from types import SimpleNamespace
+
+    from core.network_awareness import _get_ssid_linux
+
+    def _fake_run(cmd, **_kwargs):
+        if cmd[0] == "nmcli":
+            raise FileNotFoundError
+        return SimpleNamespace(
+            stdout='wlan0     IEEE 802.11  ESSID:"My Home WiFi"  \n',
+            returncode=0,
+        )
+
+    monkeypatch.setattr(subprocess, "run", _fake_run)
+    assert _get_ssid_linux() == "My Home WiFi"
+
+
+def test_collect_safety_warnings_handles_none_admin_api_key():
+    from core.command_builder import collect_safety_warnings
+
+    warnings = collect_safety_warnings(
+        "upload-folder",
+        {"admin_api_key": None},
+        advanced_state={},
+    )
+    assert isinstance(warnings, list)
+
+
+def test_elf_section_headers_caps_table_allocation():
+    import io
+    import struct
+
+    from core.appimage_detect import _elf_section_headers
+
+    # ELF64 header with SHN_UNDEF (e_shnum=0) and section header 0 sh_size=300000
+    ehdr = (
+        b"\x7fELF"
+        + bytes([2, 1, 1, 0])
+        + b"\x00" * 8
+        + struct.pack("<HHIQQQIHHHHHH", 2, 62, 1, 0, 0, 64, 0, 64, 0, 0, 64, 0, 0)
+    )
+    shdr0 = struct.pack("<IIQQQQIIQQ", 0, 0, 0, 0, 0, 300000, 0, 0, 0, 0)
+
+    class _LargeSeekBytesIO(io.BytesIO):
+        def __init__(self, data: bytes, fake_size: int) -> None:
+            super().__init__(data)
+            self._fake_size = fake_size
+
+        def seek(self, offset: int, whence: int = 0) -> int:
+            if whence == 2:
+                return self._fake_size + offset
+            return super().seek(offset, whence)
+
+    buf = _LargeSeekBytesIO(ehdr + shdr0, 64 + 300000 * 64 + 1024)
+    headers, idx = _elf_section_headers(buf)
+    assert headers == [] and idx == -1
+
+
+def test_rename_profile_checks_live_run_inside_lock(tmp_path, monkeypatch):
+    from core import profile_manager as pm
+
+    cfg_dir = tmp_path / "cfg"
+    monkeypatch.setenv("IMMICH_GO_GUI_CONFIG", str(cfg_dir / "config.toml"))
+    clear_profiles_cache()
+    create_profile("alpha")
+
+    lock_depths: list[int] = []
+
+    def _fake_live_run(_name: str) -> bool:
+        lock_depths.append(getattr(pm._profiles_file_lock_depth, "depth", 0))
+        return True
+
+    monkeypatch.setattr("core.run_history.profile_has_live_run", _fake_live_run)
+    with pytest.raises(RuntimeError, match="still active"):
+        rename_profile("alpha", "beta")
+    assert lock_depths == [1]

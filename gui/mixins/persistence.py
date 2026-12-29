@@ -579,6 +579,11 @@ class PersistenceMixin:
 
         if getattr(self, "_monitor_initialized", False):
             self._network_check_gen = getattr(self, "_network_check_gen", 0) + 1
+            self._network_pause_reason = None
+            self._auto_pause_reason = None
+            self._pending_retry = False
+            if hasattr(self, "_retry_timer"):
+                self._retry_timer.stop()
             watcher = getattr(self, "_watcher", None)
             if watcher is not None:
                 watcher.stop()
@@ -620,6 +625,8 @@ class PersistenceMixin:
                     self._monitor_state_owner = profile
                     self._monitor_state_gen = getattr(self, "_monitor_state_gen", 0) + 1
             self._configure_monitor_activation()
+            if hasattr(self, "_sync_auto_pause_state"):
+                self._sync_auto_pause_state()
             from core.monitor_config import MonitorConfig
 
             self._applied_monitor_config = MonitorConfig.from_dict(config.to_dict())
@@ -757,10 +764,12 @@ class PersistenceMixin:
                 )
             else:
                 mon_rows = adv_container.get("monitor", {})
-                for key, state in saved_adv.items():
-                    row = mon_rows.get(key)
-                    if row is not None:
-                        row.set_state(state)
+                saved_adv_dict = saved_adv if isinstance(saved_adv, dict) else {}
+                for key, row in mon_rows.items():
+                    if key in saved_adv_dict:
+                        row.set_state(saved_adv_dict[key])
+                    else:
+                        row.set_state({"enabled": False, "value": row.def_.default})
                 if hasattr(self, "_refilter_advanced_flags"):
                     self._refilter_advanced_flags("monitor")
                 if hasattr(self, "btn_run") and hasattr(self, "update_status"):

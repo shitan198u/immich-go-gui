@@ -14,7 +14,7 @@ Immich-Go-GUI-{VERSION}-{OS}-{ARCH}.{ext}
 |----------|-------|
 | Windows | `…-Windows-x86_64-Setup.exe`, `…-Windows-x86_64-Portable.zip` |
 | macOS | `…-macOS-arm64.dmg` (Apple Silicon) |
-| Linux | `…-x86_64.AppImage`, `…-Linux-x86_64.flatpak`, `…-Linux-x86_64.deb`, `…-Linux-x86_64.rpm`, `…-Linux-x86_64-Portable.tar.gz` |
+| Linux | `…-x86_64.AppImage`, `…-x86_64.AppImage.zsync`, `…-Linux-x86_64.flatpak`, `…-Linux-x86_64.deb`, `…-Linux-x86_64.rpm`, `…-Linux-x86_64-Portable.tar.gz` |
 
 Download only from the official [Releases page](https://github.com/shitan198u/immich-go-gui/releases/latest).
 
@@ -96,9 +96,9 @@ If your system mounts AppImages via FUSE and launch fails, install FUSE support 
 
 #### In-place updates
 
-AppImages built with the update-info change (see below) embed update information (`gh-releases-zsync|…`), so **Check for Updates** (Settings → Config → Binary & Updates, or File → Check for Application Updates…) offers **Download & Update**. The updater downloads only the changed blocks from the latest release's `.zsync` file via `appimageupdatetool`, verifies the staged file against the release's checksum manifest, replaces the AppImage in place, and offers to restart. If the delta update is unavailable (older AppImage, offline tool download, or checksum problem), it falls back to a full download verified against the release's `*-linux-SHA256SUMS.txt` manifest; any checksum mismatch aborts and leaves the running install untouched.
+AppImages built from `v1.8.0` onward embed update information (`gh-releases-zsync|…`), so **Check for Updates** (Settings → Config → Binary & Updates, or File → Check for Application Updates…) offers **Download & Update**. The updater downloads only the changed blocks from the latest release's `.zsync` file via `appimageupdatetool`, verifies the staged file against the release's checksum manifest, replaces the AppImage in place, and offers to restart. If the delta update is unavailable (older AppImage, offline tool download, or checksum problem), it falls back to a full download verified against the release's `*-linux-SHA256SUMS.txt` manifest; any checksum mismatch aborts and leaves the running install untouched.
 
-Requirements: the AppImage must be launched normally (not via `--appimage-extract-and-run` or `--appimage-extract`, which run from a mount/extracted tree with no host file to replace) and its folder must be writable. Otherwise the dialog falls back to **Open Download Page** for a manual download. The first release with update info is the one after this feature ships; earlier AppImages update via the full-download fallback.
+Requirements: the AppImage must be launched normally (not via `--appimage-extract-and-run` or `--appimage-extract`, which run from a mount/extracted tree with no host file to replace) and its folder must be writable. Otherwise the dialog falls back to **Open Download Page** for a manual download. `v1.8.0` is the first release with embedded update info and a `.zsync` asset; earlier AppImages update via the full-download fallback.
 
 ### DEB / RPM
 

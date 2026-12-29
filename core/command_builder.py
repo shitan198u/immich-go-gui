@@ -455,8 +455,8 @@ def collect_safety_warnings(
 ) -> list[str]:
     """Return safety warnings (e.g. forced pause-jobs disable) without building a full plan."""
     warnings = []
-    if (tab_key in UPLOAD_TABS or tab_key == "stack") and not config_state.get(
-        "admin_api_key", ""
+    if (tab_key in UPLOAD_TABS or tab_key == "stack") and not str(
+        config_state.get("admin_api_key") or ""
     ).strip():
         user_opted_out = False
         if isinstance(advanced_state, dict):

@@ -135,6 +135,26 @@ def main() -> int:
             r'<span class="igg-footer__chip" data-igg-version-chip>v[^<]+<!-- x-release-please-version --></span>',
             '<span class="igg-footer__chip" data-igg-version-chip>v{version}<!-- x-release-please-version --></span>',
         ),
+        (
+            ROOT_DIR / "packaging" / "linux" / "immich-go-gui.appdata.xml",
+            r'<release version="[^"]+"(\s+date="[^"]+"> <!-- x-release-please-version -->)',
+            r'<release version="{version}"\g<1>',
+        ),
+        (
+            ROOT_DIR / "packaging" / "linux" / "immich-go-gui.appdata.xml",
+            r"releases/tag/v[^<]+</url> <!-- x-release-please-version -->",
+            "releases/tag/v{version}</url> <!-- x-release-please-version -->",
+        ),
+        (
+            ROOT_DIR / "packaging" / "linux" / "immich-go-gui.metainfo.xml",
+            r'<release version="[^"]+"(\s+date="[^"]+"> <!-- x-release-please-version -->)',
+            r'<release version="{version}"\g<1>',
+        ),
+        (
+            ROOT_DIR / "packaging" / "linux" / "immich-go-gui.metainfo.xml",
+            r"releases/tag/v[^<]+</url> <!-- x-release-please-version -->",
+            "releases/tag/v{version}</url> <!-- x-release-please-version -->",
+        ),
     ]
 
     all_ok = True
