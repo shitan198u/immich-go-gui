@@ -145,10 +145,13 @@ def build_config_tab(host) -> QWidget:
     initial_profile = (
         host._session_profile_name() if hasattr(host, "_session_profile_name") else None
     )
-    host.lbl_secrets_path_hint = QLabel(
-        f"Local secrets path: {default_secrets_path(initial_profile)}"
+    initial_secrets_path = str(default_secrets_path(initial_profile))
+    host.lbl_secrets_path_hint = ElidingLabel(
+        f"Local secrets path: {initial_secrets_path}",
+        Qt.TextElideMode.ElideMiddle,
     )
     host.lbl_secrets_path_hint.setObjectName("Hint")
+    host.lbl_secrets_path_hint.setToolTip(initial_secrets_path)
     sec_form.add_row("", host.lbl_secrets_path_hint)
 
     card_sec.layout.addLayout(sec_form)

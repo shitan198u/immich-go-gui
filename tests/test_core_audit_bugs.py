@@ -1344,6 +1344,8 @@ def test_create_profile_rollback_preserves_preexisting_dst_secrets(
     create_profile("src")
 
     store: dict[tuple[str, str], str] = {
+        ("src", "api_key"): "src-api",
+        ("src", "admin_api_key"): "src-admin",
         ("dst", "api_key"): "existing-dst-api",
         ("dst", "admin_api_key"): "existing-dst-admin",
     }
@@ -1423,3 +1425,205 @@ def test_rename_profile_interrupt_during_cleanup_keeps_committed_secret(
     names = [p.name for p in list_profiles()]
     assert "beta" in names
     assert store.get(("beta", "api_key")) == "secret-alpha"
+
+
+def test_rename_profile_reconciles_committed_index_on_interrupt(tmp_path, monkeypatch):
+    from core import profile_manager as pm
+    from core.config_manager import SecretStore
+    from core.profile_manager import list_profiles
+
+    cfg_dir = tmp_path / "cfg"
+    monkeypatch.setenv("IMMICH_GO_GUI_CONFIG", str(cfg_dir / "config.toml"))
+    monkeypatch.delenv("IMMICH_GO_GUI_NO_KEYRING", raising=False)
+    clear_profiles_cache()
+    create_profile("alpha")
+
+    store: dict[tuple[str, str], str] = {("alpha", "api_key"): "secret-alpha"}
+    monkeypatch.setattr(
+        SecretStore,
+        "_get_secret_strict",
+        staticmethod(lambda p, k: store.get((p, k), "")),
+    )
+    monkeypatch.setattr(
+        SecretStore,
+        "get_secret",
+        staticmethod(lambda p, k: store.get((p, k), "")),
+    )
+    monkeypatch.setattr(
+        SecretStore,
+        "set_secret",
+        staticmethod(lambda p, k, v: (store.__setitem__((p, k), v), True)[1]),
+    )
+    monkeypatch.setattr(
+        SecretStore,
+        "clear_secret",
+        staticmethod(lambda p, k: (store.pop((p, k), None), True)[1]),
+    )
+
+    real_save = pm._save_profiles_index
+    calls = {"n": 0}
+
+    def _interrupt_after_commit(idx: dict) -> None:
+        real_save(idx)
+        calls["n"] += 1
+        if calls["n"] == 1:
+            raise KeyboardInterrupt("interrupted right after atomic replace")
+
+    monkeypatch.setattr(pm, "_save_profiles_index", _interrupt_after_commit)
+
+    with pytest.raises(KeyboardInterrupt):
+        rename_profile("alpha", "beta")
+
+    names = [p.name for p in list_profiles()]
+    assert "alpha" in names
+    assert "beta" not in names
+    assert profile_dir("alpha").exists()
+    assert not profile_dir("beta").exists()
+    assert store.get(("alpha", "api_key")) == "secret-alpha"
+
+
+def test_rename_profile_restores_rebased_history_on_interrupt(tmp_path, monkeypatch):
+    from core import run_history as rh
+    from core.models import RunRecord, RunStatus
+
+    cfg_dir = tmp_path / "cfg"
+    monkeypatch.setenv("IMMICH_GO_GUI_CONFIG", str(cfg_dir / "config.toml"))
+    monkeypatch.setenv("IMMICH_GO_GUI_NO_KEYRING", "1")
+    clear_profiles_cache()
+    create_profile("alpha")
+    profile_config_path("alpha").write_text(
+        '[secrets]\nprovider = "config"\n', encoding="utf-8"
+    )
+    profile_secrets_path("alpha").write_text(
+        'api_key = "k"\nadmin_api_key = "ak"\n', encoding="utf-8"
+    )
+
+    runs_dir = rh.profile_runs_dir("alpha")
+    runs_dir.mkdir(parents=True, exist_ok=True)
+    log_file = runs_dir / "r1.log"
+    log_file.write_text("hello transcript", encoding="utf-8")
+    rec = RunRecord(
+        run_id="r1",
+        profile_name="alpha",
+        tab_key="upload-folder",
+        dry_run=True,
+        display_command="immich-go upload from-folder --dry-run /p",
+        status=RunStatus.SUCCEEDED,
+        exit_code=0,
+        started_at="2026-01-01T00:00:00+00:00",
+        finished_at="2026-01-01T00:00:01+00:00",
+        log_path=str(log_file),
+    )
+    rh.upsert_run_record(rec)
+
+    real_rebase = rh.rebase_run_history_profile
+    calls = {"n": 0}
+
+    def _interrupt_after_rebase(old_n: str, new_n: str) -> None:
+        real_rebase(old_n, new_n)
+        calls["n"] += 1
+        if calls["n"] == 1:
+            raise KeyboardInterrupt("interrupted after history rebase")
+
+    monkeypatch.setattr(rh, "rebase_run_history_profile", _interrupt_after_rebase)
+
+    with pytest.raises(KeyboardInterrupt):
+        rename_profile("alpha", "beta")
+
+    restored = rh.load_run_history("alpha")
+    assert len(restored) == 1
+    assert restored[0].profile_name == "alpha"
+    assert restored[0].log_path == str(log_file)
+    assert rh.read_run_log(restored[0]) == "hello transcript"
+
+
+def test_file_backed_profile_copy_and_rename_without_admin_key_no_keyring(
+    tmp_path, monkeypatch
+):
+    cfg_dir = tmp_path / "cfg"
+    monkeypatch.setenv("IMMICH_GO_GUI_CONFIG", str(cfg_dir / "config.toml"))
+    monkeypatch.setenv("IMMICH_GO_GUI_NO_KEYRING", "1")
+    monkeypatch.delenv("IMMICH_GO_GUI_API_KEY", raising=False)
+    monkeypatch.delenv("IMMICH_GO_GUI_ADMIN_API_KEY", raising=False)
+    clear_profiles_cache()
+
+    create_profile("p1")
+    profile_config_path("p1").write_text(
+        '[secrets]\nprovider = "config"\n', encoding="utf-8"
+    )
+    profile_secrets_path("p1").write_text('api_key = "only-api"\n', encoding="utf-8")
+
+    monkeypatch.setattr(
+        SecretStore,
+        "copy_secrets",
+        staticmethod(lambda _s, _d: (_ for _ in ()).throw(AssertionError("called"))),
+    )
+
+    create_profile("p1_dup", copy_from="p1")
+    assert profile_secrets_path("p1_dup").read_text(encoding="utf-8") == (
+        'api_key = "only-api"\n'
+    )
+    rename_profile("p1_dup", "p1_renamed")
+    assert profile_dir("p1_renamed").exists()
+    assert not profile_dir("p1_dup").exists()
+
+
+def test_archive_immich_preflight_respects_from_skip_ssl_override(monkeypatch):
+    from core.network import ConnectionTestResult, check_preflight_server_connection
+
+    calls: list[tuple[str, bool]] = []
+
+    def _fake_test(url, api_key, *, skip_ssl=False, timeout=3.0, allow_local=True):
+        calls.append((url, skip_ssl))
+        return ConnectionTestResult(ok=True, message="ok")
+
+    monkeypatch.setattr("core.network.test_immich_connection", _fake_test)
+
+    cfg = {"server": "https://src.example", "api_key": "sk", "skip-ssl": True}
+    check_preflight_server_connection(
+        "archive-immich",
+        cfg,
+        {"write-to": "/out"},
+        advanced_state={"from-skip-ssl": {"enabled": True, "value": False}},
+    )
+    assert calls == [("https://src.example", False)]
+
+    calls.clear()
+    check_preflight_server_connection(
+        "archive-immich",
+        {**cfg, "skip-ssl": False},
+        {"write-to": "/out"},
+        advanced_state={"from-skip-ssl": {"enabled": True, "value": True}},
+    )
+    assert calls == [("https://src.example", True)]
+
+
+def test_immich_to_immich_advanced_from_skip_ssl_false_no_conflict_or_warning():
+    from core.command_builder import build_plan_from_state
+
+    cfg = {"server": "https://dest.example", "api_key": "dk", "skip-ssl": True}
+    for tab_key, tab_state in [
+        ("archive-immich", {"write-to": "/out"}),
+        (
+            "upload-immich",
+            {"from-server": "https://src.example", "from-api-key": "sk"},
+        ),
+    ]:
+        plan = build_plan_from_state(
+            tab_key=tab_key,
+            config_state=cfg,
+            tab_state=tab_state,
+            advanced_state={"from-skip-ssl": {"enabled": True, "value": False}},
+        )
+        assert "--from-skip-verify-ssl" not in plan.argv
+        assert "--from-skip-verify-ssl=false" in plan.argv
+        assert not any("Source SSL verification" in w for w in plan.warnings)
+
+        plan_true = build_plan_from_state(
+            tab_key=tab_key,
+            config_state=cfg,
+            tab_state=tab_state,
+            advanced_state={"from-skip-ssl": {"enabled": True, "value": True}},
+        )
+        assert plan_true.argv.count("--from-skip-verify-ssl") == 1
+        assert sum("Source SSL verification" in w for w in plan_true.warnings) == 1

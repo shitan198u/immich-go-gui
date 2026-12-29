@@ -241,7 +241,9 @@ class BinaryUIMixin:
         )
         caption = "Download Immich-Go" if status.state == "err" else "Check for Updates"
         self._binary_restore_caption = caption
-        if hasattr(self, "btn_check_updates"):
+        if hasattr(self, "btn_check_updates") and not getattr(
+            self, "_binary_update_check_in_flight", False
+        ):
             self.btn_check_updates.setText(caption)
 
     def _set_binary_status(self, state: str, card_text: str, version_text: str):
@@ -269,6 +271,7 @@ class BinaryUIMixin:
         return self._binary_version_signals
 
     def check_for_updates(self):
+        self._binary_update_check_in_flight = True
         version_gen: int | None = None
         version_signals: _BinaryVersionSignals | None = None
         if type(self).check_binary_version is not BinaryUIMixin.check_binary_version:
@@ -327,6 +330,7 @@ class BinaryUIMixin:
             )
             return
         self._binary_rechecking_notes = False
+        self._binary_update_check_in_flight = False
 
         btn = getattr(self, "btn_check_updates", None)
         if btn is not None:

@@ -542,12 +542,27 @@ def build_plan_from_state(
     )
 
     # ── 1. Structural flags ──────────────────────────────────
-    if tab_key in ("archive-immich", "upload-immich") and config_state.get("skip-ssl"):
-        emitter.add_flag("from-skip-verify-ssl", source="always")
-        plan.warnings.append(
-            "Source SSL verification is disabled. "
-            "Use only on trusted networks or self-hosted test servers."
+    if tab_key in ("archive-immich", "upload-immich"):
+        adv_from_ssl = (
+            advanced_state.get("from-skip-ssl")
+            if isinstance(advanced_state, dict)
+            else None
         )
+        adv_from_ssl_enabled = isinstance(adv_from_ssl, dict) and bool(
+            adv_from_ssl.get("enabled")
+        )
+        if adv_from_ssl_enabled and isinstance(adv_from_ssl, dict):
+            if bool(adv_from_ssl.get("value", False)):
+                plan.warnings.append(
+                    "Source SSL verification is disabled. "
+                    "Use only on trusted networks or self-hosted test servers."
+                )
+        elif config_state.get("skip-ssl"):
+            emitter.add_flag("from-skip-verify-ssl", source="always")
+            plan.warnings.append(
+                "Source SSL verification is disabled. "
+                "Use only on trusted networks or self-hosted test servers."
+            )
 
     if tab_key not in SERVERLESS_TABS and tab_key != "archive-immich":
         if server:

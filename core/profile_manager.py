@@ -747,7 +747,12 @@ def create_profile(name: str, copy_from: str | None = None) -> ProfileInfo:
                     # Evaluate against the copied destination snapshot rather than
                     # rereading the live source files to avoid a TOCTOU race.
                     missing_keys = _missing_non_keyring_secret_keys(dst_cfg, dst_sec)
-                    if not missing_keys:
+                    dst_provider = _read_secrets_provider(dst_cfg)
+                    if not missing_keys or (
+                        _keyring_disabled()
+                        and dst_provider in ("config", "file")
+                        and "api_key" not in missing_keys
+                    ):
                         copied_ok = True
                     elif _keyring_disabled():
                         raise RuntimeError(
@@ -832,7 +837,8 @@ def rename_profile(old_name: str, new_name: str) -> None:
     renamed_dir = False
     used_two_step_rename = False
     secrets_copied = False
-    index_updated = False
+    index_write_attempted = False
+    history_rebase_attempted = False
     keyring_aliases = False
 
     def _two_step_rename(src: Path, dst: Path) -> None:
@@ -897,11 +903,16 @@ def rename_profile(old_name: str, new_name: str) -> None:
             )
 
         try:
-            missing_keys = _missing_non_keyring_secret_keys(
-                profile_config_path(clean_old, allow_reserved=allow_reserved),
-                profile_secrets_path(clean_old, allow_reserved=allow_reserved),
+            old_cfg = profile_config_path(clean_old, allow_reserved=allow_reserved)
+            old_sec = profile_secrets_path(clean_old, allow_reserved=allow_reserved)
+            missing_keys = _missing_non_keyring_secret_keys(old_cfg, old_sec)
+            old_provider = _read_secrets_provider(old_cfg)
+            skip_keyring_copy = (
+                _keyring_disabled()
+                and old_provider in ("config", "file")
+                and "api_key" not in missing_keys
             )
-            if missing_keys:
+            if missing_keys and not skip_keyring_copy:
                 if _keyring_disabled():
                     raise RuntimeError(
                         "Cannot rename profile while keyring is disabled because "
@@ -938,35 +949,53 @@ def rename_profile(old_name: str, new_name: str) -> None:
                     item["name"] = clean_new
 
             idx_data["profiles"] = p_list
+            index_write_attempted = True
             _save_profiles_index(idx_data)
-            index_updated = True
 
             from .run_history import rebase_run_history_profile
 
+            history_rebase_attempted = True
             rebase_run_history_profile(clean_old, clean_new)
         except BaseException:
-            if index_updated:
+            index_still_points_to_new = False
+            if index_write_attempted:
                 try:
-                    idx_data = _load_profiles_index(force_reload=True)
-                    for item in idx_data.get("profiles", []):
-                        if isinstance(item, dict) and item.get("name") == clean_new:
-                            item["name"] = clean_old
-                    if idx_data.get("active_profile") == clean_new:
-                        idx_data["active_profile"] = clean_old
-                    _save_profiles_index(idx_data)
-                except Exception:
-                    pass
-            if renamed_dir and new_p_dir.exists():
-                try:
-                    if used_two_step_rename and _same_path(new_p_dir, old_p_dir):
-                        _two_step_rename(new_p_dir, old_p_dir)
-                    elif not old_p_dir.exists():
-                        new_p_dir.rename(old_p_dir)
-                except OSError:
-                    pass
-            if secrets_copied and not keyring_aliases:
-                SecretStore.clear_secret(clean_new, "api_key")
-                SecretStore.clear_secret(clean_new, "admin_api_key")
+                    persisted = _load_profiles_index(force_reload=True)
+                    needs_revert = persisted.get("active_profile") == clean_new or any(
+                        isinstance(item, dict) and item.get("name") == clean_new
+                        for item in persisted.get("profiles", [])
+                    )
+                    if needs_revert:
+                        for item in persisted.get("profiles", []):
+                            if isinstance(item, dict) and item.get("name") == clean_new:
+                                item["name"] = clean_old
+                        if persisted.get("active_profile") == clean_new:
+                            persisted["active_profile"] = clean_old
+                        _save_profiles_index(persisted)
+                except BaseException:
+                    index_still_points_to_new = True
+            if not index_still_points_to_new:
+                dir_restored = False
+                if renamed_dir and new_p_dir.exists():
+                    try:
+                        if used_two_step_rename and _same_path(new_p_dir, old_p_dir):
+                            _two_step_rename(new_p_dir, old_p_dir)
+                            dir_restored = True
+                        elif not old_p_dir.exists():
+                            new_p_dir.rename(old_p_dir)
+                            dir_restored = True
+                    except OSError:
+                        pass
+                if history_rebase_attempted and (dir_restored or not renamed_dir):
+                    try:
+                        from .run_history import rebase_run_history_profile
+
+                        rebase_run_history_profile(clean_new, clean_old)
+                    except Exception:
+                        pass
+                if secrets_copied and not keyring_aliases:
+                    SecretStore.clear_secret(clean_new, "api_key")
+                    SecretStore.clear_secret(clean_new, "admin_api_key")
             raise
 
         # Delete old secret slots only after the rename is fully committed so

@@ -1354,3 +1354,126 @@ def test_resume_uploads_keeps_idle_progress_card_idle(gui, monkeypatch):
 
     gui._resume_uploads()
     assert states == ["idle"]
+
+
+def test_export_diagnostics_ignores_symlinked_log(gui, tmp_path, monkeypatch):
+    import zipfile
+
+    cfg_dir = tmp_path / "cfg"
+    log_dir = cfg_dir / "logs"
+    log_dir.mkdir(parents=True)
+    secret_target = tmp_path / "secret_outside.txt"
+    secret_target.write_text("CANARY_DO_NOT_EXPORT", encoding="utf-8")
+    (log_dir / "immich-go-gui.log").symlink_to(secret_target)
+    cfg_path = cfg_dir / "config.toml"
+    cfg_path.write_text('server = "http://localhost:2283"\n', encoding="utf-8")
+    zip_path = tmp_path / "diag.zip"
+
+    monkeypatch.setattr(
+        "gui.mixins.diagnostics.default_config_dir", lambda _p=None: cfg_dir
+    )
+    monkeypatch.setattr(
+        "gui.mixins.diagnostics.default_config_path", lambda _p=None: cfg_path
+    )
+    monkeypatch.setattr(
+        "gui.mixins.diagnostics.default_metadata_path",
+        lambda _p=None: cfg_dir / "binary_metadata.json",
+    )
+    monkeypatch.setattr(
+        "core.profile_manager.global_profiles_path",
+        lambda: cfg_dir / "profiles.toml",
+    )
+    monkeypatch.setattr(
+        "gui.mixins.diagnostics.QFileDialog.getSaveFileName",
+        lambda *_a, **_k: (str(zip_path), "ZIP (*.zip)"),
+    )
+    monkeypatch.setattr(
+        "gui.mixins.diagnostics.QMessageBox.information",
+        lambda *_a, **_k: None,
+    )
+
+    gui.export_diagnostics()
+    assert zip_path.is_file()
+    with zipfile.ZipFile(zip_path) as zf:
+        assert "log_tail.txt" not in zf.namelist()
+        for name in zf.namelist():
+            assert "CANARY_DO_NOT_EXPORT" not in zf.read(name).decode(
+                "utf-8", errors="replace"
+            )
+
+
+def test_config_tab_inline_url_validation(gui):
+    assert gui.switch_to_section("configuration") is True
+    gui.server_url_edit.setText("not-a-url")
+    res = gui.validate_inputs_light()
+    assert "server" in res.field_errors
+    assert res.errors
+
+    gui.server_url_edit.setText("http://127.0.0.1:2283")
+    res_ok = gui.validate_inputs_light()
+    assert "server" not in res_ok.field_errors
+
+    gui.server_url_edit.setText("localhost:2283")
+    res_local = gui.validate_inputs_light()
+    assert "server" not in res_local.field_errors
+
+    gui.server_url_edit.setText("")
+    res_empty = gui.validate_inputs_light()
+    assert "server" not in res_empty.field_errors
+
+
+def test_binary_check_updates_keeps_checking_caption_during_local_probe(
+    gui, monkeypatch
+):
+    from core.binary_manager import BinaryStatus
+
+    gui._binary_update_check_in_flight = True
+    gui.btn_check_updates.setText("Checking…")
+    gui._apply_binary_version_result(
+        BinaryStatus(state="ok", card_text="Binary: 0.32.0", version_text="0.32.0"),
+        "/bin/immich-go",
+    )
+    assert gui.btn_check_updates.text() == "Checking…"
+    assert gui._binary_restore_caption == "Check for Updates"
+
+    monkeypatch.setattr(
+        "gui.mixins.binary_ui.QMessageBox.information", lambda *_a: None
+    )
+    gui._on_binary_updates_fetched("0.32.0", "0.32.0", "")
+    assert gui._binary_update_check_in_flight is False
+    assert gui.btn_check_updates.text() == "Check for Updates"
+
+
+def test_tray_quit_double_re_deferral_preserves_quit_flag(gui, monkeypatch):
+    from core.models import RunRecord, RunStatus
+
+    gui._pending_close_after_cancel = True
+    gui._quit_on_deferred_close = True
+    gui._discard_config_on_deferred_close = False
+    monkeypatch.setattr(gui, "has_unsaved_changes", lambda: False)
+    monkeypatch.setattr(gui, "has_unsaved_server_details", lambda: False)
+    monkeypatch.setattr(gui, "_cancel_active_manual_run", lambda: False)
+
+    rec = RunRecord(
+        run_id="r2",
+        profile_name="default",
+        tab_key="upload-folder",
+        dry_run=True,
+        display_command="immich-go upload from-folder --dry-run /photos",
+        status=RunStatus.CANCELLED,
+        exit_code=-1,
+        started_at="2026-01-01T00:00:00+00:00",
+        finished_at="2026-01-01T00:00:01+00:00",
+        log_path="",
+    )
+    gui._on_manual_run_finished(rec)
+    assert gui._pending_close_after_cancel is True
+    assert gui._quit_on_deferred_close is True
+
+
+def test_eliding_labels_used_for_config_footer_and_runs_meta(gui):
+    from gui.widgets import ElidingLabel
+
+    assert isinstance(gui.lbl_secrets_path_hint, ElidingLabel)
+    assert isinstance(gui.lbl_footer_status, ElidingLabel)
+    assert isinstance(gui.runs_page.lbl_run_meta, ElidingLabel)

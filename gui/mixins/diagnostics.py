@@ -1,5 +1,6 @@
 import os
 import re
+import stat
 from pathlib import Path
 
 from PySide6.QtCore import QUrl
@@ -146,16 +147,36 @@ class DiagnosticsMixin:
                         _redact_diagnostics_toml(cfg_path.read_text(encoding="utf-8")),
                     )
 
-                profiles_path = global_profiles_path()
-                if profiles_path.is_file():
-                    zf.write(profiles_path, arcname="profiles.toml")
+                def _read_regular_no_follow(path: Path) -> bytes | None:
+                    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0)
+                    try:
+                        fd = os.open(path, flags)
+                    except OSError:
+                        return None
+                    try:
+                        st = os.fstat(fd)
+                        if not stat.S_ISREG(st.st_mode):
+                            return None
+                        with os.fdopen(fd, "rb", closefd=False) as fh:
+                            return fh.read()
+                    except OSError:
+                        return None
+                    finally:
+                        os.close(fd)
 
-                if meta_path.is_file():
-                    zf.write(meta_path, arcname="binary_metadata.json")
+                profiles_path = global_profiles_path()
+                profiles_bytes = _read_regular_no_follow(profiles_path)
+                if profiles_bytes is not None:
+                    zf.writestr("profiles.toml", profiles_bytes)
+
+                meta_bytes = _read_regular_no_follow(meta_path)
+                if meta_bytes is not None:
+                    zf.writestr("binary_metadata.json", meta_bytes)
 
                 log_file = log_dir / "immich-go-gui.log"
-                if log_file.is_file():
-                    tail = log_file.read_text(encoding="utf-8", errors="replace")
+                log_bytes = _read_regular_no_follow(log_file)
+                if log_bytes is not None:
+                    tail = log_bytes.decode("utf-8", errors="replace")
                     secret_values = extract_secret_env_values(dict(os.environ))
                     for sec_key in ("api_key", "admin_api_key"):
                         try:

@@ -217,10 +217,11 @@ class ExecutionMixin:
                     return
             self._pending_close_after_cancel = False
             quit_app = bool(getattr(self, "_quit_on_deferred_close", False))
-            self._quit_on_deferred_close = False
             self._force_close = True
             closed = self.close()
             self._force_close = False
+            if closed or not getattr(self, "_pending_close_after_cancel", False):
+                self._quit_on_deferred_close = False
             if closed:
                 if getattr(self, "_pending_restart_command", None):
                     self._launch_pending_restart()

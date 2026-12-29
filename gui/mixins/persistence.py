@@ -220,9 +220,11 @@ class PersistenceMixin:
 
         self.update_window_title()
         if hasattr(self, "lbl_secrets_path_hint"):
+            secrets_path_str = str(default_secrets_path(prof_name))
             self.lbl_secrets_path_hint.setText(
-                f"Local secrets path: {default_secrets_path(prof_name)}"
+                f"Local secrets path: {secrets_path_str}"
             )
+            self.lbl_secrets_path_hint.setToolTip(secrets_path_str)
         self._update_secret_status(api_val=loaded_keyring_api_key)
         self._mark_configuration_clean()
         self._mark_server_details_clean()
