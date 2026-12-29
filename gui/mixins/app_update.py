@@ -341,7 +341,7 @@ class AppUpdateMixin:
         if hasattr(self, "btn_check_app_updates"):
             self.btn_check_app_updates.setEnabled(True)
         if not result.ok:
-            if "cancel" in (result.message or "").lower():
+            if getattr(result, "cancelled", False):
                 self._set_app_update_status("Update cancelled", "default")
                 QMessageBox.information(self, "Update Cancelled", result.message)
                 return

@@ -118,6 +118,7 @@ class AppImageUpdateResult:
     ok: bool
     message: str
     relaunch_command: list[str] | None = None  # GUI quits, then relaunches
+    cancelled: bool = False
 
 
 def _fresh_update_dir(version: str) -> Path:
@@ -356,7 +357,7 @@ def _commit_delta(
             False, "Delta checksum verification failed — update aborted."
         )
     if cancel_check and cancel_check():
-        return AppImageUpdateResult(False, "Update cancelled.")
+        return AppImageUpdateResult(False, "Update cancelled.", cancelled=True)
     staged.chmod(0o755)
     try:
         os.replace(staged, info_path)
@@ -401,7 +402,7 @@ def _full_download_update(
             False, f"No AppImage asset found for v{release.version}."
         )
     if cancel_check and cancel_check():
-        return AppImageUpdateResult(False, "Update cancelled.")
+        return AppImageUpdateResult(False, "Update cancelled.", cancelled=True)
     checksums = fetch_linux_checksum_manifest(release)
     expected = checksums.get(asset.name)
     if not expected:
@@ -447,9 +448,12 @@ def _full_download_update(
                 progress_cb=progress_cb,
                 cancel_check=cancel_check,
             ):
-                result = AppImageUpdateResult(
-                    False, "Download failed or was cancelled."
-                )
+                if cancel_check and cancel_check():
+                    result = AppImageUpdateResult(
+                        False, "Update cancelled.", cancelled=True
+                    )
+                else:
+                    result = AppImageUpdateResult(False, "Download failed.")
             else:
                 wf.flush()
                 dup = os.dup(wf.fileno())
@@ -462,7 +466,9 @@ def _full_download_update(
                         False, "Checksum verification failed — update aborted."
                     )
                 elif cancel_check and cancel_check():
-                    result = AppImageUpdateResult(False, "Update cancelled.")
+                    result = AppImageUpdateResult(
+                        False, "Update cancelled.", cancelled=True
+                    )
                 else:
                     if hasattr(os, "fchmod"):
                         os.fchmod(wf.fileno(), 0o755)
@@ -579,7 +585,7 @@ def update_appimage(
             else:
                 _log.info("No AppImage asset; skipping delta update")
             if cancel_check and cancel_check():
-                return AppImageUpdateResult(False, "Update cancelled.")
+                return AppImageUpdateResult(False, "Update cancelled.", cancelled=True)
             _log.info("Delta update unavailable; falling back to full download")
 
         return _full_download_update(

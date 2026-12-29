@@ -1290,15 +1290,25 @@ def test_elf_section_headers_caps_table_allocation():
         def __init__(self, data: bytes, fake_size: int) -> None:
             super().__init__(data)
             self._fake_size = fake_size
+            self.read_sizes: list[int] = []
 
         def seek(self, offset: int, whence: int = 0) -> int:
             if whence == 2:
-                return self._fake_size + offset
+                return super().seek(self._fake_size + offset, 0)
             return super().seek(offset, whence)
+
+        def read(self, size: int | None = -1) -> bytes:
+            if size is not None and size >= 0:
+                self.read_sizes.append(size)
+            return super().read(size)
 
     buf = _LargeSeekBytesIO(ehdr + shdr0, 64 + 300000 * 64 + 1024)
     headers, idx = _elf_section_headers(buf)
     assert headers == [] and idx == -1
+    assert buf.read_sizes
+    assert max(buf.read_sizes) <= 16 * 1024 * 1024
+    # Confirm we actually read section header 0 (64 bytes) and stopped at the cap
+    assert 64 in buf.read_sizes
 
 
 def test_rename_profile_checks_live_run_inside_lock(tmp_path, monkeypatch):
@@ -1319,3 +1329,97 @@ def test_rename_profile_checks_live_run_inside_lock(tmp_path, monkeypatch):
     with pytest.raises(RuntimeError, match="still active"):
         rename_profile("alpha", "beta")
     assert lock_depths == [1]
+
+
+def test_create_profile_rollback_preserves_preexisting_dst_secrets(
+    tmp_path, monkeypatch
+):
+    from core import profile_manager as pm
+    from core.config_manager import SecretStore
+
+    cfg_dir = tmp_path / "cfg"
+    monkeypatch.setenv("IMMICH_GO_GUI_CONFIG", str(cfg_dir / "config.toml"))
+    monkeypatch.delenv("IMMICH_GO_GUI_NO_KEYRING", raising=False)
+    clear_profiles_cache()
+    create_profile("src")
+
+    store: dict[tuple[str, str], str] = {
+        ("dst", "api_key"): "existing-dst-api",
+        ("dst", "admin_api_key"): "existing-dst-admin",
+    }
+    monkeypatch.setattr(
+        SecretStore,
+        "_get_secret_strict",
+        staticmethod(lambda p, k: store.get((p, k), "")),
+    )
+    monkeypatch.setattr(
+        SecretStore,
+        "set_secret",
+        staticmethod(lambda p, k, v: (store.__setitem__((p, k), v), True)[1]),
+    )
+    monkeypatch.setattr(
+        SecretStore,
+        "clear_secret",
+        staticmethod(lambda p, k: (store.pop((p, k), None), True)[1]),
+    )
+    monkeypatch.setattr(
+        SecretStore,
+        "get_secret",
+        staticmethod(lambda p, k: store.get((p, k), "")),
+    )
+    monkeypatch.setattr(
+        pm,
+        "_save_profiles_index",
+        lambda _idx: (_ for _ in ()).throw(OSError("disk full")),
+    )
+
+    with pytest.raises(OSError, match="disk full"):
+        create_profile("dst", copy_from="src")
+
+    assert store[("dst", "api_key")] == "existing-dst-api"
+    assert store[("dst", "admin_api_key")] == "existing-dst-admin"
+
+
+def test_rename_profile_interrupt_during_cleanup_keeps_committed_secret(
+    tmp_path, monkeypatch
+):
+    from core.config_manager import SecretStore
+    from core.profile_manager import list_profiles
+
+    cfg_dir = tmp_path / "cfg"
+    monkeypatch.setenv("IMMICH_GO_GUI_CONFIG", str(cfg_dir / "config.toml"))
+    monkeypatch.delenv("IMMICH_GO_GUI_NO_KEYRING", raising=False)
+    clear_profiles_cache()
+    create_profile("alpha")
+
+    store: dict[tuple[str, str], str] = {("alpha", "api_key"): "secret-alpha"}
+
+    def _clear(p: str, k: str) -> bool:
+        if p == "alpha" and k == "admin_api_key":
+            raise KeyboardInterrupt("simulated interrupt during cleanup")
+        store.pop((p, k), None)
+        return True
+
+    monkeypatch.setattr(
+        SecretStore,
+        "_get_secret_strict",
+        staticmethod(lambda p, k: store.get((p, k), "")),
+    )
+    monkeypatch.setattr(
+        SecretStore,
+        "get_secret",
+        staticmethod(lambda p, k: store.get((p, k), "")),
+    )
+    monkeypatch.setattr(
+        SecretStore,
+        "set_secret",
+        staticmethod(lambda p, k, v: (store.__setitem__((p, k), v), True)[1]),
+    )
+    monkeypatch.setattr(SecretStore, "clear_secret", staticmethod(_clear))
+
+    with pytest.raises(KeyboardInterrupt):
+        rename_profile("alpha", "beta")
+
+    names = [p.name for p in list_profiles()]
+    assert "beta" in names
+    assert store.get(("beta", "api_key")) == "secret-alpha"

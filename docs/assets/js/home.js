@@ -220,12 +220,20 @@
 
   function initCopyButtons() {
     document.querySelectorAll("[data-igg-copy]").forEach(function (btn) {
+      var orig = btn.textContent;
+      var resetTimer = null;
       btn.addEventListener("click", function () {
         var text = btn.dataset.iggCopy || "";
-        var orig = btn.textContent;
         function showFeedback(msg) {
+          if (resetTimer !== null) {
+            clearTimeout(resetTimer);
+            resetTimer = null;
+          }
           btn.textContent = msg;
-          setTimeout(function () { btn.textContent = orig; }, 1600);
+          resetTimer = setTimeout(function () {
+            btn.textContent = orig;
+            resetTimer = null;
+          }, 1600);
         }
         if (navigator.clipboard && navigator.clipboard.writeText) {
           navigator.clipboard.writeText(text).then(function () {

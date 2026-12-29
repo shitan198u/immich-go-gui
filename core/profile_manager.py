@@ -689,6 +689,7 @@ def create_profile(name: str, copy_from: str | None = None) -> ProfileInfo:
 
         rollback_fn = None
         secrets_copied = False
+        prev_dst_secrets: dict[str, str] | None = None
         if clean_copy_from:
             src_dir = profile_dir(clean_copy_from, allow_reserved=allow_reserved)
             if src_dir.exists():
@@ -755,6 +756,13 @@ def create_profile(name: str, copy_from: str | None = None) -> ProfileInfo:
                             "secrets provider to 'config' (file) or re-enable keyring."
                         )
                     else:
+                        try:
+                            prev_dst_secrets = {
+                                k: SecretStore._get_secret_strict(clean_name, k)
+                                for k in ("api_key", "admin_api_key")
+                            }
+                        except Exception:
+                            prev_dst_secrets = None
                         copied_ok = SecretStore.copy_secrets(
                             clean_copy_from, clean_name
                         )
@@ -778,9 +786,18 @@ def create_profile(name: str, copy_from: str | None = None) -> ProfileInfo:
                 rollback_fn()
             elif not p_dir_existed:
                 shutil.rmtree(p_dir, ignore_errors=True)
-            if secrets_copied:
-                SecretStore.clear_secret(clean_name, "api_key")
-                SecretStore.clear_secret(clean_name, "admin_api_key")
+            if secrets_copied and prev_dst_secrets is not None:
+                for k, prev_val in prev_dst_secrets.items():
+                    try:
+                        curr_val = SecretStore._get_secret_strict(clean_name, k)
+                    except Exception:
+                        curr_val = None
+                    if curr_val == prev_val:
+                        continue
+                    if prev_val:
+                        SecretStore.set_secret(clean_name, k, prev_val)
+                    else:
+                        SecretStore.clear_secret(clean_name, k)
             raise
 
     return ProfileInfo(
@@ -927,10 +944,6 @@ def rename_profile(old_name: str, new_name: str) -> None:
             from .run_history import rebase_run_history_profile
 
             rebase_run_history_profile(clean_old, clean_new)
-
-            if secrets_copied and not keyring_aliases:
-                SecretStore.clear_secret(clean_old, "api_key")
-                SecretStore.clear_secret(clean_old, "admin_api_key")
         except BaseException:
             if index_updated:
                 try:
@@ -955,6 +968,12 @@ def rename_profile(old_name: str, new_name: str) -> None:
                 SecretStore.clear_secret(clean_new, "api_key")
                 SecretStore.clear_secret(clean_new, "admin_api_key")
             raise
+
+        # Delete old secret slots only after the rename is fully committed so
+        # an interrupt during cleanup cannot trigger rollback and lose both copies.
+        if secrets_copied and not keyring_aliases:
+            SecretStore.clear_secret(clean_old, "api_key")
+            SecretStore.clear_secret(clean_old, "admin_api_key")
 
 
 def delete_profile(name: str) -> None:

@@ -1319,3 +1319,38 @@ def test_set_monitor_enabled_reverts_when_save_fails(gui, monkeypatch):
     gui.set_monitor_enabled(True)
     assert gui.monitor_config.monitor_enabled is False
     assert gui.monitor_enabled_check.isChecked() is False
+
+
+def test_disabling_monitor_keeps_active_network_paused_upload_paused(gui, monkeypatch):
+    from core.folder_runner import RunnerState
+
+    _ = gui.monitor_enabled_check
+    gui._ensure_monitor_backends()
+    rs = RunnerState()
+    rs.set_running(True)
+    rs.set_paused(True)
+    rs.pause_event.clear()
+    monkeypatch.setattr(gui, "_monitor_runner_state", rs)
+    gui.monitor_config.monitor_enabled = False
+    gui._network_pause_reason = "Network paused: offline"
+    gui._activity_pause_reason = None
+    gui._auto_pause_reason = "Network paused: offline"
+
+    gui._configure_monitor_activation()
+    assert rs.pause_event.is_set() is False
+    assert rs.get_paused() is True
+
+
+def test_resume_uploads_keeps_idle_progress_card_idle(gui, monkeypatch):
+    _ = gui.monitor_enabled_check
+    gui._ensure_monitor_backends()
+    rs = gui._monitor_runner_state
+    rs.set_running(False)
+    states: list[str] = []
+    monkeypatch.setattr(
+        gui.progress_card, "set_running", lambda *_a, **_k: states.append("running")
+    )
+    monkeypatch.setattr(gui.progress_card, "set_idle", lambda: states.append("idle"))
+
+    gui._resume_uploads()
+    assert states == ["idle"]

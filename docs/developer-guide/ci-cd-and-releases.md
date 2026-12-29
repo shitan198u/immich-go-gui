@@ -34,7 +34,7 @@ Release Please bumps `pyproject.toml`, `core/version.py`, the manifest, and the 
 
 To recover an incomplete or failed `v*` production tag release, re-run the original tag-push workflow run once fixes are ready — never manually dispatch `workflow_dispatch` against a stable `v*` tag (both `prepare-release` and `scripts/verify_release_assets.py` reject non-prerelease `v*` tags for `--prerelease`).
 
-**Important:** Update `.github/.release-please-manifest.json` when performing manual version bumps so Release Please tracks the correct baseline.
+**Important:** Update `.github/.release-please-manifest.json` when performing manual version bumps so Release Please tracks the correct baseline. On each release PR, also update the `date="YYYY-MM-DD"` attribute on `<release>` in `packaging/linux/immich-go-gui.appdata.xml` and `packaging/linux/immich-go-gui.metainfo.xml` (`scripts/sync_version.py` syncs only the version string and intentionally avoids reading the system clock so CI checks remain deterministic).
 
 Current version is defined in `pyproject.toml` (e.g. `1.7.0`<!-- x-release-please-version -->).
 

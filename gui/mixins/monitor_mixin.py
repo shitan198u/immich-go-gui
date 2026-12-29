@@ -343,9 +343,16 @@ class MonitorMixin:
             if getattr(self, "_activity_pause_reason", None) or getattr(
                 self, "_network_pause_reason", None
             ):
+                was_network_paused = bool(getattr(self, "_network_pause_reason", None))
                 self._activity_pause_reason = None
                 self._network_pause_reason = None
-                self._sync_auto_pause_state()
+                rs = getattr(self, "_monitor_runner_state", None)
+                if was_network_paused and rs is not None and rs.get_running():
+                    # Keep an active network-paused upload paused once periodic
+                    # network checks stop.
+                    self._auto_pause_reason = None
+                else:
+                    self._sync_auto_pause_state()
             self._scheduler_timer.stop()
             self._network_timer.stop()
             if hasattr(self, "_retry_timer"):
@@ -842,11 +849,14 @@ class MonitorMixin:
         if self._has_monitor_widget("btn_monitor_pause"):
             self.btn_monitor_pause.setText("Pause")
         if rs is not None and self._has_monitor_widget("progress_card"):
-            self.progress_card.set_running(
-                rs.get_current_folder(),
-                rs.get_completed_folders(),
-                rs.get_total_folders(),
-            )
+            if rs.get_running():
+                self.progress_card.set_running(
+                    rs.get_current_folder(),
+                    rs.get_completed_folders(),
+                    rs.get_total_folders(),
+                )
+            else:
+                self.progress_card.set_idle()
         if (
             rs is not None
             and getattr(self, "_pending_retry", False)
