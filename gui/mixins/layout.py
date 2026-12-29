@@ -684,12 +684,16 @@ class LayoutMixin:
 
     def switch_tab(self, index, crumb, btn):
         self.stacked_widget.setCurrentIndex(index)
-        if index == 1 and hasattr(self, "upload_tabs"):
+        if index == 0:
+            crumb = "Configuration"
+        elif index == 1 and hasattr(self, "upload_tabs"):
             u = self.upload_tabs.currentIndex()
             crumb = _UPLOAD_TABS[min(u, len(_UPLOAD_TABS) - 1)][2]
         elif index == 2 and hasattr(self, "archive_tabs"):
             a = self.archive_tabs.currentIndex()
             crumb = _ARCHIVE_TABS[min(a, len(_ARCHIVE_TABS) - 1)][2]
+        elif index == 3:
+            crumb = "Stack Assets"
         elif index == 4:
             crumb = "Monitor"
         elif index == 5:
@@ -714,7 +718,7 @@ class LayoutMixin:
             self._sync_target_server_labels((tab_key,))
 
     def _open_config_from_footer(self):
-        self.switch_tab(0, "configuration", self.btn_config)
+        self.switch_tab(0, "Configuration", self.btn_config)
         if hasattr(self, "config_tabs"):
             target_idx = getattr(self, "_footer_config_tab_index", 0)
             self.config_tabs.setCurrentIndex(target_idx)
@@ -723,17 +727,18 @@ class LayoutMixin:
         self.lbl_crumb.setText(text)
         if not hasattr(self, "lbl_app_name"):
             return
-        if text == "configuration":
+        key = str(text).strip().lower()
+        if key == "configuration":
             title = "Configuration"
-        elif text.startswith("upload"):
+        elif key.startswith("upload"):
             title = "Upload Media"
-        elif text.startswith("archive"):
+        elif key.startswith("archive"):
             title = "Archive Media"
-        elif text == "stack":
+        elif key in ("stack", "stack assets"):
             title = "Stack Assets"
-        elif text == "monitor":
+        elif key == "monitor":
             title = "Backup Monitor"
-        elif text == "runs":
+        elif key == "runs":
             title = "Runs"
         else:
             title = "Immich Go GUI"

@@ -363,7 +363,20 @@ def test_upload_tab_focus_chain_reaches_form_controls(gui):
 def test_standalone_breadcrumbs_capitalized(gui):
     gui.switch_to_section("configuration")
     assert gui.lbl_crumb.text() == "Configuration"
+    assert gui.lbl_app_name.text() == "Configuration"
+    gui.switch_to_section("stack")
+    assert gui.lbl_crumb.text() == "Stack Assets"
+    assert gui.lbl_app_name.text() == "Stack Assets"
     gui.switch_to_section("monitor")
     assert gui.lbl_crumb.text() == "Monitor"
+    assert gui.lbl_app_name.text() == "Backup Monitor"
     gui.switch_to_section("runs")
     assert gui.lbl_crumb.text() == "Runs"
+    assert gui.lbl_app_name.text() == "Runs"
+    # Direct lowercase switch_tab callers must also render capitalized crumbs & titles
+    gui.switch_tab(0, "configuration", gui.btn_config)
+    assert gui.lbl_crumb.text() == "Configuration"
+    assert gui.lbl_app_name.text() == "Configuration"
+    gui.switch_tab(3, "stack", gui.btn_stack)
+    assert gui.lbl_crumb.text() == "Stack Assets"
+    assert gui.lbl_app_name.text() == "Stack Assets"
