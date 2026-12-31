@@ -41,41 +41,11 @@ def _thread_lock_for_path(lock_path: Path) -> threading.RLock:
 @contextlib.contextmanager
 def _profile_history_lock(profile_name: str | None = None) -> Generator[None]:
     """Serialize per-profile history read-modify-write across threads and processes."""
+    from ._file_lock import file_lock
+
     lock_path = ensure_profile_runs_dir(profile_name) / ".history.lock"
-    thread_lock = _thread_lock_for_path(lock_path)
-    open_flags = (
-        os.O_RDWR
-        | os.O_CREAT
-        | getattr(os, "O_NOFOLLOW", 0)
-        | getattr(os, "O_BINARY", 0)
-    )
-    with thread_lock:
-        fd = os.open(lock_path, open_flags, 0o600)
-        try:
-            fh = os.fdopen(fd, "a+b")
-            fd = -1
-        except BaseException:
-            os.close(fd)
-            raise
-        with fh:
-            if sys.platform.startswith("win"):
-                import msvcrt
-
-                fh.seek(0)
-                msvcrt.locking(fh.fileno(), msvcrt.LK_LOCK, 1)
-                try:
-                    yield
-                finally:
-                    fh.seek(0)
-                    msvcrt.locking(fh.fileno(), msvcrt.LK_UNLCK, 1)
-            else:
-                import fcntl
-
-                fcntl.flock(fh.fileno(), fcntl.LOCK_EX)
-                try:
-                    yield
-                finally:
-                    fcntl.flock(fh.fileno(), fcntl.LOCK_UN)
+    with file_lock(lock_path, thread_lock=_thread_lock_for_path(lock_path)):
+        yield
 
 
 def profile_runs_dir(profile_name: str | None = None) -> Path:

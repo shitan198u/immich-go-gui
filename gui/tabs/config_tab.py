@@ -223,7 +223,6 @@ def build_config_tab(host) -> QWidget:
     app_form.add_row("Current Version", host.lbl_app_version)
 
     host.lbl_app_update_status = QLabel("Check for updates to see status.")
-    host.lbl_app_update_status.setObjectName("AppUpdateStatus")
     app_form.add_row("Status", host.lbl_app_update_status)
 
     host.btn_check_app_updates = QPushButton("Check for Updates")

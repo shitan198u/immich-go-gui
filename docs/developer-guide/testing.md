@@ -1,6 +1,6 @@
 # Testing
 
-The test suite lives in `tests/` (993 tests across 38 modules) using `pytest` and `pytest-qt`.
+The test suite lives in `tests/` (996 tests across 38 modules) using `pytest` and `pytest-qt`.
 
 ## Running Tests
 
@@ -169,14 +169,14 @@ Local lint/format checks via pre-commit:
 uv run pre-commit run --all-files
 ```
 
-Configured in `.pre-commit-config.yaml`: trailing whitespace, YAML check, Ruff lint/format, and `ty` type checking of `core/`.
+Configured in `.pre-commit-config.yaml`: trailing whitespace, YAML check, Ruff lint/format, `ty` type checking of `core/`, `version-sync-check`, and `test-count-sync-check`.
 
 ## CI Matrix
 
 | Workflow | Trigger | Platforms / Checks |
 |----------|---------|--------------------|
 | `ci.yml` | Push to `master` | `ubuntu-22.04`, `macos-latest`, `windows-latest` (`pytest -n auto --dist loadscope --cov=core --cov-fail-under=75`, `ty`, pre-commit, `--self-test`) |
-| `pr-fast-feedback.yml` | PR to `master` | `scripts/ci_gate.py` path-gates `verify` (`linux`/`windows`) & `verify-macos` (`macos`) jobs running `pytest` + per-platform conditional compiled Nuitka & packaged container smoke (forced via `verify-build` label), quality checks, security audit (dependency changes), and `📚 Docs Check` (`mkdocs build --strict` + lychee) for docs changes |
+| `pr-fast-feedback.yml` | PR to `master` | `scripts/ci_gate.py` path-gates `verify-linux`, `verify-windows`, and `verify-macos` jobs running `pytest` + per-platform conditional compiled Nuitka & packaged container smoke (forced via `verify-build` label), quality checks, security audit (dependency changes), and `📚 Docs Check` (`mkdocs build --strict` + lychee) for docs changes |
 | `release.yml` | Tag `v[0-9]*` / manual | `pytest` gate + full multi-OS Nuitka build, packaging, and runtime verification |
 
 See [CI/CD and Releases](ci-cd-and-releases.md).

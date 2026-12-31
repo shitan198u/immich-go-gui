@@ -9,11 +9,11 @@ import logging
 import os
 import re
 import shutil
-import stat
 import sys
 import threading
 import tomllib
 import uuid
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
@@ -282,58 +282,16 @@ _profiles_file_lock_depth = threading.local()
 @contextlib.contextmanager
 def _profiles_index_lock():
     """Serialize profiles.toml read-modify-write across threads and processes."""
+    from ._file_lock import file_lock
+
     lock_path = global_profiles_path().with_name("profiles.toml.lock")
-    with _profiles_lock:
-        depth = getattr(_profiles_file_lock_depth, "depth", 0)
-        if depth:
-            _profiles_file_lock_depth.depth = depth + 1
-            try:
-                yield
-            finally:
-                _profiles_file_lock_depth.depth = depth
-            return
-        lock_path.parent.mkdir(parents=True, exist_ok=True)
-        open_flags = (
-            os.O_RDWR
-            | os.O_CREAT
-            | getattr(os, "O_NOFOLLOW", 0)
-            | getattr(os, "O_NONBLOCK", 0)
-            | getattr(os, "O_BINARY", 0)
-        )
-        fd = os.open(lock_path, open_flags, 0o600)
+    with file_lock(lock_path, thread_lock=_profiles_lock):
+        prev = getattr(_profiles_file_lock_depth, "depth", 0)
+        _profiles_file_lock_depth.depth = prev + 1
         try:
-            if os.name == "posix":
-                st = os.fstat(fd)
-                if not stat.S_ISREG(st.st_mode):
-                    raise OSError(f"Refusing non-regular lock file: {lock_path}")
-                if hasattr(os, "fchmod"):
-                    os.fchmod(fd, 0o600)
-            fh = os.fdopen(fd, "a+b")
-            fd = -1
-        except BaseException:
-            if fd != -1:
-                os.close(fd)
-            raise
-        with fh:
-            if sys.platform.startswith("win"):
-                import msvcrt
-
-                fh.seek(0)
-                msvcrt.locking(fh.fileno(), msvcrt.LK_LOCK, 1)
-            else:
-                import fcntl
-
-                fcntl.flock(fh.fileno(), fcntl.LOCK_EX)
-            _profiles_file_lock_depth.depth = 1
-            try:
-                yield
-            finally:
-                _profiles_file_lock_depth.depth = 0
-                if sys.platform.startswith("win"):
-                    fh.seek(0)
-                    msvcrt.locking(fh.fileno(), msvcrt.LK_UNLCK, 1)
-                else:
-                    fcntl.flock(fh.fileno(), fcntl.LOCK_UN)
+            yield
+        finally:
+            _profiles_file_lock_depth.depth = prev
 
 
 def _load_profiles_index(force_reload: bool = False) -> dict:
@@ -359,14 +317,9 @@ def _load_profiles_index(force_reload: bool = False) -> dict:
                 idx_path,
                 exc,
             )
-            stamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ")
-            try:
-                corrupt_path = idx_path.with_suffix(
-                    idx_path.suffix + f".corrupt-{stamp}"
-                )
-                idx_path.rename(corrupt_path)
-            except OSError:
-                pass
+            from .config_manager import _quarantine_corrupt_file
+
+            _quarantine_corrupt_file(idx_path)
             _profiles_cache = {}
         _profiles_cache_path = idx_path
         return _profiles_cache
@@ -652,6 +605,91 @@ def list_profiles() -> list[ProfileInfo]:
     return results
 
 
+def _check_keyring_copy_policy(
+    op_past: str,
+    op_present: str,
+    src_name: str,
+    dst_name: str,
+    cfg_path: Path,
+    sec_path: Path,
+) -> tuple[bool, bool]:
+    """Evaluate whether keyring secrets must be copied for *op_present* ('copy'/'rename').
+
+    Returns ``(needs_keyring_copy, allow_skip_with_warning)``. Raises ``RuntimeError``
+    when keyring is disabled and required secrets are missing from file storage.
+    """
+    missing_keys = _missing_non_keyring_secret_keys(cfg_path, sec_path)
+    if not missing_keys:
+        return False, False
+    provider = _read_secrets_provider(cfg_path)
+    if (
+        _keyring_disabled()
+        and provider in ("config", "file")
+        and "api_key" not in missing_keys
+    ):
+        _log.warning(
+            "%s profile '%s' to '%s' while keyring is disabled; "
+            "any keyring-only optional credentials could not be "
+            "transferred and may need to be re-entered.",
+            op_past,
+            src_name,
+            dst_name,
+        )
+        return False, True
+    if _keyring_disabled():
+        raise RuntimeError(
+            f"Cannot {op_present} profile while keyring is disabled because "
+            "keyring-backed secrets cannot be transferred. Switch "
+            "secrets provider to 'config' (file) or re-enable keyring."
+        )
+    return True, False
+
+
+def _revert_profiles_index_change(
+    match_fn: Callable[[dict], bool],
+    mutate_fn: Callable[[dict], None],
+    *,
+    on_load_error_retained: bool = True,
+) -> bool:
+    """Attempt to revert a persisted profiles index mutation.
+
+    Returns True if the target state is still present in the index.
+    """
+    try:
+        persisted = _load_profiles_index(force_reload=True)
+    except BaseException:
+        return on_load_error_retained
+    if not match_fn(persisted):
+        return False
+    try:
+        mutate_fn(persisted)
+        _save_profiles_index(persisted)
+        return False
+    except BaseException:
+        return True
+
+
+def _copy_profile_secrets_with_policy(
+    clean_copy_from: str, clean_name: str, dst_cfg: Path, dst_sec: Path
+) -> tuple[bool, bool, dict[str, str] | None]:
+    needs_copy, _skipped = _check_keyring_copy_policy(
+        "Copied", "copy", clean_copy_from, clean_name, dst_cfg, dst_sec
+    )
+    if not needs_copy:
+        return True, False, None
+    try:
+        prev_dst_secrets = {
+            k: SecretStore._get_secret_strict(clean_name, k)
+            for k in ("api_key", "admin_api_key")
+        }
+    except Exception as exc:
+        raise RuntimeError(
+            "Failed to snapshot destination secrets before copying."
+        ) from exc
+    copied_ok = SecretStore.copy_secrets(clean_copy_from, clean_name)
+    return bool(copied_ok), bool(copied_ok), prev_dst_secrets
+
+
 def create_profile(name: str, copy_from: str | None = None) -> ProfileInfo:
     """Creates a new profile, optionally copying configuration and secrets from copy_from."""
     ensure_default_profile()
@@ -754,43 +792,11 @@ def create_profile(name: str, copy_from: str | None = None) -> ProfileInfo:
                     )
                     # Evaluate against the copied destination snapshot rather than
                     # rereading the live source files to avoid a TOCTOU race.
-                    missing_keys = _missing_non_keyring_secret_keys(dst_cfg, dst_sec)
-                    dst_provider = _read_secrets_provider(dst_cfg)
-                    if not missing_keys:
-                        copied_ok = True
-                    elif (
-                        _keyring_disabled()
-                        and dst_provider in ("config", "file")
-                        and "api_key" not in missing_keys
-                    ):
-                        _log.warning(
-                            "Copied profile '%s' to '%s' while keyring is disabled; "
-                            "any keyring-only optional credentials could not be "
-                            "transferred and may need to be re-entered.",
-                            clean_copy_from,
-                            clean_name,
+                    copied_ok, secrets_copied, prev_dst_secrets = (
+                        _copy_profile_secrets_with_policy(
+                            clean_copy_from, clean_name, dst_cfg, dst_sec
                         )
-                        copied_ok = True
-                    elif _keyring_disabled():
-                        raise RuntimeError(
-                            "Cannot copy profile while keyring is disabled because "
-                            "keyring-backed secrets cannot be transferred. Switch "
-                            "secrets provider to 'config' (file) or re-enable keyring."
-                        )
-                    else:
-                        try:
-                            prev_dst_secrets = {
-                                k: SecretStore._get_secret_strict(clean_name, k)
-                                for k in ("api_key", "admin_api_key")
-                            }
-                        except Exception as exc:
-                            raise RuntimeError(
-                                "Failed to snapshot destination secrets before copying."
-                            ) from exc
-                        copied_ok = SecretStore.copy_secrets(
-                            clean_copy_from, clean_name
-                        )
-                        secrets_copied = bool(copied_ok)
+                    )
                 except BaseException:
                     _rollback_copied_files()
                     raise
@@ -806,26 +812,27 @@ def create_profile(name: str, copy_from: str | None = None) -> ProfileInfo:
         try:
             _save_profiles_index(idx_data)
         except BaseException:
-            index_still_registered = False
-            try:
-                persisted = _load_profiles_index(force_reload=True)
-                persisted_profiles = persisted.get("profiles", [])
-                if any(
+
+            def _has_new_profile(persisted: dict) -> bool:
+                return any(
                     isinstance(item, dict) and item.get("name") == clean_name
-                    for item in persisted_profiles
-                ):
-                    persisted["profiles"] = [
-                        item
-                        for item in persisted_profiles
-                        if not (
-                            isinstance(item, dict) and item.get("name") == clean_name
-                        )
-                    ]
-                    if persisted.get("active_profile") == clean_name:
-                        persisted["active_profile"] = "default"
-                    _save_profiles_index(persisted)
-            except BaseException:
-                index_still_registered = True
+                    for item in persisted.get("profiles", [])
+                )
+
+            def _drop_new_profile(persisted: dict) -> None:
+                persisted["profiles"] = [
+                    item
+                    for item in persisted.get("profiles", [])
+                    if not (isinstance(item, dict) and item.get("name") == clean_name)
+                ]
+                if persisted.get("active_profile") == clean_name:
+                    persisted["active_profile"] = "default"
+
+            index_still_registered = _revert_profiles_index_change(
+                _has_new_profile,
+                _drop_new_profile,
+                on_load_error_retained=True,
+            )
             if not index_still_registered:
                 if rollback_fn is not None:
                     rollback_fn()
@@ -945,28 +952,10 @@ def rename_profile(old_name: str, new_name: str) -> None:
         try:
             old_cfg = profile_config_path(clean_old, allow_reserved=allow_reserved)
             old_sec = profile_secrets_path(clean_old, allow_reserved=allow_reserved)
-            missing_keys = _missing_non_keyring_secret_keys(old_cfg, old_sec)
-            old_provider = _read_secrets_provider(old_cfg)
-            skip_keyring_copy = (
-                _keyring_disabled()
-                and old_provider in ("config", "file")
-                and "api_key" not in missing_keys
+            needs_copy, _skipped = _check_keyring_copy_policy(
+                "Renamed", "rename", clean_old, clean_new, old_cfg, old_sec
             )
-            if missing_keys and skip_keyring_copy:
-                _log.warning(
-                    "Renamed profile '%s' to '%s' while keyring is disabled; "
-                    "any keyring-only optional credentials could not be "
-                    "transferred and may need to be re-entered.",
-                    clean_old,
-                    clean_new,
-                )
-            elif missing_keys:
-                if _keyring_disabled():
-                    raise RuntimeError(
-                        "Cannot rename profile while keyring is disabled because "
-                        "keyring-backed secrets cannot be transferred. Switch "
-                        "secrets provider to 'config' (file) or re-enable keyring."
-                    )
+            if needs_copy:
                 if case_only:
                     keyring_aliases = SecretStore.slots_alias(clean_old, clean_new)
                 if not SecretStore.copy_secrets(clean_old, clean_new):
@@ -1007,27 +996,25 @@ def rename_profile(old_name: str, new_name: str) -> None:
         except BaseException as exc:
             index_still_points_to_new = False
             if index_write_attempted:
-                needs_revert = False
-                persisted = None
-                try:
-                    persisted = _load_profiles_index(force_reload=True)
-                    needs_revert = persisted.get("active_profile") == clean_new or any(
+
+                def _points_to_new(persisted: dict) -> bool:
+                    return persisted.get("active_profile") == clean_new or any(
                         isinstance(item, dict) and item.get("name") == clean_new
                         for item in persisted.get("profiles", [])
                     )
-                except BaseException:
-                    # Index state is unknown; do not report clean_new as retained.
-                    needs_revert = False
-                if needs_revert and persisted is not None:
-                    try:
-                        for item in persisted.get("profiles", []):
-                            if isinstance(item, dict) and item.get("name") == clean_new:
-                                item["name"] = clean_old
-                        if persisted.get("active_profile") == clean_new:
-                            persisted["active_profile"] = clean_old
-                        _save_profiles_index(persisted)
-                    except BaseException:
-                        index_still_points_to_new = True
+
+                def _restore_old_name(persisted: dict) -> None:
+                    for item in persisted.get("profiles", []):
+                        if isinstance(item, dict) and item.get("name") == clean_new:
+                            item["name"] = clean_old
+                    if persisted.get("active_profile") == clean_new:
+                        persisted["active_profile"] = clean_old
+
+                index_still_points_to_new = _revert_profiles_index_change(
+                    _points_to_new,
+                    _restore_old_name,
+                    on_load_error_retained=False,
+                )
             if index_still_points_to_new:
                 raise ProfileRenamePartialError(
                     f"Profile was renamed to '{clean_new}' on disk, but finalizing "

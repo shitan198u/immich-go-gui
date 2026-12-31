@@ -7,14 +7,12 @@ Detects metered connections, Wi-Fi SSID, and enforces upload policies
 import logging
 import os
 import re
-import subprocess
+import subprocess  # noqa: F401 — monkeypatch seam for tests targeting core.network_awareness.subprocess.run
 import sys
 import threading
 from enum import Enum
 from urllib.parse import urlsplit
 
-from .appimage_detect import restore_appimage_ld_library_path
-from .binary_manager import scrub_sensitive_env
 from .monitor_config import NetworkPolicy
 
 _log = logging.getLogger(__name__)
@@ -172,17 +170,12 @@ class NetworkMonitor:
 
 def _get_ssid_macos() -> str | None:
     """Get Wi-Fi SSID on macOS via airport framework or networksetup."""
+    from ._subprocess import run_probe
+
     airport_bin = "/System/Library/PrivateFrameworks/Apple80211.framework/Versions/Current/Resources/airport"
     if os.path.exists(airport_bin):
         try:
-            result = subprocess.run(
-                [airport_bin, "-I"],
-                env=restore_appimage_ld_library_path(scrub_sensitive_env()),
-                capture_output=True,
-                text=True,
-                timeout=5,
-                check=False,
-            )
+            result = run_probe([airport_bin, "-I"])
             for line in result.stdout.splitlines():
                 line = line.strip()
                 if line.startswith(("SSID:", "SSID :")):
@@ -193,14 +186,7 @@ def _get_ssid_macos() -> str | None:
             pass
 
     try:
-        result = subprocess.run(
-            ["networksetup", "-getairportnetwork", "en0"],
-            env=restore_appimage_ld_library_path(scrub_sensitive_env()),
-            capture_output=True,
-            text=True,
-            timeout=5,
-            check=False,
-        )
+        result = run_probe(["networksetup", "-getairportnetwork", "en0"])
         if "Current Wi-Fi Network:" in result.stdout:
             ssid = result.stdout.split("Current Wi-Fi Network:", 1)[1].strip()
             if ssid and ssid != "<redacted>":
@@ -209,14 +195,7 @@ def _get_ssid_macos() -> str | None:
         pass
 
     try:
-        result = subprocess.run(
-            ["ipconfig", "getsummary", "en0"],
-            env=restore_appimage_ld_library_path(scrub_sensitive_env()),
-            capture_output=True,
-            text=True,
-            timeout=5,
-            check=False,
-        )
+        result = run_probe(["ipconfig", "getsummary", "en0"])
         for line in result.stdout.splitlines():
             line = line.strip()
             if line.startswith("SSID") and ":" in line:
@@ -231,15 +210,13 @@ def _get_ssid_macos() -> str | None:
 
 def _get_ssid_windows() -> str | None:
     """Get Wi-Fi SSID on Windows using netsh."""
+    from ._subprocess import run_probe
+
     try:
-        result = subprocess.run(
+        result = run_probe(
             ["netsh", "wlan", "show", "interfaces"],
-            env=restore_appimage_ld_library_path(scrub_sensitive_env()),
-            capture_output=True,
-            text=True,
             timeout=10,
             encoding="utf-8",
-            check=False,
         )
         for line in result.stdout.splitlines():
             line = line.strip()
@@ -254,16 +231,11 @@ def _get_ssid_windows() -> str | None:
 
 def _get_ssid_linux() -> str | None:
     """Get Wi-Fi SSID on Linux via nmcli or iwconfig."""
+    from ._subprocess import run_probe
+
     # Try nmcli first
     try:
-        result = subprocess.run(
-            ["nmcli", "-t", "-f", "ACTIVE,SSID", "dev", "wifi"],
-            env=restore_appimage_ld_library_path(scrub_sensitive_env()),
-            capture_output=True,
-            text=True,
-            timeout=5,
-            check=False,
-        )
+        result = run_probe(["nmcli", "-t", "-f", "ACTIVE,SSID", "dev", "wifi"])
         for line in result.stdout.splitlines():
             if line.startswith("yes:"):
                 return line.split(":", 1)[1].strip()
@@ -272,14 +244,7 @@ def _get_ssid_linux() -> str | None:
 
     # Try iwconfig as fallback
     try:
-        result = subprocess.run(
-            ["iwconfig"],
-            env=restore_appimage_ld_library_path(scrub_sensitive_env()),
-            capture_output=True,
-            text=True,
-            timeout=5,
-            check=False,
-        )
+        result = run_probe(["iwconfig"])
         for line in result.stdout.splitlines():
             if 'ESSID:"' in line:
                 match = re.search(

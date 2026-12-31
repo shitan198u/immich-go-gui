@@ -312,12 +312,11 @@ def run_folder_upload(
 
     result = UploadResult(folder=folder, success=False, log_file=log_file)
 
+    def _build_secret_list(values: list[str]) -> list[str]:
+        return sorted({s for s in values if s and len(s) > 3}, key=len, reverse=True)
+
     secret_candidates: list[str] = [api_key]
-    secrets = sorted(
-        {s for s in secret_candidates if s and len(s) > 3},
-        key=len,
-        reverse=True,
-    )
+    secrets = _build_secret_list(secret_candidates)
 
     def _mask_text(text: str) -> str:
         masked = text
@@ -355,11 +354,7 @@ def run_folder_upload(
         env = restore_appimage_ld_library_path(scrub_sensitive_env(plan.env))
 
         secret_candidates.extend(extract_secret_env_values(plan.env))
-        secrets = sorted(
-            {s for s in secret_candidates if s and len(s) > 3},
-            key=len,
-            reverse=True,
-        )
+        secrets = _build_secret_list(secret_candidates)
 
         with subprocess.Popen(
             [binary] + args,

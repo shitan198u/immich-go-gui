@@ -203,12 +203,6 @@ def collect_paths(raw_text: str) -> list[str]:
     return paths
 
 
-def validate_date_range(text: str) -> bool:
-    """Validate immich-go date range format."""
-    valid, _ = validate_date_range_func(text)
-    return valid
-
-
 def mask_command_for_display(command_parts: list[str]) -> list[str]:
     """Obfuscates secrets in command previews."""
     masked = []

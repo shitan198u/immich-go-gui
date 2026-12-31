@@ -44,6 +44,10 @@ inputs:
     description: 'Optional GitHub token to avoid API/GHCR rate limits during E2E provisioning and immich-go downloads'
     required: false
     default: ''
+  skip-setup:
+    description: 'Skip Rust/uv/Python/apt setup when caller already ran ./.github/actions/setup-env'
+    required: false
+    default: 'false'
 
 outputs:
   macos-suffix:
@@ -53,28 +57,13 @@ outputs:
 runs:
   using: 'composite'
   steps:
-    - name: Setup Rust toolchain
-      uses: dtolnay/rust-toolchain@stable
-
-    - name: Cache Rust build artifacts
-      uses: Swatinem/rust-cache@v2
+    - name: Setup build environment
+      if: inputs.skip-setup != 'true'
+      uses: ./.github/actions/setup-env
       with:
-        workspaces: crates/alacritty_pty
-        key: ${{ inputs.os-name }}
-
-    - name: Setup uv
-      uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
-
-    - name: Install dependencies
-      shell: bash
-      run: uv sync --dev
-
-    - name: Install Linux Desktop Dependencies
-      if: inputs.os-name == 'linux'
-      shell: bash
-      run: |
-        sudo apt-get update
-        sudo apt-get install -y libxkbcommon-x11-0 libxcb-cursor0 xvfb libegl1 libgl1 libxcb-xinerama0 libxcb-icccm4 libxcb-image0 libxcb-keysyms1 libxcb-render-util0 libxcb-shape0 rpm desktop-file-utils flatpak flatpak-builder appstream
+        cache-key: ${{ inputs.os-name }}
+        install-linux-deps: ${{ inputs.os-name == 'linux' }}
+        linux-extra-packages: 'xvfb rpm desktop-file-utils flatpak flatpak-builder appstream'
 
     - name: Setup Flatpak Runtime
       if: inputs.os-name == 'linux'

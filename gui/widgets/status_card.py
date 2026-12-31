@@ -4,13 +4,14 @@ from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QVBoxLayout
 
 from gui.widgets.eliding_label import ElidingLabel
+from theme import active_theme, theme_tokens
 
 
 class StatusCard(QFrame):
-    _DOT: ClassVar[dict[str, str]] = {
-        "ok": "#22C55E",
-        "warn": "#F59E0B",
-        "err": "#EF4444",
+    _DOT_TOKEN: ClassVar[dict[str, str]] = {
+        "ok": "status_ok",
+        "warn": "status_warn",
+        "err": "status_err",
     }
 
     def __init__(self, parent=None):
@@ -38,7 +39,8 @@ class StatusCard(QFrame):
         return dot, txt
 
     def _paint(self, dot, state):
-        color = self._DOT.get(state, self._DOT["err"])
+        token_key = self._DOT_TOKEN.get(state, self._DOT_TOKEN["err"])
+        color = theme_tokens(active_theme("dark"))[token_key]
         dot.setStyleSheet(f"background:{color};border-radius:5px;")
 
     def set_binary(self, state, text):

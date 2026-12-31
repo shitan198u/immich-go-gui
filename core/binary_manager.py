@@ -20,7 +20,6 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import urljoin, urlsplit
 
-from .appimage_detect import restore_appimage_ld_library_path
 from .config_manager import DEFAULT_FLATPAK_APP_ID, flatpak_app_id, is_flatpak
 from .models import (
     BinaryStatus,
@@ -235,14 +234,20 @@ def github_safe_get(
     raise ValueError(f"Too many redirects ({max_redirects}) fetching {url!r}")
 
 
-def read_response_bytes_capped(res: Any, max_bytes: int) -> bytes:
-    """Read up to *max_bytes* from a streamed HTTP response; raise on overflow."""
+def parse_content_length(res: Any) -> int:
+    """Return non-negative declared Content-Length bytes from *res*, or 0 if absent/invalid."""
     res_headers = getattr(res, "headers", None) or {}
     raw_len = res_headers.get("content-length")
     try:
         declared = int(str(raw_len).strip()) if raw_len not in (None, "") else 0
     except (TypeError, ValueError):
         declared = 0
+    return max(declared, 0)
+
+
+def read_response_bytes_capped(res: Any, max_bytes: int) -> bytes:
+    """Read up to *max_bytes* from a streamed HTTP response; raise on overflow."""
+    declared = parse_content_length(res)
     if declared > max_bytes:
         raise ValueError(
             f"Response content-length {declared} exceeds limit {max_bytes}"
@@ -426,15 +431,10 @@ def _run_version_probe(binary_path: str, *, timeout: int) -> str:
     # Resolve the path to an absolute string before invoking subprocess.
     # On Windows, unresolved relative paths or paths with mixed separators
     # can fail silently even when the file exists.
+    from ._subprocess import run_probe
+
     resolved_path = str(Path(binary_path).resolve())
-    res = subprocess.run(
-        [resolved_path, "version"],
-        env=restore_appimage_ld_library_path(scrub_sensitive_env()),
-        capture_output=True,
-        text=True,
-        timeout=timeout,
-        check=False,
-    )
+    res = run_probe([resolved_path, "version"], timeout=timeout)
     return parse_version_output(res.stdout or res.stderr)
 
 
@@ -1031,6 +1031,18 @@ class BinaryManager:
                     target.write(chunk)
                 return True
 
+            def _write_extracted_binary(source) -> bool:
+                fd = temp_bin_fd[0]
+                assert fd is not None
+                with (
+                    source,
+                    _fdopen_transfer(temp_bin_fd, fd, "wb") as target,
+                ):
+                    return _extract_capped(source, target)
+
+            _OVERSIZED_MSG = (
+                "Extracted binary exceeds the maximum allowed size — install aborted"
+            )
             archive_name_lower = archive_name.lower()
             if archive_name_lower.endswith(".zip"):
                 with zipfile.ZipFile(temp_archive) as z:
@@ -1041,19 +1053,12 @@ class BinaryManager:
                         mode = info.external_attr >> 16
                         if mode and (mode & 0o170000) != 0o100000:
                             continue
-                        base = os.path.basename(info.filename)
-                        if base in ("immich-go", "immich-go.exe"):
-                            with (
-                                z.open(info) as source,
-                                _fdopen_transfer(
-                                    temp_bin_fd, temp_bin_fd[0], "wb"
-                                ) as target,
-                            ):
-                                if not _extract_capped(source, target):
-                                    return (
-                                        False,
-                                        "Extracted binary exceeds the maximum allowed size — install aborted",
-                                    )
+                        if os.path.basename(info.filename) in (
+                            "immich-go",
+                            "immich-go.exe",
+                        ):
+                            if not _write_extracted_binary(z.open(info)):
+                                return False, _OVERSIZED_MSG
                             found = True
                             break
                     if not found:
@@ -1064,21 +1069,14 @@ class BinaryManager:
                     for member in tar.getmembers():
                         if not member.isfile():
                             continue
-                        base = os.path.basename(member.name)
-                        if base in ("immich-go", "immich-go.exe"):
+                        if os.path.basename(member.name) in (
+                            "immich-go",
+                            "immich-go.exe",
+                        ):
                             source = tar.extractfile(member)
                             if source:
-                                with (
-                                    source,
-                                    _fdopen_transfer(
-                                        temp_bin_fd, temp_bin_fd[0], "wb"
-                                    ) as target,
-                                ):
-                                    if not _extract_capped(source, target):
-                                        return (
-                                            False,
-                                            "Extracted binary exceeds the maximum allowed size — install aborted",
-                                        )
+                                if not _write_extracted_binary(source):
+                                    return False, _OVERSIZED_MSG
                                 found = True
                             break
                     if not found:

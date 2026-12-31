@@ -23,27 +23,13 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
 
-      - name: Setup Rust toolchain
-        uses: dtolnay/rust-toolchain@stable
+      - name: Setup environment
+        uses: ./.github/actions/setup-env
         with:
-          components: rustfmt, clippy
-
-      - name: Cache Rust build artifacts
-        uses: Swatinem/rust-cache@v2
-        with:
-          workspaces: crates/alacritty_pty
-          key: ${{ runner.os }}
-
-      - name: Setup uv
-        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
-
-      - name: Install dependencies
-        run: uv sync --dev
-
-      - name: Install Linux Desktop Dependencies
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y libxkbcommon-x11-0 libxcb-cursor0 xvfb libegl1 libgl1 libxcb-xinerama0 libxcb-icccm4 libxcb-image0 libxcb-keysyms1 libxcb-render-util0 libxcb-shape0
+          components: 'rustfmt, clippy'
+          cache-key: ${{ runner.os }}
+          install-linux-deps: 'true'
+          linux-extra-packages: 'xvfb'
 
       - name: Rust Format, Clippy & Tests (alacritty_pty)
         run: |
@@ -84,28 +70,13 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Setup Rust toolchain
-        uses: dtolnay/rust-toolchain@stable
+      - name: Setup environment
+        uses: ./.github/actions/setup-env
         with:
-          components: rustfmt, clippy
-
-      - name: Cache Rust build artifacts
-        uses: Swatinem/rust-cache@v2
-        with:
-          workspaces: crates/alacritty_pty
-          key: ${{ runner.os }}
-
-      - name: Setup uv
-        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
-
-      - name: Install dependencies
-        run: uv sync --dev
-
-      - name: Install Linux Desktop Dependencies
-        if: runner.os == 'Linux'
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y libxkbcommon-x11-0 libxcb-cursor0 xvfb libegl1 libgl1 libxcb-xinerama0 libxcb-icccm4 libxcb-image0 libxcb-keysyms1 libxcb-render-util0 libxcb-shape0
+          components: 'rustfmt, clippy'
+          cache-key: ${{ runner.os }}
+          install-linux-deps: 'true'
+          linux-extra-packages: 'xvfb'
 
       - name: Run Tests with Coverage (Linux)
         if: runner.os == 'Linux'
@@ -126,27 +97,13 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Setup Rust toolchain
-        uses: dtolnay/rust-toolchain@stable
+      - name: Setup environment
+        uses: ./.github/actions/setup-env
         with:
-          components: rustfmt, clippy
-
-      - name: Cache Rust build artifacts
-        uses: Swatinem/rust-cache@v2
-        with:
-          workspaces: crates/alacritty_pty
-          key: ${{ runner.os }}
-
-      - name: Setup uv
-        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
-
-      - name: Install dependencies
-        run: uv sync --dev
-
-      - name: Install Linux Desktop Dependencies
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y libxkbcommon-x11-0 libxcb-cursor0 xvfb libegl1 libgl1 libxcb-xinerama0 libxcb-icccm4 libxcb-image0 libxcb-keysyms1 libxcb-render-util0 libxcb-shape0
+          components: 'rustfmt, clippy'
+          cache-key: ${{ runner.os }}
+          install-linux-deps: 'true'
+          linux-extra-packages: 'xvfb'
 
       - name: Run packaged self-test and GUI smoke entrypoints
         env:

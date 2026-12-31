@@ -43,7 +43,7 @@ class MonitorState:
     def get_folder_state(self, folder: str) -> FolderUploadState:
         """Get or create state for a folder path."""
         key = str(Path(folder).resolve())
-        with getattr(self, "_lock", Lock()):
+        with self._lock:
             if key not in self.folders:
                 self.folders[key] = FolderUploadState()
             return self.folders[key]

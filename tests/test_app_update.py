@@ -480,15 +480,21 @@ def test_cancel_requested_keeps_dialog_visible(qapp):
     host._appimage_update_progress.show.assert_called_once()
 
 
-def test_start_appimage_update_cancel_button_sets_cancel_event(qapp, monkeypatch):
-    from PySide6.QtWidgets import QPushButton, QWidget
+def _make_widget_update_host():
+    from PySide6.QtWidgets import QWidget
 
     class _WidgetUpdateHost(QWidget, AppUpdateMixin):
         def __init__(self):
             QWidget.__init__(self)
             self.lbl_app_update_status = _StatusLabel()
 
-    host = _WidgetUpdateHost()
+    return _WidgetUpdateHost()
+
+
+def test_start_appimage_update_cancel_button_sets_cancel_event(qapp, monkeypatch):
+    from PySide6.QtWidgets import QPushButton
+
+    host = _make_widget_update_host()
     pool = MagicMock()
     monkeypatch.setattr(
         "gui.mixins.app_update.QThreadPool.globalInstance", lambda: pool
@@ -516,14 +522,7 @@ def test_start_appimage_update_cancel_button_sets_cancel_event(qapp, monkeypatch
 
 
 def test_start_appimage_update_close_event_requests_cancel(qapp, monkeypatch):
-    from PySide6.QtWidgets import QWidget
-
-    class _WidgetUpdateHost(QWidget, AppUpdateMixin):
-        def __init__(self):
-            QWidget.__init__(self)
-            self.lbl_app_update_status = _StatusLabel()
-
-    host = _WidgetUpdateHost()
+    host = _make_widget_update_host()
     pool = MagicMock()
     monkeypatch.setattr(
         "gui.mixins.app_update.QThreadPool.globalInstance", lambda: pool

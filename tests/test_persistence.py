@@ -348,20 +348,14 @@ def test_create_qsettings_honors_ini_override(tmp_path, monkeypatch):
 
 
 def test_secret_store_profile_scoped(monkeypatch):
-    store = {}
+    from tests.factories import MockKeyring
 
-    def mock_set(service, username, password):
-        store[username] = password
-
-    def mock_get(service, username):
-        return store.get(username, None)
-
-    def mock_delete(service, username):
-        store.pop(username, None)
-
-    monkeypatch.setattr("core.config_manager.keyring.set_password", mock_set)
-    monkeypatch.setattr("core.config_manager.keyring.get_password", mock_get)
-    monkeypatch.setattr("core.config_manager.keyring.delete_password", mock_delete)
+    kr = MockKeyring(default=None)  # type: ignore[arg-type]
+    monkeypatch.setattr("core.config_manager.keyring.set_password", kr.set_password)
+    monkeypatch.setattr("core.config_manager.keyring.get_password", kr.get_password)
+    monkeypatch.setattr(
+        "core.config_manager.keyring.delete_password", kr.delete_password
+    )
 
     assert SecretStore.set_secret("default", "api_key", "key_default") is True
     assert SecretStore.set_secret("work", "api_key", "key_work") is True
@@ -815,24 +809,15 @@ def test_reset_unmaterialized_monitor_advanced_flags_persists_empty(
 
 def test_secret_store_legacy_migration_thread_safe(monkeypatch):
     import concurrent.futures
+    import threading
+
+    from tests.factories import MockKeyring
 
     store: dict[str, str] = {"immich_api_key": "LEGACY_KEY"}
-    lock = __import__("threading").Lock()
-
-    class _MockKeyring:
-        def get_password(self, _svc, user):
-            with lock:
-                return store.get(user, "")
-
-        def set_password(self, _svc, user, val):
-            with lock:
-                store[user] = val
-
-        def delete_password(self, _svc, user):
-            with lock:
-                store.pop(user, None)
-
-    monkeypatch.setattr("core.config_manager._get_keyring", lambda: _MockKeyring())
+    monkeypatch.setattr(
+        "core.config_manager._get_keyring",
+        lambda: MockKeyring(store, lock=threading.Lock()),
+    )
 
     def _writer():
         return SecretStore.set_secret("default", "api_key", "NEW_KEY")
@@ -853,44 +838,32 @@ def test_secret_store_legacy_migration_thread_safe(monkeypatch):
 
 
 def test_explicit_empty_api_key_save_prevents_legacy_resurrection(monkeypatch):
+    from tests.factories import MockKeyring
+
     store: dict[str, str] = {"immich_api_key": "OLD_LEGACY"}
-
-    class _MockKeyring:
-        def get_password(self, _svc, user):
-            return store.get(user, "")
-
-        def set_password(self, _svc, user, val):
-            store[user] = val
-
-        def delete_password(self, _svc, user):
-            store.pop(user, None)
-
-    monkeypatch.setattr("core.config_manager._get_keyring", lambda: _MockKeyring())
+    monkeypatch.setattr("core.config_manager._get_keyring", lambda: MockKeyring(store))
     assert SecretStore.set_secret("default", "api_key", "") is True
     assert SecretStore.get_secret("default", "api_key") == ""
     assert "immich_api_key" not in store
 
 
 def test_copy_secrets_rolls_back_partial_writes_and_restores_previous(monkeypatch):
+    from tests.factories import MockKeyring
+
     store: dict[str, str] = {
         "src:api_key": "SRC_API",
         "src:admin_api_key": "SRC_ADMIN",
         "dst:api_key": "PREV_DST_API",
     }
 
-    class _MockKeyring:
-        def get_password(self, _svc, user):
-            return store.get(user, "")
+    def _fail_admin(user: str, _val: str) -> None:
+        if user == "dst:admin_api_key":
+            raise RuntimeError("keyring write failed")
 
-        def set_password(self, _svc, user, val):
-            if user == "dst:admin_api_key":
-                raise RuntimeError("keyring write failed")
-            store[user] = val
-
-        def delete_password(self, _svc, user):
-            store.pop(user, None)
-
-    monkeypatch.setattr("core.config_manager._get_keyring", lambda: _MockKeyring())
+    monkeypatch.setattr(
+        "core.config_manager._get_keyring",
+        lambda: MockKeyring(store, set_hook=_fail_admin),
+    )
     monkeypatch.delenv("IMMICH_GO_GUI_NO_KEYRING", raising=False)
 
     assert SecretStore.copy_secrets("src", "dst") is False

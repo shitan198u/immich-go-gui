@@ -213,9 +213,25 @@ def test_build_flatpak_script_triggers_linux_smoke_only():
 
 
 def test_non_packaging_script_does_not_trigger_smoke():
-    d = classify_changes(["scripts/bundle_codebase.py"])
+    d = classify_changes(["scripts/sync_version.py"])
     assert d.run_tests
     assert d.run_quality
+    assert not d.smoke_linux
+
+
+def test_setup_env_action_triggers_tests_and_all_smokes():
+    d = classify_changes([".github/actions/setup-env/action.yml"])
+    assert d.run_tests
+    assert d.run_quality
+    assert d.smoke_linux
+    assert d.smoke_windows
+    assert d.smoke_macos
+
+
+def test_build_docs_action_triggers_docs_check():
+    d = classify_changes([".github/actions/build-docs/action.yml"])
+    assert d.run_quality
+    assert d.run_docs
     assert not d.smoke_linux
 
 

@@ -140,34 +140,23 @@ def test_binary_manager_get_release_asset_url(monkeypatch):
 
     bm = BinaryManager(os_name="linux", arch="x86_64")
 
-    import json
+    from tests.factories import MockStreamResponse
 
-    class MockResponse:
-        status_code = 200
-        headers: dict = {}
-
-        def __enter__(self):
-            return self
-
-        def __exit__(self, *args):
-            return False
-
-        def iter_content(self, chunk_size=65536):
-            payload = {
-                "assets": [
-                    {
-                        "name": "immich-go_0.32.0_linux_x86_64.tar.gz",
-                        "browser_download_url": "https://github.com/simulot/immich-go/releases/download/v0.32.0/immich-go_0.32.0_linux_x86_64.tar.gz",
-                    }
-                ]
+    payload = {
+        "assets": [
+            {
+                "name": "immich-go_0.32.0_linux_x86_64.tar.gz",
+                "browser_download_url": "https://github.com/simulot/immich-go/releases/download/v0.32.0/immich-go_0.32.0_linux_x86_64.tar.gz",
             }
-            yield json.dumps(payload).encode("utf-8")
-
+        ]
+    }
     monkeypatch.delenv("GITHUB_TOKEN", raising=False)
     monkeypatch.delenv("GH_TOKEN", raising=False)
     monkeypatch.setattr(
         "requests.get",
-        lambda url, timeout=10, allow_redirects=False, stream=False: MockResponse(),
+        lambda url, timeout=10, allow_redirects=False, stream=False: MockStreamResponse(
+            payload
+        ),
     )
     url = bm.get_release_asset_url("0.32.0")
     assert "immich-go_0.32.0_linux_x86_64.tar.gz" in url
@@ -192,26 +181,14 @@ def test_binary_manager_get_download_url_matches_upstream_asset_naming():
 
 def test_binary_manager_sends_github_token_when_present(monkeypatch):
     from core.binary_manager import BinaryManager
+    from tests.factories import MockStreamResponse
 
     seen_headers: list[dict | None] = []
-
-    class MockResponse:
-        status_code = 200
-        headers: dict = {}
-
-        def __enter__(self):
-            return self
-
-        def __exit__(self, *args):
-            return False
-
-        def iter_content(self, chunk_size=65536):
-            yield b'{"assets": []}'
 
     def _fake_get(_url, timeout=10, headers=None, allow_redirects=False, stream=False):
         assert allow_redirects is False
         seen_headers.append(headers)
-        return MockResponse()
+        return MockStreamResponse(b'{"assets": []}')
 
     monkeypatch.setenv("GITHUB_TOKEN", "ghp_test_token")
     monkeypatch.setattr("requests.get", _fake_get)

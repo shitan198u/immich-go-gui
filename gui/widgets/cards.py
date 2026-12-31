@@ -1,6 +1,5 @@
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
-    QApplication,
     QFormLayout,
     QFrame,
     QHBoxLayout,
@@ -11,7 +10,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from theme import load_themed_icon
+from theme import active_theme, load_themed_icon
 
 
 class Card(QFrame):
@@ -90,11 +89,7 @@ def make_banner(text: str, *, tone: str = "info", theme: str | None = None) -> Q
     row.setContentsMargins(0, 0, 0, 0)
     row.setSpacing(10)
 
-    resolved_theme = theme
-    if resolved_theme is None:
-        app = QApplication.instance()
-        prop = app.property("theme") if app is not None else None
-        resolved_theme = str(prop) if prop in ("light", "dark") else "dark"
+    resolved_theme = theme if theme is not None else active_theme("dark")
 
     icon_name = "alert-triangle" if tone == "warning" else "info"
     icon_lbl = QLabel()

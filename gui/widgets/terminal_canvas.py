@@ -20,7 +20,40 @@ from PySide6.QtGui import (
 from PySide6.QtWidgets import QApplication, QMenu, QSizePolicy, QWidget
 
 from core.run_engine import load_alacritty_pty
-from theme import theme_tokens
+from theme import active_theme, theme_tokens
+
+_SPECIAL_KEYS: dict[int, bytes] = {
+    Qt.Key.Key_Return: b"\r",
+    Qt.Key.Key_Enter: b"\r",
+    Qt.Key.Key_Backspace: b"\x7f",
+    Qt.Key.Key_Tab: b"\t",
+    Qt.Key.Key_Backtab: b"\x1b[Z",
+    Qt.Key.Key_Escape: b"\x1b",
+    Qt.Key.Key_Home: b"\x1b[H",
+    Qt.Key.Key_End: b"\x1b[F",
+    Qt.Key.Key_Insert: b"\x1b[2~",
+    Qt.Key.Key_Delete: b"\x1b[3~",
+    Qt.Key.Key_PageUp: b"\x1b[5~",
+    Qt.Key.Key_PageDown: b"\x1b[6~",
+    Qt.Key.Key_F1: b"\x1bOP",
+    Qt.Key.Key_F2: b"\x1bOQ",
+    Qt.Key.Key_F3: b"\x1bOR",
+    Qt.Key.Key_F4: b"\x1bOS",
+    Qt.Key.Key_F5: b"\x1b[15~",
+    Qt.Key.Key_F6: b"\x1b[17~",
+    Qt.Key.Key_F7: b"\x1b[18~",
+    Qt.Key.Key_F8: b"\x1b[19~",
+    Qt.Key.Key_F9: b"\x1b[20~",
+    Qt.Key.Key_F10: b"\x1b[21~",
+    Qt.Key.Key_F11: b"\x1b[23~",
+    Qt.Key.Key_F12: b"\x1b[24~",
+}
+_ARROW_KEYS: dict[int, tuple[bytes, bytes]] = {
+    Qt.Key.Key_Up: (b"\x1b[A", b"\x1bOA"),
+    Qt.Key.Key_Down: (b"\x1b[B", b"\x1bOB"),
+    Qt.Key.Key_Right: (b"\x1b[C", b"\x1bOC"),
+    Qt.Key.Key_Left: (b"\x1b[D", b"\x1bOD"),
+}
 
 
 @dataclass(frozen=True)
@@ -158,10 +191,6 @@ class TerminalCanvas(QWidget):
         self._update_font_metrics()
 
         self._theme = "dark"
-        self._fg_color = QColor("#ECE7DD")
-        self._bg_color = QColor("#0B0D0E")
-        self._cursor_color = QColor("#4FB3A4")
-        self._selection_bg = QColor(79, 179, 164, 90)
         self._match_bg = QColor(229, 192, 123, 85)
         self._active_match_bg = QColor(225, 81, 46, 170)
         self._ansi16 = [QColor(h) for h in _ANSI_16_HEX]
@@ -219,11 +248,16 @@ class TerminalCanvas(QWidget):
     def current_grid_size(self) -> tuple[int, int]:
         return (self._cols, self._rows)
 
+    def _apply_session_theme(self, session: Any, tokens: dict[str, str]) -> None:
+        session.set_theme_colors(
+            _hex_to_rgb_tuple(tokens["terminal_text"]),
+            _hex_to_rgb_tuple(tokens["terminal_bg"]),
+            _hex_to_rgb_tuple(tokens["accent"]),
+        )
+
     def refresh_theme(self, theme: str | None = None) -> None:
         if theme is None:
-            app = QApplication.instance()
-            prop = app.property("theme") if app is not None else None
-            theme = str(prop) if prop in ("dark", "light") else "dark"
+            theme = active_theme("dark")
         self._theme = theme
         tokens = theme_tokens(theme)
         self._bg_color = QColor(tokens["terminal_bg"])
@@ -234,11 +268,7 @@ class TerminalCanvas(QWidget):
         self._color_cache.clear()
         if self._session is not None:
             try:
-                self._session.set_theme_colors(
-                    _hex_to_rgb_tuple(tokens["terminal_text"]),
-                    _hex_to_rgb_tuple(tokens["terminal_bg"]),
-                    _hex_to_rgb_tuple(tokens["accent"]),
-                )
+                self._apply_session_theme(self._session, tokens)
             except Exception:
                 pass
         self.update()
@@ -254,11 +284,7 @@ class TerminalCanvas(QWidget):
 
         tokens = theme_tokens(self._theme)
         try:
-            session.set_theme_colors(
-                _hex_to_rgb_tuple(tokens["terminal_text"]),
-                _hex_to_rgb_tuple(tokens["terminal_bg"]),
-                _hex_to_rgb_tuple(tokens["accent"]),
-            )
+            self._apply_session_theme(session, tokens)
             session.resize(self._cols, self._rows)
         except Exception:
             pass
@@ -718,38 +744,12 @@ class TerminalCanvas(QWidget):
         ctrl = bool(mods & Qt.KeyboardModifier.ControlModifier)
         alt = bool(mods & Qt.KeyboardModifier.AltModifier)
 
-        special: dict[int, bytes] = {
-            Qt.Key.Key_Return: b"\r",
-            Qt.Key.Key_Enter: b"\r",
-            Qt.Key.Key_Backspace: b"\x7f",
-            Qt.Key.Key_Tab: b"\t",
-            Qt.Key.Key_Backtab: b"\x1b[Z",
-            Qt.Key.Key_Escape: b"\x1b",
-            Qt.Key.Key_Up: b"\x1bOA" if app_cursor else b"\x1b[A",
-            Qt.Key.Key_Down: b"\x1bOB" if app_cursor else b"\x1b[B",
-            Qt.Key.Key_Right: b"\x1bOC" if app_cursor else b"\x1b[C",
-            Qt.Key.Key_Left: b"\x1bOD" if app_cursor else b"\x1b[D",
-            Qt.Key.Key_Home: b"\x1b[H",
-            Qt.Key.Key_End: b"\x1b[F",
-            Qt.Key.Key_Insert: b"\x1b[2~",
-            Qt.Key.Key_Delete: b"\x1b[3~",
-            Qt.Key.Key_PageUp: b"\x1b[5~",
-            Qt.Key.Key_PageDown: b"\x1b[6~",
-            Qt.Key.Key_F1: b"\x1bOP",
-            Qt.Key.Key_F2: b"\x1bOQ",
-            Qt.Key.Key_F3: b"\x1bOR",
-            Qt.Key.Key_F4: b"\x1bOS",
-            Qt.Key.Key_F5: b"\x1b[15~",
-            Qt.Key.Key_F6: b"\x1b[17~",
-            Qt.Key.Key_F7: b"\x1b[18~",
-            Qt.Key.Key_F8: b"\x1b[19~",
-            Qt.Key.Key_F9: b"\x1b[20~",
-            Qt.Key.Key_F10: b"\x1b[21~",
-            Qt.Key.Key_F11: b"\x1b[23~",
-            Qt.Key.Key_F12: b"\x1b[24~",
-        }
-        if key in special:
-            raw = special[key]
+        if key in _ARROW_KEYS:
+            normal, app = _ARROW_KEYS[key]
+            raw = app if app_cursor else normal
+            return (b"\x1b" + raw) if alt else raw
+        if key in _SPECIAL_KEYS:
+            raw = _SPECIAL_KEYS[key]
             return (b"\x1b" + raw) if alt else raw
 
         if ctrl and Qt.Key.Key_A <= key <= Qt.Key.Key_Z:

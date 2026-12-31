@@ -51,52 +51,46 @@ uv run scripts/capture_cli_help.py
 
 **When to run:** After upgrading immich-go or when adding a new tab/subcommand.
 
-## bundle_codebase.py
+## sync_version.py
 
-Bundles project source, configuration, `gui/`, `core/`, scripts, and test files into a single text file for LLM code review.
-
-**Usage:**
+Synchronizes the application version from `pyproject.toml` (SSOT) across versioned documentation markers (`<!-- x-release-please-version -->`).
 
 ```bash
-uv run scripts/bundle_codebase.py [output_path]         # Lean codebase profile (default)
-uv run scripts/bundle_codebase.py --full [output_path]   # Full profile (includes docs/, icons)
+uv run python scripts/sync_version.py          # Update files
+uv run python scripts/sync_version.py --check  # Verify in CI / pre-commit
 ```
 
-Default output: `immichgo_modules_bundle.txt`
+## sync_test_count.py
 
-**Bundled in Lean profile (default):**
-
-- Root entrypoints & configs: `app.py`, `theme.py`, `pyproject.toml`, `README.md`, `.gitignore`, `.pre-commit-config.yaml`
-- `core/` — all modules **including** `flags.toml`
-- `gui/` — all modules (`widgets/`, `tabs/`, `mixins/`, `main_window.py`, `browse_dialogs.py`)
-- `assets/` — `theme.qss`
-- `tests/` — suite, `conftest.py`, fixtures (`cli_help`, `command_states`)
-- `scripts/` — maintenance utilities
-- `packaging/`, `.github/` workflows
-
-**Excluded in Lean profile:** `.venv`, build/site caches, binary assets (`.png`/`.ico`), generated `*_bundle.txt` files, `docs/`, `.vscode/`, `assets/icons/*.svg`. Use `--full` to include docs and icons, or use `bundle_website_docs.py` for documentation review.
-
-## bundle_website_docs.py
-
-Bundles documentation and website files (`docs/`, `mkdocs.yml`, `overrides/`, root docs) into `immichgo_website_bundle.txt` for documentation review.
-
-**Usage:**
+Collects pytest test and module counts and keeps documentation metrics synchronized.
 
 ```bash
-uv run scripts/bundle_website_docs.py [output_path]
+uv run python scripts/sync_test_count.py --sync   # Update docs
+uv run python scripts/sync_test_count.py --check  # Verify in CI / pre-commit
 ```
 
-## generate_diff_bundle.py
+## generate_build_icons.py
 
-Generates a git diff bundle for code review.
-
-**Usage:**
+Generates platform packaging icons (`.ico` for Windows, `.icns` for macOS) from `immich-go-gui.png`.
 
 ```bash
-uv run scripts/generate_diff_bundle.py
+uv run python scripts/generate_build_icons.py
 ```
 
-Useful for sharing changes with reviewers or AI assistants without exposing the full repository.
+## verify_release_assets.py
+
+Verifies release asset presence, naming, and SHA-256 checksum manifest integrity during release publishing.
+
+```bash
+uv run python scripts/verify_release_assets.py --help
+```
+
+## scripts/e2e/
+
+Helper shell scripts for provisioning and running end-to-end verification against a disposable Immich Docker stack:
+
+- `scripts/e2e/dev_immich.sh` — manage a local disposable Immich server for interactive testing
+- `scripts/e2e/provision_immich.sh` — automated Immich provisioning used by CI real E2E smoke runs
 
 ## build_flatpak.sh
 

@@ -1,0 +1,65 @@
+name: 'Setup Build & Test Environment'
+description: 'Install Rust toolchain (for local alacritty_pty dep), cache Cargo artifacts, install uv + Python deps, and optionally install Linux desktop libraries.'
+
+inputs:
+  components:
+    description: 'Comma-separated Rust toolchain components (e.g. "rustfmt, clippy")'
+    required: false
+    default: ''
+  cache-key:
+    description: 'Cache key suffix for Swatinem/rust-cache'
+    required: false
+    default: ''
+  install-linux-deps:
+    description: 'Install base Linux Qt/EGL/XKB desktop dependencies (Linux only)'
+    required: false
+    default: 'false'
+  linux-extra-packages:
+    description: 'Additional apt packages to install alongside base Linux desktop dependencies'
+    required: false
+    default: ''
+
+runs:
+  using: 'composite'
+  steps:
+    - name: Setup Rust toolchain
+      uses: dtolnay/rust-toolchain@stable
+      with:
+        components: ${{ inputs.components }}
+
+    - name: Cache Rust build artifacts
+      uses: Swatinem/rust-cache@v2
+      with:
+        workspaces: crates/alacritty_pty
+        key: ${{ inputs.cache-key || runner.os }}
+
+    - name: Setup uv
+      uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+
+    - name: Install dependencies
+      shell: bash
+      run: uv sync --dev
+
+    - name: Install Linux Desktop Dependencies
+      if: inputs.install-linux-deps == 'true' && runner.os == 'Linux'
+      shell: bash
+      env:
+        EXTRA_PACKAGES: ${{ inputs.linux-extra-packages }}
+      run: |
+        set -euo pipefail
+        BASE_PACKAGES=(
+          libxkbcommon-x11-0
+          libxcb-cursor0
+          libegl1
+          libgl1
+          libxcb-xinerama0
+          libxcb-icccm4
+          libxcb-image0
+          libxcb-keysyms1
+          libxcb-render-util0
+          libxcb-shape0
+        )
+        # shellcheck disable=SC2206
+        read -r -a EXTRA_ARR <<< "$EXTRA_PACKAGES"
+        sudo apt-get update
+        sudo apt-get install -y "${BASE_PACKAGES[@]}" "${EXTRA_ARR[@]}"

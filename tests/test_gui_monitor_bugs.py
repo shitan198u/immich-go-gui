@@ -18,7 +18,7 @@ from PySide6.QtWidgets import (
 )
 
 from core.config_manager import default_secrets_path
-from core.models import RunRecord, RunStatus
+from core.models import RunStatus
 from core.monitor_config import MonitorConfig, MonitorConfigStore
 from core.monitor_state import MonitorState, MonitorStateStore
 from core.network import ConnectionTestResult
@@ -26,6 +26,7 @@ from core.network_awareness import NetworkStatus
 from core.profile_manager import create_profile
 from gui.mixins.monitor_mixin import MonitorMixin
 from gui.tabs.monitor_tab import FolderListWidget
+from tests.factories import make_run_record
 
 # ── 1. Folder removal order ───────────────────────────────────────────────────
 
@@ -385,23 +386,13 @@ def test_watcher_batch_ready_does_not_init_backends_and_snapshots_folders(
         staticmethod(lambda st, prof="default": saved.append((st, prof))),
     )
 
-    class _FakeSig:
-        def __init__(self):
-            self.calls = []
-
-        def emit(self, *args):
-            self.calls.append(args)
-
-    class _FakeSignals:
-        def __init__(self):
-            self.log_entry = _FakeSig()
-            self.run_requested = _FakeSig()
+    from tests.factories import FakeMonitorSignals
 
     class _Host(MonitorMixin):
         def __init__(self):
             self.monitor_config = MonitorConfig(folders=[str(folder)])
             self.monitor_state = MonitorState()
-            self._monitor_signals = _FakeSignals()
+            self._monitor_signals = FakeMonitorSignals()
             self._state_lock = threading.Lock()
             self._auto_pause_reason = None
             self._monitor_shutdown = False
@@ -529,14 +520,12 @@ def test_close_event_unwinds_active_connection_event_loop(gui, monkeypatch):
 
 
 def test_runs_page_clear_history_handles_oserror(gui, monkeypatch):
-    rec = RunRecord(
+    rec = make_run_record(
         run_id="r_err",
         profile_name=gui.app_config.profile_name,
         tab_key="stack",
         dry_run=True,
-        status=RunStatus.SUCCEEDED,
         display_command="immich-go stack",
-        started_at="2026-01-01T00:00:00+00:00",
     )
     gui.runs_page._displayed_record = rec
     warn_mock = MagicMock()
@@ -660,24 +649,14 @@ def test_watcher_batch_ready_drops_stale_state_after_profile_reload(
         staticmethod(lambda st, prof="default": saved.append((st, prof))),
     )
 
-    class _FakeSig:
-        def __init__(self):
-            self.calls = []
-
-        def emit(self, *args):
-            self.calls.append(args)
-
-    class _FakeSignals:
-        def __init__(self):
-            self.log_entry = _FakeSig()
-            self.run_requested = _FakeSig()
+    from tests.factories import FakeMonitorSignals
 
     class _Host(MonitorMixin):
         def __init__(self):
             self.monitor_config = MonitorConfig(folders=[str(folder)])
             self.monitor_state = MonitorState()
             self._monitor_state_gen = 1
-            self._monitor_signals = _FakeSignals()
+            self._monitor_signals = FakeMonitorSignals()
             self._state_lock = threading.Lock()
             self._auto_pause_reason = None
             self._monitor_shutdown = False
@@ -1056,17 +1035,7 @@ def test_watcher_batch_ready_discards_batch_when_owner_differs_from_profile(
         staticmethod(lambda st, prof="default": saved.append((st, prof))),
     )
 
-    class _FakeSig:
-        def __init__(self):
-            self.calls = []
-
-        def emit(self, *args):
-            self.calls.append(args)
-
-    class _FakeSignals:
-        def __init__(self):
-            self.log_entry = _FakeSig()
-            self.run_requested = _FakeSig()
+    from tests.factories import FakeMonitorSignals
 
     class _Host(MonitorMixin):
         def __init__(self):
@@ -1074,7 +1043,7 @@ def test_watcher_batch_ready_discards_batch_when_owner_differs_from_profile(
             self.monitor_state = MonitorState()
             self._monitor_state_owner = "A"
             self._monitor_state_gen = 1
-            self._monitor_signals = _FakeSignals()
+            self._monitor_signals = FakeMonitorSignals()
             self._state_lock = threading.Lock()
             self._auto_pause_reason = None
             self._monitor_shutdown = False
@@ -1277,8 +1246,6 @@ def test_open_monitor_log_folder_handles_oserror(gui, monkeypatch, tmp_path):
 def test_deferred_close_prompts_before_saving_edits_made_during_wait(gui, monkeypatch):
     from PySide6.QtWidgets import QMessageBox
 
-    from core.models import RunRecord, RunStatus
-
     prompts: list[str] = []
     saved: list[bool] = []
     monkeypatch.setattr(gui, "_pending_close_after_cancel", True, raising=False)
@@ -1296,15 +1263,12 @@ def test_deferred_close_prompts_before_saving_edits_made_during_wait(gui, monkey
         lambda **_k: (saved.append(True), True)[1],
     )
 
-    rec = RunRecord(
+    rec = make_run_record(
         run_id="r1",
-        profile_name="default",
-        tab_key="upload-folder",
         dry_run=True,
         display_command="immich-go upload from-folder --dry-run /photos",
         status=RunStatus.CANCELLED,
         exit_code=-1,
-        started_at="2026-01-01T00:00:00+00:00",
         finished_at="2026-01-01T00:00:01+00:00",
         log_path="",
     )
@@ -1451,7 +1415,6 @@ def test_binary_check_updates_keeps_checking_caption_during_local_probe(
 
 
 def test_tray_quit_double_re_deferral_preserves_quit_flag(gui, monkeypatch):
-    from core.models import RunRecord, RunStatus
 
     gui._pending_close_after_cancel = True
     gui._quit_on_deferred_close = True
@@ -1460,15 +1423,12 @@ def test_tray_quit_double_re_deferral_preserves_quit_flag(gui, monkeypatch):
     monkeypatch.setattr(gui, "has_unsaved_server_details", lambda: False)
     monkeypatch.setattr(gui, "_cancel_active_manual_run", lambda: False)
 
-    rec = RunRecord(
+    rec = make_run_record(
         run_id="r2",
-        profile_name="default",
-        tab_key="upload-folder",
         dry_run=True,
         display_command="immich-go upload from-folder --dry-run /photos",
         status=RunStatus.CANCELLED,
         exit_code=-1,
-        started_at="2026-01-01T00:00:00+00:00",
         finished_at="2026-01-01T00:00:01+00:00",
         log_path="",
     )

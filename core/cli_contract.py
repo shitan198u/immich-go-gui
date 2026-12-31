@@ -3,12 +3,11 @@
 Pure Python, Qt-free module.
 """
 
-import subprocess
+import subprocess  # noqa: F401 — monkeypatch seam for tests targeting core.cli_contract.subprocess.run
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from .appimage_detect import restore_appimage_ld_library_path
-from .binary_manager import TESTED_IMMICH_GO_VERSION, scrub_sensitive_env
+from .binary_manager import TESTED_IMMICH_GO_VERSION
 from .cli_help import (
     help_name_for_tab,
     load_help_fixture,
@@ -100,18 +99,13 @@ def check_fixtures(version: str = TESTED_IMMICH_GO_VERSION) -> CompatibilityRepo
 
 def collect_bool_defaults_from_binary(binary_path: Path) -> dict[str, dict[str, bool]]:
     """Run --help on each tab subcommand and parse bool flag defaults."""
+    from ._subprocess import run_probe
+
     result: dict[str, dict[str, bool]] = {}
     for tab_key, args in TAB_COMMANDS.items():
         cmd = [str(binary_path)] + args + ["--help"]
         try:
-            res = subprocess.run(
-                cmd,
-                env=restore_appimage_ld_library_path(scrub_sensitive_env()),
-                capture_output=True,
-                text=True,
-                timeout=5,
-                check=False,
-            )
+            res = run_probe(cmd)
             text = res.stdout if res.stdout else res.stderr
             result[tab_key] = parse_help_bool_defaults(text)
         except Exception:
@@ -132,6 +126,8 @@ def check_binary_help(
     Returns:
         CompatibilityReport: Compatibility results, including missing and unknown flags by tab.
     """
+    from ._subprocess import run_probe
+
     report = CompatibilityReport(version=version)
     matrix_entry = COMPATIBILITY_MATRIX.get(version, {})
     notes_val = matrix_entry.get("notes", "")
@@ -141,14 +137,7 @@ def check_binary_help(
         gui_allowed = TAB_ALLOWED_FLAGS.get(tab_key, set())
         cmd = [str(binary_path)] + args + ["--help"]
         try:
-            res = subprocess.run(
-                cmd,
-                env=restore_appimage_ld_library_path(scrub_sensitive_env()),
-                capture_output=True,
-                text=True,
-                timeout=5,
-                check=False,
-            )
+            res = run_probe(cmd)
             text = res.stdout if res.stdout else res.stderr
             binary_flags = parse_help_flags(text)
         except Exception as e:

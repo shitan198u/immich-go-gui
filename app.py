@@ -30,6 +30,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import logging
 import sys
 from pathlib import Path
@@ -142,37 +143,68 @@ def run_self_test() -> int:
         return 1
 
 
+@contextlib.contextmanager
+def _isolated_smoke_env(prefix: str, *, headless: bool = False):
+    """Temporarily point config/settings env vars at a fresh directory and clean up."""
+    import os
+    import shutil
+    import tempfile
+
+    keys = ["IMMICH_GO_GUI_CONFIG", "IMMICH_GO_GUI_SETTINGS_PATH"]
+    if headless:
+        keys.append("IMMICH_GO_GUI_HEADLESS")
+    prev = {k: os.environ.get(k) for k in keys}
+    temp_cfg_dir = Path(tempfile.mkdtemp(prefix=prefix))
+    os.environ["IMMICH_GO_GUI_CONFIG"] = str(temp_cfg_dir / "config.toml")
+    os.environ["IMMICH_GO_GUI_SETTINGS_PATH"] = str(temp_cfg_dir / "settings.ini")
+    if headless:
+        os.environ["IMMICH_GO_GUI_HEADLESS"] = "1"
+    try:
+        yield temp_cfg_dir
+    finally:
+        for k, val in prev.items():
+            if val is None:
+                os.environ.pop(k, None)
+            else:
+                os.environ[k] = val
+        shutil.rmtree(temp_cfg_dir, ignore_errors=True)
+
+
+def _ensure_qapp():
+    """Return (QApplication, own_app), defaulting Linux headless runs to offscreen."""
+    import os
+
+    from PySide6.QtWidgets import QApplication
+
+    app = QApplication.instance()
+    if app is not None:
+        return app, False
+    if (
+        sys.platform.startswith("linux")
+        and not os.environ.get("DISPLAY")
+        and not os.environ.get("WAYLAND_DISPLAY")
+    ):
+        os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+    return QApplication(sys.argv), True
+
+
 def run_terminal_smoke_test(timeout_seconds: float = 20.0) -> int:
     """Verify embedded alacritty_pty + TerminalCanvas PTY execution inside Qt."""
-    import os
+    app, _own_app = _ensure_qapp()
+    with _isolated_smoke_env("immich-smoke-cfg-"):
+        return _run_terminal_smoke_body(app, timeout_seconds)
+
+
+def _run_terminal_smoke_body(app, timeout_seconds: float) -> int:
     import shutil
     import tempfile
     import time
 
     temp_dir: Path | None = None
-    temp_cfg_dir: Path | None = None
-    prev_cfg_env = os.environ.get("IMMICH_GO_GUI_CONFIG")
-    prev_settings_env = os.environ.get("IMMICH_GO_GUI_SETTINGS_PATH")
     controller = None
     canvas = None
 
     try:
-        from PySide6.QtWidgets import QApplication
-
-        app = QApplication.instance()
-        if app is None:
-            if (
-                sys.platform.startswith("linux")
-                and not os.environ.get("DISPLAY")
-                and not os.environ.get("WAYLAND_DISPLAY")
-            ):
-                os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-            app = QApplication(sys.argv)
-
-        temp_cfg_dir = Path(tempfile.mkdtemp(prefix="immich-smoke-cfg-"))
-        os.environ["IMMICH_GO_GUI_CONFIG"] = str(temp_cfg_dir / "config.toml")
-        os.environ["IMMICH_GO_GUI_SETTINGS_PATH"] = str(temp_cfg_dir / "settings.ini")
-
         from core.models import CommandPlan, RunStatus
         from core.run_engine import RunController
         from gui.widgets.terminal_canvas import TerminalCanvas
@@ -273,16 +305,6 @@ def run_terminal_smoke_test(timeout_seconds: float = 20.0) -> int:
                 canvas.close()
             except Exception:
                 pass
-        if prev_cfg_env is None:
-            os.environ.pop("IMMICH_GO_GUI_CONFIG", None)
-        else:
-            os.environ["IMMICH_GO_GUI_CONFIG"] = prev_cfg_env
-        if prev_settings_env is None:
-            os.environ.pop("IMMICH_GO_GUI_SETTINGS_PATH", None)
-        else:
-            os.environ["IMMICH_GO_GUI_SETTINGS_PATH"] = prev_settings_env
-        if temp_cfg_dir is not None:
-            shutil.rmtree(temp_cfg_dir, ignore_errors=True)
         if temp_dir is not None:
             shutil.rmtree(temp_dir, ignore_errors=True)
 
@@ -433,7 +455,6 @@ def run_gui_smoke_test(
         QtMsgType,
         qInstallMessageHandler,
     )
-    from PySide6.QtWidgets import QApplication
 
     from core.logging_config import setup_logging
     from theme import set_fusion_style
@@ -486,16 +507,7 @@ def run_gui_smoke_test(
         prev_msg_handler = qInstallMessageHandler(_qt_msg_handler)
         msg_handler_installed = True
 
-        app = QApplication.instance()
-        own_app = app is None
-        if app is None:
-            if (
-                sys.platform.startswith("linux")
-                and not os.environ.get("DISPLAY")
-                and not os.environ.get("WAYLAND_DISPLAY")
-            ):
-                os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-            app = QApplication(sys.argv)
+        app, own_app = _ensure_qapp()
 
         if own_app:
             _configure_qt_app(app)

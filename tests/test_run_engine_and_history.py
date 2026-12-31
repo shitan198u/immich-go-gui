@@ -22,6 +22,7 @@ from core.run_history import (
     save_run_log,
     upsert_run_record,
 )
+from tests.factories import make_run_record
 
 
 def test_alacritty_pty_virtual_truecolor_search_and_export() -> None:
@@ -123,11 +124,9 @@ def test_run_history_pruning_delete_clear_and_reconcile(
 
     for idx in range(5):
         log_file = save_run_log(f"run_{idx}", f"log line {idx}", profile_name="default")
-        rec = RunRecord(
+        rec = make_run_record(
             run_id=f"run_{idx}",
-            profile_name="default",
-            tab_key="upload-folder",
-            dry_run=(idx % 2 == 0),
+            dry_run=idx % 2 == 0,
             status=RunStatus.RUNNING if idx == 4 else RunStatus.SUCCEEDED,
             display_command=f"immich-go upload {idx}",
             started_at=f"2026-01-0{idx + 1}T00:00:00+00:00",
@@ -170,14 +169,10 @@ def test_legacy_preferred_terminal_config_is_safely_ignored(
 def test_poll_preserves_alt_screen_on_normal_exit(tmp_path: Path, monkeypatch) -> None:
     monkeypatch.setenv("IMMICH_GO_GUI_CONFIG", str(tmp_path / "config.toml"))
     session = alacritty_pty.PtySession.new_virtual(cols=80, rows=12, scrollback=100)
-    record = RunRecord(
+    record = make_run_record(
         run_id="alt_norm_1",
-        profile_name="default",
-        tab_key="upload-folder",
-        dry_run=False,
         status=RunStatus.RUNNING,
         display_command="immich-go upload from-folder /tmp",
-        started_at="2026-01-01T00:00:00+00:00",
     )
 
     state: dict[str, int | None] = {"exit": None}
@@ -229,14 +224,10 @@ def test_poll_retries_persistence_without_losing_secrets(
     monkeypatch.setenv("IMMICH_GO_GUI_CONFIG", str(tmp_path / "config.toml"))
     session = alacritty_pty.PtySession.new_virtual(cols=80, rows=10, scrollback=100)
     session.feed_bytes(b"key=super_secret_value\r\n")
-    record = RunRecord(
+    record = make_run_record(
         run_id="retry_1",
-        profile_name="default",
-        tab_key="upload-folder",
-        dry_run=False,
         status=RunStatus.RUNNING,
         display_command="immich-go upload from-folder /tmp",
-        started_at="2026-01-01T00:00:00+00:00",
     )
 
     class _DoneProxy:
@@ -281,24 +272,22 @@ def test_reconcile_skips_live_owner_pid_and_rebase_updates_renamed_profile(
     import os
 
     monkeypatch.setenv("IMMICH_GO_GUI_CONFIG", str(tmp_path / "config.toml"))
-    live = RunRecord(
+    live = make_run_record(
         run_id="live_other",
         profile_name="alpha",
         tab_key="stack",
         dry_run=True,
         status=RunStatus.RUNNING,
         display_command="immich-go stack",
-        started_at="2026-01-01T00:00:00+00:00",
         owner_pid=os.getpid(),
     )
-    dead = RunRecord(
+    dead = make_run_record(
         run_id="dead_other",
         profile_name="alpha",
         tab_key="stack",
         dry_run=True,
         status=RunStatus.RUNNING,
         display_command="immich-go stack",
-        started_at="2026-01-01T00:00:00+00:00",
         owner_pid=9999999,
     )
     log_file = save_run_log("live_other", "hello", profile_name="alpha")
@@ -334,14 +323,12 @@ def test_read_paths_do_not_create_runs_directory(tmp_path: Path, monkeypatch) ->
     assert load_run_history("ghost") == []
     assert (
         read_run_log(
-            RunRecord(
+            make_run_record(
                 run_id="r0",
                 profile_name="ghost",
                 tab_key="stack",
                 dry_run=True,
-                status=RunStatus.SUCCEEDED,
                 display_command="immich-go stack",
-                started_at="2026-01-01T00:00:00+00:00",
             )
         )
         == ""
@@ -358,14 +345,12 @@ def test_read_paths_do_not_create_runs_directory(tmp_path: Path, monkeypatch) ->
     assert runs_dir.is_dir()
     assert log_path.is_file()
     upsert_run_record(
-        RunRecord(
+        make_run_record(
             run_id="r1",
             profile_name="ghost",
             tab_key="stack",
             dry_run=True,
-            status=RunStatus.SUCCEEDED,
             display_command="immich-go stack",
-            started_at="2026-01-01T00:00:00+00:00",
             log_path=str(log_path),
         )
     )
@@ -432,14 +417,12 @@ def test_poll_stages_final_status_across_retry_even_after_cancel(
         def terminate(self, _grace_ms: int = 1500) -> None:
             return None
 
-    record = RunRecord(
+    record = make_run_record(
         run_id="stage_retry_1",
-        profile_name="default",
         tab_key="stack",
         dry_run=True,
         status=RunStatus.RUNNING,
         display_command="immich-go stack",
-        started_at="2026-01-01T00:00:00+00:00",
     )
     ctrl = RunController(
         record=record,
@@ -478,25 +461,23 @@ def test_reconcile_rejects_reused_pid_with_mismatched_start_time(
     if real_start is None:
         pytest.skip("psutil process creation time unavailable")
 
-    reused = RunRecord(
+    reused = make_run_record(
         run_id="reused_pid",
         profile_name="alpha",
         tab_key="stack",
         dry_run=True,
         status=RunStatus.RUNNING,
         display_command="immich-go stack",
-        started_at="2026-01-01T00:00:00+00:00",
         owner_pid=os.getpid(),
         owner_start_time=real_start - 120.0,
     )
-    same = RunRecord(
+    same = make_run_record(
         run_id="same_owner",
         profile_name="alpha",
         tab_key="stack",
         dry_run=True,
         status=RunStatus.RUNNING,
         display_command="immich-go stack",
-        started_at="2026-01-01T00:00:00+00:00",
         owner_pid=os.getpid(),
         owner_start_time=real_start,
     )
@@ -516,14 +497,11 @@ def test_clear_run_history_saves_before_deleting_logs(
     monkeypatch.setenv("IMMICH_GO_GUI_CONFIG", str(tmp_path / "config.toml"))
     log_path = save_run_log("keep_me", "transcript", profile_name="default")
     upsert_run_record(
-        RunRecord(
+        make_run_record(
             run_id="keep_me",
-            profile_name="default",
             tab_key="stack",
             dry_run=True,
-            status=RunStatus.SUCCEEDED,
             display_command="immich-go stack",
-            started_at="2026-01-01T00:00:00+00:00",
             log_path=str(log_path),
         )
     )
@@ -547,14 +525,13 @@ def test_rename_profile_blocks_live_run_and_strict_rebase_error(
 
     monkeypatch.setenv("IMMICH_GO_GUI_CONFIG", str(tmp_path / "config.toml"))
     create_profile("alpha")
-    live = RunRecord(
+    live = make_run_record(
         run_id="live_rename",
         profile_name="alpha",
         tab_key="stack",
         dry_run=True,
         status=RunStatus.RUNNING,
         display_command="immich-go stack",
-        started_at="2026-01-01T00:00:00+00:00",
         owner_pid=os.getpid(),
         owner_start_time=process_start_time(os.getpid()),
     )
@@ -575,14 +552,11 @@ def test_upsert_run_record_uses_strict_read_and_preserves_existing_history(
     from core.run_history import history_file_path
 
     monkeypatch.setenv("IMMICH_GO_GUI_CONFIG", str(tmp_path / "config.toml"))
-    first = RunRecord(
+    first = make_run_record(
         run_id="keep_history",
-        profile_name="default",
         tab_key="stack",
         dry_run=True,
-        status=RunStatus.SUCCEEDED,
         display_command="immich-go stack",
-        started_at="2026-01-01T00:00:00+00:00",
     )
     upsert_run_record(first)
     hist_path = history_file_path("default")
@@ -591,9 +565,8 @@ def test_upsert_run_record_uses_strict_read_and_preserves_existing_history(
     monkeypatch.setattr(
         "tomllib.loads", lambda _s: (_ for _ in ()).throw(OSError("EIO"))
     )
-    second = RunRecord(
+    second = make_run_record(
         run_id="new_run",
-        profile_name="default",
         tab_key="stack",
         dry_run=True,
         status=RunStatus.RUNNING,
@@ -668,14 +641,12 @@ def test_cancel_skips_fallback_kill_when_child_pid_identity_mismatched(
         def snapshot(self) -> object:
             return SimpleNamespace(alt_screen=False)
 
-    record = RunRecord(
+    record = make_run_record(
         run_id="pid_reuse",
-        profile_name="default",
         tab_key="stack",
         dry_run=True,
         status=RunStatus.RUNNING,
         display_command="immich-go stack",
-        started_at="2026-01-01T00:00:00+00:00",
     )
     ctrl = RunController(
         record=record,
@@ -805,14 +776,11 @@ def test_alt_screen_frame_masks_trailing_secret_prefix(monkeypatch) -> None:
         def export_plain_text(self, _include_history: bool = True) -> str:
             return "exited\n"
 
-    rec = RunRecord(
+    rec = make_run_record(
         run_id="alt_prefix",
-        profile_name="default",
-        tab_key="upload-folder",
         dry_run=True,
         status=RunStatus.RUNNING,
         display_command="immich-go upload",
-        started_at="2026-01-01T00:00:00+00:00",
     )
     ctrl = RunController(
         record=rec,
@@ -866,14 +834,12 @@ def test_run_controller_waits_for_output_drain_after_exit(monkeypatch) -> None:
         def export_plain_text(self, _include_history: bool = True) -> str:
             return str(state["text"])
 
-    rec = RunRecord(
+    rec = make_run_record(
         run_id="drain_wait",
-        profile_name="default",
         tab_key="stack",
         dry_run=True,
         status=RunStatus.RUNNING,
         display_command="immich-go stack",
-        started_at="2026-01-01T00:00:00+00:00",
     )
     ctrl = RunController(
         record=rec,
@@ -940,14 +906,11 @@ def test_start_reservation_does_not_prune_existing_history_on_spawn_error(
         lp = save_run_log(run_id, f"log {idx}", profile_name="default")
         log_paths.append(lp)
         upsert_run_record(
-            RunRecord(
+            make_run_record(
                 run_id=run_id,
-                profile_name="default",
                 tab_key="stack",
                 dry_run=True,
-                status=RunStatus.SUCCEEDED,
                 display_command="immich-go stack",
-                started_at="2026-01-01T00:00:00+00:00",
                 log_path=str(lp),
             )
         )
@@ -1011,14 +974,12 @@ def test_poll_freezes_exit_status_before_drain_cancel(monkeypatch) -> None:
         def terminate(self, _grace_ms: int = 1500) -> None:
             return None
 
-    rec = RunRecord(
+    rec = make_run_record(
         run_id="freeze_after_exit",
-        profile_name="default",
         tab_key="stack",
         dry_run=True,
         status=RunStatus.RUNNING,
         display_command="immich-go stack",
-        started_at="2026-01-01T00:00:00+00:00",
     )
     ctrl = RunController(
         record=rec,
@@ -1040,14 +1001,12 @@ def test_poll_freezes_exit_status_before_drain_cancel(monkeypatch) -> None:
         def poll_exit(self) -> int | None:
             return state2["exit"]
 
-    rec2 = RunRecord(
+    rec2 = make_run_record(
         run_id="cancel_before_exit",
-        profile_name="default",
         tab_key="stack",
         dry_run=True,
         status=RunStatus.RUNNING,
         display_command="immich-go stack",
-        started_at="2026-01-01T00:00:00+00:00",
     )
     ctrl2 = RunController(
         record=rec2,
@@ -1074,21 +1033,17 @@ def test_clear_run_history_preserves_live_running_record(
     done_log = save_run_log("done_1", "done", profile_name="default")
     live_log = save_run_log("live_1", "running", profile_name="default")
     upsert_run_record(
-        RunRecord(
+        make_run_record(
             run_id="done_1",
-            profile_name="default",
             tab_key="stack",
             dry_run=True,
-            status=RunStatus.SUCCEEDED,
             display_command="immich-go stack",
-            started_at="2026-01-01T00:00:00+00:00",
             log_path=str(done_log),
         )
     )
     upsert_run_record(
-        RunRecord(
+        make_run_record(
             run_id="live_1",
-            profile_name="default",
             tab_key="stack",
             dry_run=True,
             status=RunStatus.RUNNING,
@@ -1117,14 +1072,11 @@ def test_read_run_log_refuses_path_outside_runs_dir(
     secret = tmp_path / "secret.txt"
     secret.write_text("top secret", encoding="utf-8")
 
-    record = RunRecord(
+    record = make_run_record(
         run_id="evil",
-        profile_name="default",
         tab_key="stack",
         dry_run=True,
-        status=RunStatus.SUCCEEDED,
         display_command="immich-go stack",
-        started_at="2026-01-01T00:00:00+00:00",
         log_path=str(secret),
     )
     assert read_run_log(record) == ""
@@ -1135,14 +1087,11 @@ def test_read_run_log_refuses_path_outside_runs_dir(
 
     # A legitimate in-dir log still reads and deletes.
     good = save_run_log("ok1", "hello", profile_name="default")
-    legit = RunRecord(
+    legit = make_run_record(
         run_id="ok1",
-        profile_name="default",
         tab_key="stack",
         dry_run=True,
-        status=RunStatus.SUCCEEDED,
         display_command="immich-go stack",
-        started_at="2026-01-01T00:00:00+00:00",
         log_path=str(good),
     )
     assert read_run_log(legit) == "hello\n"
@@ -1159,14 +1108,12 @@ def test_history_delete_clear_prune_ignore_poisoned_profile_name(
     victim_log = save_run_log("v1", "victim secret", profile_name="personal")
 
     # Poisoned record stored under "work" claiming profile_name="personal".
-    poisoned = RunRecord(
+    poisoned = make_run_record(
         run_id="p1",
         profile_name="personal",
         tab_key="stack",
         dry_run=True,
-        status=RunStatus.SUCCEEDED,
         display_command="immich-go stack",
-        started_at="2026-01-01T00:00:00+00:00",
         log_path=str(victim_log),
     )
     from core.run_history import _save_history_list
@@ -1182,12 +1129,11 @@ def test_history_delete_clear_prune_ignore_poisoned_profile_name(
     # Pruning under "work" must not delete personal's log either.
     _save_history_list([poisoned], "work")
     upsert_run_record(
-        RunRecord(
+        make_run_record(
             run_id="w_new",
             profile_name="work",
             tab_key="stack",
             dry_run=True,
-            status=RunStatus.SUCCEEDED,
             display_command="immich-go stack",
             started_at="2026-01-02T00:00:00+00:00",
         ),

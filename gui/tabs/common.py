@@ -132,7 +132,7 @@ def add_album_options(
     host, form: FormSection, tab_key: str, *, into_album_placeholder: str
 ) -> None:
     """Add folder-as-album and into-album rows using options from flags.toml."""
-    options = _flag_options(tab_key, "folder-album", ("NONE", "FOLDER", "PATH"))
+    options = _flag_options(tab_key, "folder-album")
     c_album = QComboBox()
     c_album.addItems(options)
     _apply_combo_option_tooltips(c_album, _OPTION_TOOLTIPS.get("folder-album", {}))
@@ -162,31 +162,13 @@ def add_stack_combos(
     ),
 ) -> None:
     """Add burst, RAW+JPEG, and HEIC+JPEG combo boxes from the flag registry."""
-    specs: list[tuple[str, str, tuple[str, ...]]] = [
-        (
-            "manage-burst",
-            labels[0],
-            ("NoStack", "Stack", "StackKeepRaw", "StackKeepJPEG"),
-        ),
-    ]
+    specs: list[tuple[str, str]] = [("manage-burst", labels[0])]
     if include_raw:
-        specs.append(
-            (
-                "manage-raw-jpeg",
-                labels[1],
-                ("NoStack", "KeepRaw", "KeepJPG", "StackCoverRaw", "StackCoverJPG"),
-            )
-        )
-    specs.append(
-        (
-            "manage-heic-jpeg",
-            labels[2],
-            ("NoStack", "KeepHeic", "KeepJPG", "StackCoverHeic", "StackCoverJPG"),
-        )
-    )
-    for key, label, fallback_opts in specs:
+        specs.append(("manage-raw-jpeg", labels[1]))
+    specs.append(("manage-heic-jpeg", labels[2]))
+    for key, label in specs:
         combo = QComboBox()
-        combo.addItems(_flag_options(tab_key, key, fallback_opts))
+        combo.addItems(_flag_options(tab_key, key))
         _apply_combo_option_tooltips(combo, _OPTION_TOOLTIPS.get(key, {}))
         host.inputs[tab_key][key] = combo
         form.add_row(label, combo)
@@ -206,11 +188,86 @@ def add_archive_destination_row(
     )
 
 
+def add_readonly_server_card(
+    host,
+    lay: QVBoxLayout,
+    tab_key: str,
+    *,
+    card_title: str,
+    field_label: str,
+    hint: str,
+) -> Card:
+    """Build a read-only server URL card backed by Configuration tab settings."""
+    card = Card(card_title)
+    form = FormSection()
+    t_server = QLineEdit()
+    t_server.setEnabled(False)
+    t_server.setText("Not Configured")
+    host.inputs[tab_key]["target-server"] = t_server
+    form.add_row(field_label, t_server, hint)
+    card.layout.addLayout(form)
+    lay.addWidget(card)
+    return card
+
+
+def add_immich_filter_rows(
+    host, form: FormSection, tab_key: str, *, albums_label: str
+) -> None:
+    """Add date range and album filter rows shared by Immich source tabs."""
+    d_range = QLineEdit()
+    d_range.setPlaceholderText("2023-01-01,2023-12-31")
+    host.inputs[tab_key]["from-date-range"] = d_range
+    form.add_row(
+        "Date Range Filter",
+        host._wrap_with_field_error(tab_key, "from-date-range", d_range),
+    )
+
+    t_albums = QLineEdit()
+    t_albums.setPlaceholderText("Family, Travel")
+    host.inputs[tab_key]["from-albums"] = t_albums
+    form.add_row(albums_label, t_albums)
+
+
 def finalize_tab_page(host, lay: QVBoxLayout, tab_key: str, page: QWidget) -> QWidget:
     """Append the tab's Advanced Flags card and trailing stretch."""
     lay.addWidget(host._build_advanced_flags_card(tab_key))
     lay.addStretch()
     return page
+
+
+def build_simple_upload_tab(
+    host,
+    tab_key: str,
+    *,
+    source_label: str,
+    source_placeholder: str,
+    buttons: tuple[tuple[str, object], ...],
+    hint: str | None = None,
+    host_attr: str | None = None,
+    into_album_placeholder: str | None = None,
+) -> QWidget:
+    """Build a standard upload tab (Source Configuration + optional album + stack options)."""
+    page, lay = create_tab_page(host, tab_key)
+    add_source_path_card(
+        host,
+        lay,
+        tab_key,
+        label=source_label,
+        placeholder=source_placeholder,
+        hint=hint,
+        host_attr=host_attr,
+        buttons=buttons,
+    )
+    card = Card("Options")
+    form = FormSection()
+    if into_album_placeholder is not None:
+        add_album_options(
+            host, form, tab_key, into_album_placeholder=into_album_placeholder
+        )
+    add_stack_combos(host, form, tab_key)
+    card.layout.addLayout(form)
+    lay.addWidget(card)
+    return finalize_tab_page(host, lay, tab_key, page)
 
 
 def build_simple_archive_tab(
@@ -247,8 +304,8 @@ def _apply_combo_option_tooltips(combo: QComboBox, tips: dict[str, str]) -> None
             combo.setItemData(idx, tip, Qt.ItemDataRole.ToolTipRole)
 
 
-def _flag_options(tab_key: str, flag_key: str, fallback: tuple[str, ...]) -> list[str]:
+def _flag_options(tab_key: str, flag_key: str) -> list[str]:
     for flag_def in REGISTRY.flags.get(tab_key, ()):
         if flag_def.key == flag_key and flag_def.options:
             return list(flag_def.options)
-    return list(fallback)
+    raise KeyError(f"No options defined in core/flags.toml for {tab_key}.{flag_key}")

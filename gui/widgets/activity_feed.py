@@ -9,7 +9,6 @@ from collections import deque
 from PySide6.QtCore import Qt, QTimer
 from PySide6.QtGui import QColor, QFont, QTextCharFormat, QTextCursor
 from PySide6.QtWidgets import (
-    QApplication,
     QFrame,
     QHBoxLayout,
     QLabel,
@@ -19,16 +18,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from theme import detect_system_theme, theme_tokens
-
-
-def _active_theme_name() -> str:
-    app = QApplication.instance()
-    if app is not None:
-        prop = app.property("theme")
-        if prop in ("light", "dark"):
-            return str(prop)
-    return detect_system_theme()
+from theme import active_theme, theme_tokens
 
 
 class ActivityEntry:
@@ -95,23 +85,21 @@ class ActivityFeed(QFrame):
     def _format_for_level(self, level: str, tokens: dict) -> QTextCharFormat:
         fmt = QTextCharFormat()
         fmt.setFontFamilies(["Consolas", "Courier New", "monospace"])
-        if level == "error":
-            fmt.setForeground(QColor("#ef4444"))
-        elif level == "warn":
-            fmt.setForeground(QColor(tokens.get("warning", "#f59e0b")))
-        elif level == "success":
-            fmt.setForeground(QColor("#22c55e"))
-        elif level == "progress":
-            fmt.setForeground(QColor(tokens.get("accent", "#3b82f6")))
-        elif level == "summary":
-            fmt.setForeground(QColor("#a855f7"))
+        level_tokens = {
+            "error": "status_err",
+            "warn": "warning",
+            "success": "status_ok",
+            "progress": "accent",
+            "summary": "status_summary",
+        }
+        token_key = level_tokens.get(level, "text")
+        fmt.setForeground(QColor(tokens[token_key]))
+        if level == "summary":
             fmt.setFontWeight(QFont.Weight.Bold)
-        else:
-            fmt.setForeground(QColor(tokens.get("text", "#18222C")))
         return fmt
 
     def _append_entries(self, entries: list[ActivityEntry]) -> None:
-        tokens = theme_tokens(_active_theme_name())
+        tokens = theme_tokens(active_theme())
         cursor = self._text.textCursor()
         cursor.movePosition(QTextCursor.MoveOperation.End)
         for entry in entries:
@@ -184,14 +172,15 @@ class ProgressCard(QFrame):
 
     def _apply_status_style(self) -> None:
         tone = getattr(self, "_status_tone", "idle")
-        color_map = {
-            "idle": theme_tokens(_active_theme_name())["text_muted"],
-            "running": "#3b82f6",
-            "paused": "#f59e0b",
-            "complete_ok": "#22c55e",
-            "complete_err": "#f59e0b",
+        tokens = theme_tokens(active_theme())
+        tone_tokens = {
+            "idle": "text_muted",
+            "running": "status_info",
+            "paused": "status_warn",
+            "complete_ok": "status_ok",
+            "complete_err": "status_warn",
         }
-        color = color_map.get(tone, color_map["idle"])
+        color = tokens[tone_tokens.get(tone, "text_muted")]
         self.status_label.setStyleSheet(
             f"font-size: 14px; font-weight: 700; color: {color};"
         )

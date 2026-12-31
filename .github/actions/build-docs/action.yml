@@ -1,0 +1,27 @@
+name: 'Build and Check Docs'
+description: 'Build MkDocs site strictly and validate links/assets offline with lychee.'
+
+runs:
+  using: 'composite'
+  steps:
+    - name: Build docs
+      shell: bash
+      run: uv run mkdocs build --strict
+
+    # mkdocs --strict validates markdown links, not image src attributes.
+    # lychee catches missing local assets (favicon, screenshots) and broken URLs.
+    - name: Link and asset check
+      uses: lycheeverse/lychee-action@v2
+      with:
+        args: >-
+          --offline
+          --include-fragments
+          --root-dir ${{ github.workspace }}/site
+          --index-files index.html,.
+          --remap '^file://.*/site/immich-go-gui(/.*)?$ file://${{ github.workspace }}/site$1'
+          --exclude-path site/assets/javascripts
+          --exclude-path site/assets/stylesheets
+          --exclude-path site/search
+          --exclude 'https://shitan198u.github.io/immich-go-gui/.*'
+          'site/**/*.html'
+        fail: true

@@ -71,13 +71,18 @@ def theme_tokens(theme: str) -> dict:
             "text_muted": "#97A1AA",
             "text_faint": "#6B757D",
             "accent": "#4FB3A4",
-            "accent_hover": "#6FD6C5",
             "accent_subtle": "#17332F",
             "primary": "#E1512E",
             "primary_hover": "#F1603D",
             "primary_subtle": "#3A1D15",
             "on_primary": "#FFFFFF",
             "warning": "#E5C07B",
+            "status_ok": "#22C55E",
+            "status_warn": "#F59E0B",
+            "status_err": "#EF4444",
+            "status_info": "#3B82F6",
+            "status_summary": "#A855F7",
+            "footer_err": "#E06C75",
             "button_bg": "#20262B",
             "button_hover": "#2A3238",
             "scrollbar": "#0E1113",
@@ -98,13 +103,18 @@ def theme_tokens(theme: str) -> dict:
         "text_muted": "#5D6B7A",
         "text_faint": "#7C8794",
         "accent": "#0F766E",
-        "accent_hover": "#14B8A6",
         "accent_subtle": "#E4F5F2",
         "primary": "#C2410C",
         "primary_hover": "#EA580C",
         "primary_subtle": "#FFEDD5",
         "on_primary": "#FFFFFF",
         "warning": "#B45309",
+        "status_ok": "#22C55E",
+        "status_warn": "#F59E0B",
+        "status_err": "#EF4444",
+        "status_info": "#3B82F6",
+        "status_summary": "#A855F7",
+        "footer_err": "#EF4444",
         "button_bg": "#EEF1F4",
         "button_hover": "#E2E7EC",
         "scrollbar": "#EEF1F4",
@@ -112,6 +122,18 @@ def theme_tokens(theme: str) -> dict:
         "terminal_bg": "#111827",
         "terminal_text": "#F9FAFB",
     }
+
+
+def active_theme(fallback: str | None = None) -> str:
+    """Return the active application theme ('light' or 'dark')."""
+    app = QApplication.instance()
+    if app is not None:
+        prop = app.property("theme")
+        if prop in ("light", "dark"):
+            return str(prop)
+    if fallback is not None:
+        return fallback
+    return detect_system_theme()
 
 
 _ASSETS_DIR = os.path.join(os.path.dirname(__file__), "assets")

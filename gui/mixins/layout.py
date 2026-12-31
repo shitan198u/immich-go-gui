@@ -162,15 +162,6 @@ def _build_lazy_tab_widget(host, tab_key: str) -> QWidget:
 
 
 class LayoutMixin:
-    TAB_KEYS: ClassVar[list[str]] = [
-        "config",
-        "upload",
-        "archive",
-        "stack",
-        "monitor",
-        "runs",
-    ]
-
     def _get_active_tab_key(self) -> str:
         idx = self.stacked_widget.currentIndex()
         if idx == 0:

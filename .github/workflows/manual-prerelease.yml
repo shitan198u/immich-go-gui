@@ -56,25 +56,12 @@ jobs:
           persist-credentials: false
           token: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Setup Rust toolchain
-        uses: dtolnay/rust-toolchain@stable
-
-      - name: Cache Rust build artifacts
-        uses: Swatinem/rust-cache@v2
+      - name: Setup environment
+        uses: ./.github/actions/setup-env
         with:
-          workspaces: crates/alacritty_pty
-          key: manual-prerelease
-
-      - name: Setup uv
-        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
-
-      - name: Install dependencies & dev tools
-        run: uv sync --dev
-
-      - name: Install Linux Desktop Dependencies
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y libxkbcommon-x11-0 libxcb-cursor0 xvfb libegl1 libgl1 libxcb-xinerama0 libxcb-icccm4 libxcb-image0 libxcb-keysyms1 libxcb-render-util0 libxcb-shape0
+          cache-key: manual-prerelease
+          install-linux-deps: 'true'
+          linux-extra-packages: 'xvfb'
 
       - name: Configure Git
         run: |

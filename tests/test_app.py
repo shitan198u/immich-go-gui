@@ -5,6 +5,7 @@ from types import SimpleNamespace
 
 import app as app_module
 import core.flag_registry as flag_registry_module
+from tests.factories import make_run_record
 
 
 def test_exception_hook_installed(monkeypatch):
@@ -110,7 +111,7 @@ def test_run_terminal_smoke_test_launch_failure(tmp_path, monkeypatch, capsys):
 
 
 def test_run_terminal_smoke_test_timeout(tmp_path, monkeypatch, capsys):
-    from core.models import RunRecord, RunStatus
+    from core.models import RunStatus
 
     class _HungSession:
         def set_theme_colors(self, *_args):
@@ -162,14 +163,11 @@ def test_run_terminal_smoke_test_timeout(tmp_path, monkeypatch, capsys):
     class _HungController:
         finished = False
         session = _HungSession()
-        record = RunRecord(
+        record = make_run_record(
             run_id="hung",
-            profile_name="default",
-            tab_key="upload-folder",
             dry_run=True,
             status=RunStatus.RUNNING,
             display_command="hung",
-            started_at="2026-01-01T00:00:00+00:00",
         )
 
         def poll(self):

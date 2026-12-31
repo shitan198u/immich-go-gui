@@ -21,7 +21,6 @@ class AdvancedFlagRow(QWidget):
 
         display_label = getattr(def_, "label", "") or f"--{def_.flag}"
         self.enable = QCheckBox(display_label)
-        self.enable.setObjectName("AdvancedFlagEnable")
         self.enable.setChecked(False)
         tooltip = self.def_.hint or self.def_.label
         self.enable.setToolTip(tooltip)

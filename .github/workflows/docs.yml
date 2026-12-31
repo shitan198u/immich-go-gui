@@ -26,53 +26,19 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
 
-      - name: Setup Rust toolchain
-        uses: dtolnay/rust-toolchain@stable
-
-      - name: Cache Rust build artifacts
-        uses: Swatinem/rust-cache@v2
+      - name: Setup environment
+        uses: ./.github/actions/setup-env
         with:
-          workspaces: crates/alacritty_pty
-          key: docs
-
-      - name: Install uv
-        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
-
-      - name: Install dependencies
-        run: uv sync --dev
-
-      - name: Install Linux Desktop Dependencies
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y libxkbcommon-x11-0 libxcb-cursor0 libegl1 libgl1 \
-            libxcb-xinerama0 libxcb-icccm4 libxcb-image0 libxcb-keysyms1 \
-            libxcb-render-util0 libxcb-shape0
+          cache-key: docs
+          install-linux-deps: 'true'
 
       - name: Synchronize Test Counts in Documentation
         env:
           QT_QPA_PLATFORM: offscreen
         run: uv run python scripts/sync_test_count.py --sync
 
-      - name: Build docs
-        run: uv run mkdocs build --strict
-
-      # mkdocs --strict validates markdown links, not image src attributes.
-      # lychee catches missing local assets (favicon, screenshots) and broken URLs.
-      - name: Link and asset check
-        uses: lycheeverse/lychee-action@v2
-        with:
-          args: >-
-            --offline
-            --include-fragments
-            --root-dir ${{ github.workspace }}/site
-            --index-files index.html,.
-            --remap '^file://.*/site/immich-go-gui(/.*)?$ file://${{ github.workspace }}/site$1'
-            --exclude-path site/assets/javascripts
-            --exclude-path site/assets/stylesheets
-            --exclude-path site/search
-            --exclude 'https://shitan198u.github.io/immich-go-gui/.*'
-            'site/**/*.html'
-          fail: true
+      - name: Build and verify docs
+        uses: ./.github/actions/build-docs
 
       - name: Upload Pages artifact
         uses: actions/upload-pages-artifact@v5

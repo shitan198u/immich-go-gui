@@ -13,50 +13,9 @@ import pytest
 from core.cli_schema import TAB_COMMANDS
 from core.command_builder import build_plan_from_state, collect_paths
 from core.flag_registry import REGISTRY
-
-IMMICH_SOURCE_TABS = ("upload-immich", "archive-immich")
-
-
-def _config_state():
-    """Build the standard configuration state used by plan invariant tests.
-
-    Returns:
-        dict: Configuration values for the server, API keys, SSL handling, and client timeout.
-    """
-    return {
-        "server": "http://localhost:2283",
-        "api_key": "k",
-        "admin_api_key": "a",
-        "skip-ssl": False,
-        "client_timeout_minutes": 60,
-    }
-
-
-def _tab_state(tab_key, tmp_path):
-    """Build representative tab-specific state for plan invariant tests.
-
-    Parameters:
-        tab_key (str): The tab identifier used to determine which state fields to include.
-        tmp_path (path-like): Temporary directory used to construct source and output paths.
-
-    Returns:
-        dict: State containing applicable source paths, output paths, and Immich source credentials.
-    """
-    state: dict = {}
-    if tab_key != "stack" and tab_key != "archive-immich":
-        state["path"] = str(tmp_path / "src")
-    if tab_key in (
-        "archive-folder",
-        "archive-gp",
-        "archive-icloud",
-        "archive-picasa",
-        "archive-immich",
-    ):
-        state["write-to"] = str(tmp_path / "out")
-    if tab_key in IMMICH_SOURCE_TABS:
-        state["from-server"] = "http://src:2283"
-        state["from-api-key"] = "fk"
-    return state
+from tests.factories import IMMICH_SOURCE_TABS
+from tests.factories import make_config_state as _config_state
+from tests.factories import make_tab_state as _tab_state
 
 
 @pytest.mark.parametrize("tab_key", sorted(REGISTRY.tabs))

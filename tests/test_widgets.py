@@ -304,6 +304,31 @@ def test_droppable_widgets_ignore_non_local_drops(qapp):
         ev.acceptProposedAction.assert_not_called()
 
 
+def test_droppable_widgets_accept_uri_list_drag_enter(qapp, qtbot):
+    """Ensure Shiboken dispatches dragEnterEvent for text/uri-list-only drags."""
+    from PySide6.QtCore import QCoreApplication, QMimeData, QPoint, Qt
+    from PySide6.QtGui import QDragEnterEvent
+
+    from gui.widgets.droppable import DroppableLineEdit, DroppablePlainTextEdit
+
+    mime = QMimeData()
+    mime.setData("text/uri-list", b"file:///path/to/photos\r\n")
+    assert mime.hasUrls()
+    assert not mime.hasFormat("text/plain")
+    for widget in (DroppableLineEdit(), DroppablePlainTextEdit()):
+        qtbot.addWidget(widget)
+        ev = QDragEnterEvent(
+            QPoint(5, 5),
+            Qt.DropAction.CopyAction,
+            mime,
+            Qt.MouseButton.LeftButton,
+            Qt.KeyboardModifier.NoModifier,
+        )
+        target = widget.viewport() if hasattr(widget, "viewport") else widget
+        QCoreApplication.sendEvent(target, ev)
+        assert ev.isAccepted(), f"{type(widget).__name__} rejected URI drag"
+
+
 def test_activity_feed_show_title_false_omits_inner_heading(qapp):
     from PySide6.QtWidgets import QLabel
 

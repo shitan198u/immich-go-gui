@@ -68,7 +68,6 @@ if TYPE_CHECKING:
         collect_paths,
         collect_safety_warnings,
         mask_command_for_display,
-        validate_date_range,
         validate_state,
         validate_state_light,
     )
@@ -104,9 +103,6 @@ if TYPE_CHECKING:
         RunnerState,
         count_pending_files,
         run_folder_upload,
-    )
-    from .folder_runner import (
-        UploadResult as MonitorUploadResult,
     )
     from .folder_watcher import (
         DebounceFileQueue,
@@ -226,7 +222,6 @@ _EXPORT_MAP: dict[str, tuple[str, str]] = {
     "collect_paths": (".command_builder", "collect_paths"),
     "collect_safety_warnings": (".command_builder", "collect_safety_warnings"),
     "mask_command_for_display": (".command_builder", "mask_command_for_display"),
-    "validate_date_range": (".command_builder", "validate_date_range"),
     "validate_state": (".command_builder", "validate_state"),
     "validate_state_light": (".command_builder", "validate_state_light"),
     # config_manager
@@ -259,7 +254,6 @@ _EXPORT_MAP: dict[str, tuple[str, str]] = {
     "RunnerState": (".folder_runner", "RunnerState"),
     "count_pending_files": (".folder_runner", "count_pending_files"),
     "run_folder_upload": (".folder_runner", "run_folder_upload"),
-    "MonitorUploadResult": (".folder_runner", "UploadResult"),
     # folder_watcher
     "DebounceFileQueue": (".folder_watcher", "DebounceFileQueue"),
     "FolderWatcher": (".folder_watcher", "FolderWatcher"),
@@ -356,7 +350,6 @@ __all__ = [
     "MonitorConfigStore",
     "MonitorState",
     "MonitorStateStore",
-    "MonitorUploadResult",
     "NetworkMonitor",
     "NetworkPolicy",
     "NetworkStatus",
@@ -445,6 +438,13 @@ __all__ = [
     "validate_state",
     "validate_state_light",
 ]
+
+
+def validate_date_range(text: str) -> bool:
+    """Validate immich-go date range format (preserves boolean public API)."""
+    from .validation import validate_date_range as _validate_date_range
+
+    return _validate_date_range(text)[0]
 
 
 def __getattr__(name: str):
