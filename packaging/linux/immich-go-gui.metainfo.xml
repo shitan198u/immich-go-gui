@@ -59,7 +59,7 @@
     </screenshot>
   </screenshots>
   <releases>
-    <release version="1.8.0" date="2026-12-20"> <!-- x-release-please-version -->
+    <release version="1.8.0" date="2026-12-31"> <!-- x-release-please-version -->
       <url type="details">https://github.com/shitan198u/immich-go-gui/releases/tag/v1.8.0</url> <!-- x-release-please-version -->
     </release>
   </releases>
