@@ -208,7 +208,7 @@ class ImmichGoGUI(
         self.stacked_widget.addWidget(self.runs_page)
 
         self.stacked_widget.setCurrentIndex(0)
-        self.update_header_crumb("configuration")
+        self.update_header_crumb("Configuration")
         self.footer.setVisible(False)
 
         if type(self).check_binary_version is not BinaryUIMixin.check_binary_version:

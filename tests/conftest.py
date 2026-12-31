@@ -231,6 +231,16 @@ def _reset_shared_config(request):
         picasa["folder-album"].setCurrentIndex(0)
     if "into-album" in picasa:
         picasa["into-album"].clear()
+    if hasattr(gui, "tray_manager"):
+        gui.tray_manager.set_minimize_to_tray(False)
+    if getattr(gui, "monitor_config", None) is not None:
+        gui.monitor_config.monitor_enabled = False
+    if getattr(gui, "_is_monitor_tab_built", lambda: False)() and hasattr(
+        gui, "monitor_enabled_check"
+    ):
+        gui.monitor_enabled_check.blockSignals(True)
+        gui.monitor_enabled_check.setChecked(False)
+        gui.monitor_enabled_check.blockSignals(False)
 
 
 @pytest.fixture(autouse=True)

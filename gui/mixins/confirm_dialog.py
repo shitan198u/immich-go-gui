@@ -300,12 +300,24 @@ class ConfirmDialogMixin:
         else:
             cmd_str = " ".join(shlex.quote(p) for p in plan.display_argv)
 
+        from PySide6.QtGui import QTextDocument, QTextOption
+
         cmd_block = QPlainTextEdit()
         cmd_block.setObjectName("CmdBlock")
         cmd_block.setPlainText(cmd_str)
         cmd_block.setReadOnly(True)
-        cmd_block.setMinimumHeight(80)
-        cmd_block.setMaximumHeight(120)
+        measure = QTextDocument()
+        measure.setDefaultFont(cmd_block.font())
+        opt = QTextOption()
+        opt.setWrapMode(QTextOption.WrapMode.WrapAtWordBoundaryOrAnywhere)
+        measure.setDefaultTextOption(opt)
+        measure.setDocumentMargin(cmd_block.document().documentMargin())
+        measure.setPlainText(cmd_str)
+        measure.setTextWidth(616)
+        measured_h = int(measure.size().height()) + 20
+        target_h = min(max(measured_h, 84), 150)
+        cmd_block.setMinimumHeight(target_h)
+        cmd_block.setMaximumHeight(160)
         layout.addWidget(cmd_block)
 
         theme = getattr(self, "_applied_theme", None) or "dark"

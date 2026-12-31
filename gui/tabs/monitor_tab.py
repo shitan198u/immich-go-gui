@@ -120,8 +120,20 @@ class FolderListWidget(QFrame):
 
     def _add_current(self) -> None:
         """Add the current input path to the watched list."""
+        from pathlib import Path
+
+        from PySide6.QtWidgets import QMessageBox
+
         path = self._folder_input.text().strip()
         if not path:
+            return
+
+        if not Path(path).is_dir():
+            QMessageBox.warning(
+                self,
+                "Folder Not Found",
+                f"The folder does not exist:\n{path}",
+            )
             return
 
         # Check not duplicate
@@ -407,7 +419,7 @@ def build_monitor_tab(host) -> QWidget:
     overview_page.addWidget(folders_card)
 
     activity_card = Card("Activity Log")
-    host.activity_feed = ActivityFeed()
+    host.activity_feed = ActivityFeed(show_title=False)
     host.activity_feed.setMinimumHeight(180)
     activity_card.layout.addWidget(host.activity_feed)
     overview_page.addWidget(activity_card)

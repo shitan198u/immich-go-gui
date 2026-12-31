@@ -285,3 +285,145 @@ def test_eliding_label_defers_elision_until_shown_and_caches_refresh(
     # Repeating _refresh without state change is a cached no-op.
     label._refresh()
     assert elide_calls["n"] == first_count
+
+
+def test_droppable_widgets_ignore_non_local_drops(qapp):
+    from unittest.mock import MagicMock
+
+    from PySide6.QtCore import QMimeData, QUrl
+
+    from gui.widgets.droppable import DroppableLineEdit, DroppablePlainTextEdit
+
+    mime = QMimeData()
+    mime.setUrls([QUrl("https://example.com/not-local")])
+    for widget in (DroppableLineEdit(), DroppablePlainTextEdit()):
+        ev = MagicMock()
+        ev.mimeData.return_value = mime
+        widget.dropEvent(ev)
+        ev.ignore.assert_called_once()
+        ev.acceptProposedAction.assert_not_called()
+
+
+def test_activity_feed_show_title_false_omits_inner_heading(qapp):
+    from PySide6.QtWidgets import QLabel
+
+    from gui.widgets.activity_feed import ActivityFeed
+
+    with_title = ActivityFeed(show_title=True)
+    assert any(lbl.text() == "Activity" for lbl in with_title.findChildren(QLabel))
+
+    without_title = ActivityFeed(show_title=False)
+    assert not any(
+        lbl.text() == "Activity" for lbl in without_title.findChildren(QLabel)
+    )
+
+
+def test_folder_list_rejects_nonexistent_folder(qapp, tmp_path, monkeypatch):
+    from gui.tabs.monitor_tab import FolderListWidget
+
+    warnings: list[tuple] = []
+    monkeypatch.setattr(
+        "PySide6.QtWidgets.QMessageBox.warning",
+        lambda *args: warnings.append(args),
+    )
+
+    fl = FolderListWidget()
+    missing = str(tmp_path / "does-not-exist")
+    fl._folder_input.setText(missing)
+    fl._add_current()
+    assert fl.get_folders() == []
+    assert len(warnings) == 1
+
+    existing = tmp_path / "real"
+    existing.mkdir()
+    fl._folder_input.setText(str(existing))
+    fl._add_current()
+    assert fl.get_folders() == [str(existing)]
+
+
+def _walk_focus_chain(start, *, visible_only: bool = False):
+    chain = []
+    seen: set[int] = set()
+    cur = start
+    while cur is not None and id(cur) not in seen:
+        seen.add(id(cur))
+        if not visible_only or cur.isVisible():
+            chain.append(cur)
+        cur = cur.nextInFocusChain()
+    return chain
+
+
+def test_upload_tab_focus_chain_reaches_form_controls(gui):
+    from PySide6.QtWidgets import QComboBox, QLineEdit, QPlainTextEdit, QPushButton
+
+    was_visible = gui.isVisible()
+    prev_idx = gui.upload_tabs.currentIndex()
+    try:
+        gui.switch_to_section("upload")
+        gui.show()
+        visited = _walk_focus_chain(gui.upload_tabs.tabBar(), visible_only=True)
+
+        assert any(isinstance(w, QLineEdit) for w in visited)
+        assert any(isinstance(w, QPushButton) for w in visited)
+        assert any(isinstance(w, QComboBox) for w in visited)
+
+        # Google Takeout's DroppablePlainTextEdit must precede browse buttons
+        gui.upload_tabs.setCurrentIndex(1)
+        takeout_visited = _walk_focus_chain(gui.upload_tabs.tabBar(), visible_only=True)
+        first_editor = next(
+            (i for i, w in enumerate(takeout_visited) if isinstance(w, QPlainTextEdit)),
+            None,
+        )
+        first_btn = next(
+            (i for i, w in enumerate(takeout_visited) if isinstance(w, QPushButton)),
+            None,
+        )
+        assert first_editor is not None
+        assert first_btn is not None
+        assert first_editor < first_btn
+    finally:
+        gui.upload_tabs.setCurrentIndex(prev_idx)
+        if not was_visible:
+            gui.hide()
+
+
+def test_standalone_breadcrumbs_capitalized(gui):
+    gui.switch_to_section("configuration")
+    assert gui.lbl_crumb.text() == "Configuration"
+    assert gui.lbl_app_name.text() == "Configuration"
+    gui.switch_to_section("stack")
+    assert gui.lbl_crumb.text() == "Stack Assets"
+    assert gui.lbl_app_name.text() == "Stack Assets"
+    gui.switch_to_section("monitor")
+    assert gui.lbl_crumb.text() == "Monitor"
+    assert gui.lbl_app_name.text() == "Backup Monitor"
+    gui.switch_to_section("runs")
+    assert gui.lbl_crumb.text() == "Runs"
+    assert gui.lbl_app_name.text() == "Runs"
+    # Direct lowercase switch_tab callers must also render capitalized crumbs & titles
+    gui.switch_tab(0, "configuration", gui.btn_config)
+    assert gui.lbl_crumb.text() == "Configuration"
+    assert gui.lbl_app_name.text() == "Configuration"
+    gui.switch_tab(3, "stack", gui.btn_stack)
+    assert gui.lbl_crumb.text() == "Stack Assets"
+    assert gui.lbl_app_name.text() == "Stack Assets"
+
+
+def test_advanced_rows_precede_footer_in_tab_order(gui):
+    prev_adv = gui.is_advanced
+    try:
+        gui.switch_to_section("upload")
+        gui.toggle_advanced(True)
+        gui._ensure_advanced_built("upload-folder")
+        adv_rows = gui.adv_rows["upload-folder"]
+        sample_row = next(
+            r for r in adv_rows.values() if getattr(r, "value_widget", None) is not None
+        )
+        chain = _walk_focus_chain(gui.upload_tabs.tabBar())
+        assert sample_row.enable in chain
+        assert sample_row.value_widget in chain
+        assert gui.btn_run in chain
+        assert chain.index(sample_row.enable) < chain.index(gui.btn_run)
+        assert chain.index(sample_row.value_widget) < chain.index(gui.btn_run)
+    finally:
+        gui.toggle_advanced(prev_adv)

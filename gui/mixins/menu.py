@@ -141,7 +141,7 @@ class MenuMixin:
 
         if live_report:
             supported = supported and bool(live_report.supported)
-            if live_report.notes:
+            if live_report.notes and live_report.notes not in notes:
                 notes.append(live_report.notes)
             for tab, flags in live_report.missing_flags_by_tab.items():
                 missing.setdefault(tab, set()).update(flags)

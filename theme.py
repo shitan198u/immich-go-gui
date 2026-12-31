@@ -285,6 +285,8 @@ def load_themed_icon(icon_name: str, theme: str) -> QIcon:
 
     if icon_name == "app-monochrome":
         color = "#FFFFFF" if theme == "dark" else "#121619"
+    elif icon_name == "alert-triangle":
+        color = "#F59E0B" if theme == "dark" else "#D97706"
     else:
         t = theme_tokens(theme)
         color = t["text_muted"]
