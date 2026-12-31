@@ -10,6 +10,13 @@ from PySide6.QtGui import QAction, QIcon
 from PySide6.QtWidgets import QApplication, QMenu, QSystemTrayIcon
 from shiboken6 import isValid
 
+TRAY_ICON_STYLE_OPTIONS = [
+    ("Colorful (Default)", "colorful"),
+    ("Monochrome - Auto (System)", "monochrome-system"),
+    ("Monochrome - Light Taskbar", "monochrome-light"),
+    ("Monochrome - Dark Taskbar", "monochrome-dark"),
+]
+
 
 class TrayManager:
     """Manages the system tray icon and its context menu."""

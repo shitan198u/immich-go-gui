@@ -328,6 +328,8 @@ class MonitorConfig:
 
 def _coerce_int(value: Any, default: int = 0) -> int:
     """Coerce a persisted value to int so strings never raise TypeError later."""
+    if isinstance(value, bool):
+        return default
     try:
         return int(value)
     except (TypeError, ValueError):

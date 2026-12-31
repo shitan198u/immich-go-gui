@@ -110,28 +110,6 @@ def gui(qapp, _session_config_root):
 
 
 @pytest.fixture(autouse=True)
-def _reset_client_timeout(request):
-    # Pure-core tests (unit marker, no `gui` fixture) must not pay the full
-    # ImmichGoGUI construction cost. Only run the reset when the test actually
-    # requests the shared `gui` fixture (or the gui marker is applied).
-    """
-    Reset the GUI client timeout control before tests that request the shared GUI fixture.
-
-    Parameters:
-        request: Pytest fixture request used to determine whether the test requests the GUI.
-
-    Yields:
-        None
-    """
-    if "gui" in request.fixturenames:
-        gui = request.getfixturevalue("gui")
-        spin = gui.inputs.get("config", {}).get("client_timeout_minutes")
-        if spin is not None:
-            spin.setValue(60)
-    yield
-
-
-@pytest.fixture(autouse=True)
 def suppress_qt_dialogs(monkeypatch):
     """Suppress modal QMessageBox dialogs during each test function."""
     from PySide6.QtWidgets import QMessageBox
@@ -176,15 +154,6 @@ def _isolate_user_config(tmp_path, monkeypatch):
     """Keep tests off the developer's real ~/.config/immich-go-gui directory."""
     monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "xdg-config"))
     monkeypatch.delenv("IMMICH_GO_GUI_CONFIG", raising=False)
-    from core.profile_manager import clear_profiles_cache
-
-    clear_profiles_cache()
-    yield
-    clear_profiles_cache()
-
-
-@pytest.fixture(autouse=True)
-def _clear_profiles_cache():
     from core.profile_manager import clear_profiles_cache
 
     clear_profiles_cache()

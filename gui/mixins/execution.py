@@ -60,6 +60,19 @@ class ExecutionMixin:
         if btn is not None:
             btn.setText("Runs • Live" if active else "Runs")
 
+    def _warn_if_profile_changed(self, initiating_profile: object) -> bool:
+        profile_name = resolve_profile_name(config=getattr(self, "app_config", None))
+        if isinstance(initiating_profile, str) and initiating_profile != profile_name:
+            QMessageBox.warning(
+                self,
+                "Profile Changed",
+                f"The active profile changed from '{initiating_profile}' to "
+                f"'{profile_name}' before launch.\n\n"
+                "Please re-open confirmation to run under the current profile.",
+            )
+            return True
+        return False
+
     def run_command(self, plan: CommandPlan):
         if plan.errors:
             QMessageBox.critical(
@@ -75,16 +88,8 @@ class ExecutionMixin:
             )
             return
 
-        profile_name = resolve_profile_name(config=getattr(self, "app_config", None))
         initiating_profile = getattr(plan, "_initiating_profile", None)
-        if isinstance(initiating_profile, str) and initiating_profile != profile_name:
-            QMessageBox.warning(
-                self,
-                "Profile Changed",
-                f"The active profile changed from '{initiating_profile}' to "
-                f"'{profile_name}' before launch.\n\n"
-                "Please re-open confirmation to run under the current profile.",
-            )
+        if self._warn_if_profile_changed(initiating_profile):
             return
 
         binary_path = plan.binary_path or getattr(self, "binary_path", "./immich-go")
@@ -103,18 +108,7 @@ class ExecutionMixin:
             )
             return
 
-        current_profile = resolve_profile_name(config=getattr(self, "app_config", None))
-        if (
-            isinstance(initiating_profile, str)
-            and initiating_profile != current_profile
-        ):
-            QMessageBox.warning(
-                self,
-                "Profile Changed",
-                f"The active profile changed from '{initiating_profile}' to "
-                f"'{current_profile}' before launch.\n\n"
-                "Please re-open confirmation to run under the current profile.",
-            )
+        if self._warn_if_profile_changed(initiating_profile):
             return
 
         if not sys.platform.startswith("win") and not os.access(binary_path, os.X_OK):
@@ -142,7 +136,7 @@ class ExecutionMixin:
         profile_name = (
             initiating_profile
             if isinstance(initiating_profile, str) and initiating_profile
-            else current_profile
+            else resolve_profile_name(config=getattr(self, "app_config", None))
         )
 
         try:

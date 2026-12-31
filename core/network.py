@@ -446,14 +446,20 @@ def check_preflight_server_connection(
     srv_url = config_state.get("server", "")
     api_key = config_state.get("api_key", "")
     skip_ssl = bool(config_state.get("skip-ssl", False))
-    srv_skip_ssl = skip_ssl
-    if tab_key == "archive-immich":
-        if tab_state and "from-skip-ssl" in tab_state:
-            srv_skip_ssl = bool(tab_state.get("from-skip-ssl", skip_ssl))
+
+    def _resolve_from_skip_ssl() -> bool:
+        val = (
+            bool(tab_state.get("from-skip-ssl", skip_ssl))
+            if tab_state and "from-skip-ssl" in tab_state
+            else skip_ssl
+        )
         if isinstance(advanced_state, dict):
             adv_ssl = advanced_state.get("from-skip-ssl")
             if isinstance(adv_ssl, dict) and adv_ssl.get("enabled"):
-                srv_skip_ssl = bool(adv_ssl.get("value", False))
+                val = bool(adv_ssl.get("value", False))
+        return val
+
+    srv_skip_ssl = _resolve_from_skip_ssl() if tab_key == "archive-immich" else skip_ssl
 
     res = test_immich_connection(
         srv_url, api_key, skip_ssl=srv_skip_ssl, timeout=timeout, allow_local=True
@@ -464,11 +470,7 @@ def check_preflight_server_connection(
     if tab_key in ("upload-immich", "archive-immich") and tab_state:
         from_srv = tab_state.get("from-server", "")
         from_key = tab_state.get("from-api-key", "")
-        from_ssl = bool(tab_state.get("from-skip-ssl", skip_ssl))
-        if isinstance(advanced_state, dict):
-            adv_ssl = advanced_state.get("from-skip-ssl")
-            if isinstance(adv_ssl, dict) and adv_ssl.get("enabled"):
-                from_ssl = bool(adv_ssl.get("value", False))
+        from_ssl = _resolve_from_skip_ssl()
         if from_srv and from_key:
             from_res = test_immich_connection(
                 from_srv,

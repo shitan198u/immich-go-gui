@@ -5,7 +5,7 @@ schedule configuration, file watcher status, manual controls, and activity feed.
 """
 
 import sys
-from typing import ClassVar
+from typing import Any, ClassVar
 
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import (
@@ -24,6 +24,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from gui.tray import TRAY_ICON_STYLE_OPTIONS
 from gui.widgets import BasePage, Card, FormSection, spin_with_unit_label
 from gui.widgets.activity_feed import ActivityFeed, ProgressCard
 
@@ -33,13 +34,6 @@ NETWORK_POLICY_OPTIONS = [
     ("always", "Always (any network)"),
     ("no_metered", "No Metered Connections (Limited OS Support)"),
     ("ssid_only", "Allowed SSIDs Only"),
-]
-
-TRAY_ICON_STYLE_OPTIONS = [
-    ("Colorful (Default)", "colorful"),
-    ("Monochrome - Auto (System)", "monochrome-system"),
-    ("Monochrome - Light Taskbar", "monochrome-light"),
-    ("Monochrome - Dark Taskbar", "monochrome-dark"),
 ]
 
 
@@ -198,79 +192,66 @@ class ScheduleGroup(QWidget):
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(14)
 
-        # Weekly
-        weekly_lbl = QLabel("WEEKLY INCREMENTAL SCAN")
-        weekly_lbl.setObjectName("SectionLabel")
-        layout.addWidget(weekly_lbl)
+        weekly_day = QComboBox()
+        weekly_day.addItems(self.DAYS_OF_WEEK)
+        weekly_day.setCurrentIndex(6)  # Sunday
+        weekly_day.currentIndexChanged.connect(lambda: self.schedule_changed.emit())
+        (
+            self._weekly_enabled,
+            self._weekly_day,
+            self._weekly_hour,
+            self._weekly_minute,
+        ) = self._build_schedule_row(layout, "WEEKLY INCREMENTAL SCAN", weekly_day, 3)
 
-        weekly_row = QHBoxLayout()
-        weekly_row.setSpacing(10)
+        monthly_day = QSpinBox()
+        monthly_day.setRange(1, 28)
+        monthly_day.setValue(1)
+        monthly_day.valueChanged.connect(lambda: self.schedule_changed.emit())
+        (
+            self._monthly_enabled,
+            self._monthly_day,
+            self._monthly_hour,
+            self._monthly_minute,
+        ) = self._build_schedule_row(layout, "MONTHLY FULL RESCAN", monthly_day, 4)
 
-        self._weekly_enabled = QCheckBox("Enabled")
-        self._weekly_enabled.setChecked(True)
-        self._weekly_enabled.toggled.connect(lambda: self.schedule_changed.emit())
-        weekly_row.addWidget(self._weekly_enabled)
+    def _build_schedule_row(
+        self,
+        parent_layout: QVBoxLayout,
+        title: str,
+        day_widget: QComboBox | QSpinBox,
+        default_hour: int,
+    ) -> tuple[QCheckBox, Any, QSpinBox, QSpinBox]:
+        lbl = QLabel(title)
+        lbl.setObjectName("SectionLabel")
+        parent_layout.addWidget(lbl)
 
-        weekly_row.addWidget(QLabel("Day:"))
-        self._weekly_day = QComboBox()
-        self._weekly_day.addItems(self.DAYS_OF_WEEK)
-        self._weekly_day.setCurrentIndex(6)  # Sunday
-        self._weekly_day.currentIndexChanged.connect(
-            lambda: self.schedule_changed.emit()
-        )
-        weekly_row.addWidget(self._weekly_day)
+        row = QHBoxLayout()
+        row.setSpacing(10)
 
-        weekly_row.addWidget(QLabel("Hour:"))
-        self._weekly_hour = QSpinBox()
-        self._weekly_hour.setRange(0, 23)
-        self._weekly_hour.setValue(3)
-        self._weekly_hour.valueChanged.connect(lambda: self.schedule_changed.emit())
-        weekly_row.addWidget(self._weekly_hour)
+        enabled = QCheckBox("Enabled")
+        enabled.setChecked(True)
+        enabled.toggled.connect(lambda: self.schedule_changed.emit())
+        row.addWidget(enabled)
 
-        weekly_row.addWidget(QLabel("Min:"))
-        self._weekly_minute = QSpinBox()
-        self._weekly_minute.setRange(0, 59)
-        self._weekly_minute.setValue(0)
-        self._weekly_minute.valueChanged.connect(lambda: self.schedule_changed.emit())
-        weekly_row.addWidget(self._weekly_minute)
-        weekly_row.addStretch()
-        layout.addLayout(weekly_row)
+        row.addWidget(QLabel("Day:"))
+        row.addWidget(day_widget)
 
-        # Monthly
-        monthly_lbl = QLabel("MONTHLY FULL RESCAN")
-        monthly_lbl.setObjectName("SectionLabel")
-        layout.addWidget(monthly_lbl)
+        row.addWidget(QLabel("Hour:"))
+        hour = QSpinBox()
+        hour.setRange(0, 23)
+        hour.setValue(default_hour)
+        hour.valueChanged.connect(lambda: self.schedule_changed.emit())
+        row.addWidget(hour)
 
-        monthly_row = QHBoxLayout()
-        monthly_row.setSpacing(10)
-
-        self._monthly_enabled = QCheckBox("Enabled")
-        self._monthly_enabled.setChecked(True)
-        self._monthly_enabled.toggled.connect(lambda: self.schedule_changed.emit())
-        monthly_row.addWidget(self._monthly_enabled)
-
-        monthly_row.addWidget(QLabel("Day:"))
-        self._monthly_day = QSpinBox()
-        self._monthly_day.setRange(1, 28)
-        self._monthly_day.setValue(1)
-        self._monthly_day.valueChanged.connect(lambda: self.schedule_changed.emit())
-        monthly_row.addWidget(self._monthly_day)
-
-        monthly_row.addWidget(QLabel("Hour:"))
-        self._monthly_hour = QSpinBox()
-        self._monthly_hour.setRange(0, 23)
-        self._monthly_hour.setValue(4)
-        self._monthly_hour.valueChanged.connect(lambda: self.schedule_changed.emit())
-        monthly_row.addWidget(self._monthly_hour)
-
-        monthly_row.addWidget(QLabel("Min:"))
-        self._monthly_minute = QSpinBox()
-        self._monthly_minute.setRange(0, 59)
-        self._monthly_minute.setValue(0)
-        self._monthly_minute.valueChanged.connect(lambda: self.schedule_changed.emit())
-        monthly_row.addWidget(self._monthly_minute)
-        monthly_row.addStretch()
-        layout.addLayout(monthly_row)
+        row.addWidget(QLabel("Min:"))
+        minute = QSpinBox()
+        minute.setRange(0, 59)
+        minute.setValue(0)
+        minute.valueChanged.connect(lambda: self.schedule_changed.emit())
+        row.addWidget(minute)
+        row.addStretch()
+        parent_layout.addLayout(row)
+        return enabled, day_widget, hour, minute
 
     def get_values(self) -> dict:
         return {
@@ -285,22 +266,19 @@ class ScheduleGroup(QWidget):
         }
 
     def set_values(self, values: dict) -> None:
-        if "weekly_enabled" in values:
-            self._weekly_enabled.setChecked(values["weekly_enabled"])
-        if "weekly_day" in values:
-            self._weekly_day.setCurrentIndex(values["weekly_day"])
-        if "weekly_hour" in values:
-            self._weekly_hour.setValue(values["weekly_hour"])
-        if "weekly_minute" in values:
-            self._weekly_minute.setValue(values["weekly_minute"])
-        if "monthly_enabled" in values:
-            self._monthly_enabled.setChecked(values["monthly_enabled"])
-        if "monthly_day" in values:
-            self._monthly_day.setValue(values["monthly_day"])
-        if "monthly_hour" in values:
-            self._monthly_hour.setValue(values["monthly_hour"])
-        if "monthly_minute" in values:
-            self._monthly_minute.setValue(values["monthly_minute"])
+        setters = {
+            "weekly_enabled": self._weekly_enabled.setChecked,
+            "weekly_day": self._weekly_day.setCurrentIndex,
+            "weekly_hour": self._weekly_hour.setValue,
+            "weekly_minute": self._weekly_minute.setValue,
+            "monthly_enabled": self._monthly_enabled.setChecked,
+            "monthly_day": self._monthly_day.setValue,
+            "monthly_hour": self._monthly_hour.setValue,
+            "monthly_minute": self._monthly_minute.setValue,
+        }
+        for key, setter in setters.items():
+            if key in values:
+                setter(values[key])
 
 
 class WatcherStatusWidget(QFrame):

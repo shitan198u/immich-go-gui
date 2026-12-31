@@ -127,14 +127,19 @@ def is_valid_release_tag(tag: str) -> bool:
     return _SAFE_TAG_RE.fullmatch(tag) is not None
 
 
+def _get_requests():
+    req = globals().get("requests")
+    if req is None:
+        import requests as req
+
+        globals()["requests"] = req
+    return req
+
+
 def get_latest_gui_release() -> GuiReleaseInfo | None:
     """Fetch the latest stable GUI release from GitHub (/releases/latest)."""
     try:
-        req = globals().get("requests")
-        if req is None:
-            import requests as req
-
-            globals()["requests"] = req
+        req = _get_requests()
 
         with github_safe_get(
             LATEST_RELEASE_URL,
@@ -287,11 +292,7 @@ def fetch_linux_checksum_manifest(release: GuiReleaseInfo) -> dict[str, str]:
         _log.warning("No linux SHA256SUMS asset for v%s", release.version)
         return {}
     try:
-        req = globals().get("requests")
-        if req is None:
-            import requests as req
-
-            globals()["requests"] = req
+        req = _get_requests()
         with github_safe_get(
             asset.browser_download_url,
             allowed_hosts=GITHUB_DOWNLOAD_HOSTS,
@@ -327,11 +328,7 @@ def _download_file_with_reason(
     stringified error on failure.
     """
     try:
-        req = globals().get("requests")
-        if req is None:
-            import requests as req
-
-            globals()["requests"] = req
+        req = _get_requests()
         fetcher = safe_get if safe_get is not None else github_safe_get
         with fetcher(
             url,
@@ -342,12 +339,9 @@ def _download_file_with_reason(
             stream=True,
         ) as res:
             res.raise_for_status()
-            raw_len = res.headers.get("content-length")
-            try:
-                total = int(str(raw_len).strip()) if raw_len not in (None, "") else 0
-            except (TypeError, ValueError):
-                total = 0
-            total = max(total, 0)
+            from .binary_manager import parse_content_length
+
+            total = parse_content_length(res)
             if total > max_bytes:
                 _log.warning(
                     "Download of %s rejected: content-length %d exceeds limit %d",

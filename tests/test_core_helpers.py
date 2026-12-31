@@ -15,7 +15,6 @@ from core.command_builder import (
     build_plan_from_state,
     collect_paths,
     mask_command_for_display,
-    validate_date_range,
 )
 from core.flag_registry import REGISTRY
 from core.network import normalize_server_url
@@ -110,12 +109,12 @@ def test_mask_command_admin_api_key():
 
 
 def test_validate_date_range():
-    assert validate_date_range("") is True
-    assert validate_date_range("2023") is True
-    assert validate_date_range("2023-07") is True
-    assert validate_date_range("2023-07-15") is True
-    assert validate_date_range("2023-01-01,2023-12-31") is True
-    assert validate_date_range("invalid-date") is False
+    assert validate_date_range_core("")[0] is True
+    assert validate_date_range_core("2023")[0] is True
+    assert validate_date_range_core("2023-07")[0] is True
+    assert validate_date_range_core("2023-07-15")[0] is True
+    assert validate_date_range_core("2023-01-01,2023-12-31")[0] is True
+    assert validate_date_range_core("invalid-date")[0] is False
 
 
 def test_build_environment_no_trailing_spaces():

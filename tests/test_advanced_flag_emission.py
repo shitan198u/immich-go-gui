@@ -15,8 +15,10 @@ import pytest
 
 from core.command_builder import build_plan_from_state
 from core.flag_registry import REGISTRY, FlagDef
-
-IMMICH_SOURCE_TABS = ("upload-immich", "archive-immich")
+from tests.factories import (
+    make_config_state,
+    make_tab_state,
+)
 
 
 def _trigger_value(def_: FlagDef) -> Any:
@@ -49,45 +51,11 @@ def _trigger_value(def_: FlagDef) -> Any:
 
 
 def _config_state():
-    # admin_api_key present so the pause-jobs safety override is skipped.
-    """
-    Return the baseline server, authentication, SSL, and timeout configuration used by the tests.
-    """
-    return {
-        "server": "http://localhost:2283",
-        "api_key": "k",
-        "admin_api_key": "a",
-        "skip-ssl": False,
-        "client_timeout_minutes": 60,
-    }
+    return make_config_state()
 
 
 def _tab_state(tab_key, tmp_path):
-    """
-    Build tab-specific test state using paths and source server credentials where applicable.
-
-    Parameters:
-        tab_key: The registered tab identifier.
-        tmp_path: Temporary directory used to construct source and output paths.
-
-    Returns:
-        A dictionary containing the state required for the specified tab.
-    """
-    state: dict = {}
-    if tab_key != "stack" and tab_key != "archive-immich":
-        state["path"] = str(tmp_path / "src")
-    if tab_key in (
-        "archive-folder",
-        "archive-gp",
-        "archive-icloud",
-        "archive-picasa",
-        "archive-immich",
-    ):
-        state["write-to"] = str(tmp_path / "out")
-    if tab_key in IMMICH_SOURCE_TABS:
-        state["from-server"] = "http://src:2283"
-        state["from-api-key"] = "fk"
-    return state
+    return make_tab_state(tab_key, tmp_path)
 
 
 def _build(tab_key, advanced_state, tmp_path):

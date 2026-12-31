@@ -20,7 +20,7 @@ from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Iterable
 
-DOCS_PREFIXES = ("docs/", "overrides/")
+DOCS_PREFIXES = ("docs/", "overrides/", ".github/actions/build-docs/")
 DOCS_FILES = {"mkdocs.yml"}
 
 # Documentation files that are checked by sync_version.py / sync_test_count.py.
@@ -44,6 +44,7 @@ TEST_PREFIXES = (
     "crates/",
     "assets/",
     ".github/actions/build-and-verify/",
+    ".github/actions/setup-env/",
 )
 TEST_FILES = {
     "app.py",
@@ -62,6 +63,7 @@ SMOKE_COMMON_PREFIXES = (
     "crates/",
     "assets/",
     ".github/actions/build-and-verify/",
+    ".github/actions/setup-env/",
 )
 SMOKE_COMMON_FILES = {
     "app.py",
@@ -306,7 +308,9 @@ def classify_changes(
         if path in SYNC_DOC_FILES:
             decision.run_quality = True
 
-        if not docs_content and not _is_prose_or_meta(path):
+        if (not docs_content or path.startswith(".github/")) and not _is_prose_or_meta(
+            path
+        ):
             decision.run_quality = True
 
         if (

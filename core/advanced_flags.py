@@ -120,7 +120,7 @@ def apply_advanced_flags_to_plan(
         value = entry.get("value", def_.default)
 
         # from-dry-run is emitted by the dry-run button when plan.dry_run is set
-        if def_.key == "from-dry-run" and getattr(plan, "dry_run", False):
+        if def_.key == "from-dry-run" and plan.dry_run:
             continue
 
         # Secret advanced flags set env var instead of argv

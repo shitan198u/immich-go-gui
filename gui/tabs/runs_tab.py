@@ -119,7 +119,6 @@ class RunsPage(QWidget):
         title_row.setContentsMargins(0, 0, 0, 0)
         title_row.setSpacing(8)
         self.lbl_run_title = QLabel("No run selected")
-        self.lbl_run_title.setObjectName("RunTitle")
         self.lbl_run_title.setStyleSheet("font-weight: 600; font-size: 14px;")
         title_row.addWidget(self.lbl_run_title)
 
@@ -325,8 +324,17 @@ class RunsPage(QWidget):
     def has_active_run(self) -> bool:
         return self._controller is not None and not self._controller.finished
 
-    def active_controller(self) -> RunController | None:
-        return self._controller
+    def _attach_live_session(
+        self, controller: RunController, *, focus: bool = False
+    ) -> None:
+        self._displayed_record = controller.record
+        self.completion_banner.setVisible(False)
+        self.terminal_canvas.attach_session(controller.session, interactive=True)
+        if focus:
+            self.terminal_canvas.setFocus()
+        self._update_header_for_record(controller.record)
+        self.btn_quit_tui.setEnabled(True)
+        self.btn_cancel_run.setEnabled(True)
 
     def attach_controller(self, controller: RunController, plan: CommandPlan) -> None:
         """Bind a newly started RunController + CommandPlan and show live PTY output."""
@@ -334,13 +342,7 @@ class RunsPage(QWidget):
         self._last_plan = plan
         self._last_plan_key = (controller.run_id, controller.record.profile_name)
         self._last_finalized_run_id = None
-        self._displayed_record = controller.record
-        self.completion_banner.setVisible(False)
-        self.terminal_canvas.attach_session(controller.session, interactive=True)
-        self.terminal_canvas.setFocus()
-        self._update_header_for_record(controller.record)
-        self.btn_quit_tui.setEnabled(True)
-        self.btn_cancel_run.setEnabled(True)
+        self._attach_live_session(controller, focus=True)
         self.btn_copy_cmd.setEnabled(bool(controller.record.display_command))
         self.refresh_history(
             select_run_id=controller.run_id,
@@ -464,14 +466,7 @@ class RunsPage(QWidget):
             and not self._controller.finished
             and record.run_id == self._controller.run_id
         ):
-            self._displayed_record = self._controller.record
-            self.completion_banner.setVisible(False)
-            self.terminal_canvas.attach_session(
-                self._controller.session, interactive=True
-            )
-            self._update_header_for_record(self._controller.record)
-            self.btn_quit_tui.setEnabled(True)
-            self.btn_cancel_run.setEnabled(True)
+            self._attach_live_session(self._controller)
             return
 
         self._displayed_record = record
@@ -507,9 +502,7 @@ class RunsPage(QWidget):
                     selected_row = idx
             if selected_row >= 0:
                 self.history_list.setCurrentRow(selected_row)
-                self.btn_delete_run.setEnabled(True)
-            else:
-                self.btn_delete_run.setEnabled(False)
+            self.btn_delete_run.setEnabled(selected_row >= 0)
         finally:
             self.history_list.blockSignals(False)
 
@@ -604,6 +597,13 @@ class RunsPage(QWidget):
             self.btn_copy_cmd.setText("Copied!")
             QTimer.singleShot(1400, lambda: self.btn_copy_cmd.setText("Copy Command"))
 
+    def _reset_search_state(self, *, clear_canvas: bool = False) -> None:
+        self._search_matches = []
+        self._search_index = -1
+        self.lbl_find_count.setText("0 / 0")
+        if clear_canvas:
+            self.terminal_canvas.clear_search()
+
     def _toggle_find_bar(self, checked: bool) -> None:
         self.find_bar.setVisible(checked)
         if checked:
@@ -611,16 +611,11 @@ class RunsPage(QWidget):
             self.find_input.selectAll()
             self._on_find_text_changed(self.find_input.text())
         else:
-            self._search_matches = []
-            self._search_index = -1
-            self.lbl_find_count.setText("0 / 0")
-            self.terminal_canvas.clear_search()
+            self._reset_search_state(clear_canvas=True)
 
     def _on_terminal_content_changed(self) -> None:
         if self.find_bar.isHidden():
-            self._search_matches = []
-            self._search_index = -1
-            self.lbl_find_count.setText("0 / 0")
+            self._reset_search_state()
             return
         query = self.find_input.text()
         if query:

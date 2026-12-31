@@ -1,14 +1,19 @@
-from PySide6.QtCore import QEventLoop, QObject, QRunnable, QThreadPool, Signal
+from PySide6.QtCore import QEventLoop, QObject, QThreadPool, Signal
 from PySide6.QtWidgets import QMessageBox
 
 from core.network import ConnectionTestResult, test_immich_connection
+from gui.mixins._async import (
+    CancellableRunnable,
+    ensure_signal_bridge,
+    run_in_event_loop,
+)
 
 
 class _ConnSignals(QObject):
     finished = Signal(int, object)
 
 
-class _ConnTask(QRunnable):
+class _ConnTask(CancellableRunnable):
     def __init__(
         self,
         gen: int,
@@ -19,17 +24,13 @@ class _ConnTask(QRunnable):
         signals: _ConnSignals,
         is_closing_fn=None,
     ) -> None:
-        super().__init__()
+        super().__init__(is_closing_fn=is_closing_fn)
         self._gen = gen
         self._server_url = server_url
         self._api_key = api_key
         self._skip_ssl = skip_ssl
         self._timeout = timeout
         self._signals = signals
-        self._is_closing_fn = is_closing_fn
-
-    def _is_closing(self) -> bool:
-        return bool(self._is_closing_fn is not None and self._is_closing_fn())
 
     def run(self) -> None:
         if self._is_closing():
@@ -46,10 +47,7 @@ class _ConnTask(QRunnable):
             res = ConnectionTestResult(ok=False, message=str(exc))
         if self._is_closing():
             return
-        try:
-            self._signals.finished.emit(self._gen, res)
-        except RuntimeError:
-            pass
+        self._safe_emit(self._signals.finished, self._gen, res)
 
 
 class ConnectionMixin:
@@ -82,11 +80,9 @@ class ConnectionMixin:
         return not (target is not None and target != self._current_conn_params())
 
     def _ensure_conn_signals(self) -> _ConnSignals:
-        if not hasattr(self, "_conn_signals"):
-            parent = self if isinstance(self, QObject) else None
-            self._conn_signals = _ConnSignals(parent)
-            self._conn_signals.finished.connect(self._on_auto_conn_finished)
-        return self._conn_signals
+        return ensure_signal_bridge(
+            self, "_conn_signals", _ConnSignals, self._on_auto_conn_finished
+        )
 
     def on_test_connection_clicked(self):
         if getattr(self, "_conn_dialog_active", False):
@@ -125,29 +121,16 @@ class ConnectionMixin:
             loop.quit()
 
         signals.finished.connect(_done)
-        loops = getattr(self, "_active_event_loops", None)
-        if loops is None:
-            loops = []
-            self._active_event_loops = loops
-        loops.append(loop)
         self._conn_dialog_active = True
         try:
-            QThreadPool.globalInstance().start(
-                _ConnTask(
-                    gen,
-                    server_url,
-                    api_key,
-                    skip_ssl,
-                    6.0,
-                    signals,
-                )
+            run_in_event_loop(
+                self,
+                lambda: _ConnTask(gen, server_url, api_key, skip_ssl, 6.0, signals),
+                signals,
+                loop=loop,
             )
-            loop.exec()
         finally:
             self._conn_dialog_active = False
-            if loop in loops:
-                loops.remove(loop)
-            signals.deleteLater()
 
         if getattr(self, "_is_closing", False):
             return

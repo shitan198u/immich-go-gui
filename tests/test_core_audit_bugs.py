@@ -20,7 +20,7 @@ from core.command_builder import (
 from core.config_manager import SecretStore, load_config
 from core.flag_registry import FlagDef
 from core.folder_runner import _build_upload_plan, run_folder_upload
-from core.models import RunRecord, RunStatus
+from core.models import RunStatus
 from core.monitor_config import ActivityConfig, MonitorConfig
 from core.network import ConnectionTestResult, check_preflight_server_connection
 from core.network_awareness import NetworkMonitor, _get_ssid_linux
@@ -37,6 +37,7 @@ from core.profile_manager import (
 from core.run_engine import RunController
 from core.run_history import clear_run_history, history_file_path
 from core.validation import validate_date_range
+from tests.factories import make_run_record, setup_profile_env
 
 # ── 1. core/command_builder.py ──────────────────────────────────────
 
@@ -179,9 +180,7 @@ def test_validate_profile_name_rejects_windows_reserved(name):
 
 def test_profile_copy_and_rename_succeed_with_keyring_disabled(tmp_path, monkeypatch):
     cfg_dir = tmp_path / "cfg"
-    monkeypatch.setenv("IMMICH_GO_GUI_CONFIG", str(cfg_dir / "config.toml"))
-    monkeypatch.setenv("IMMICH_GO_GUI_NO_KEYRING", "1")
-    clear_profiles_cache()
+    setup_profile_env(cfg_dir, monkeypatch, no_keyring=True)
 
     create_profile("alpha")
     profile_config_path("alpha").write_text(
@@ -243,9 +242,7 @@ def test_file_backed_profile_copy_and_rename_ignore_broken_keyring(
     tmp_path, monkeypatch
 ):
     cfg_dir = tmp_path / "cfg"
-    monkeypatch.setenv("IMMICH_GO_GUI_CONFIG", str(cfg_dir / "config.toml"))
-    monkeypatch.delenv("IMMICH_GO_GUI_NO_KEYRING", raising=False)
-    clear_profiles_cache()
+    setup_profile_env(cfg_dir, monkeypatch, no_keyring=False)
 
     monkeypatch.setattr(
         SecretStore,
@@ -287,9 +284,7 @@ def test_rename_profile_case_only_uses_two_step_and_preserves_secrets(
     tmp_path, monkeypatch
 ):
     cfg_dir = tmp_path / "cfg"
-    monkeypatch.setenv("IMMICH_GO_GUI_CONFIG", str(cfg_dir / "config.toml"))
-    monkeypatch.delenv("IMMICH_GO_GUI_NO_KEYRING", raising=False)
-    clear_profiles_cache()
+    setup_profile_env(cfg_dir, monkeypatch, no_keyring=False)
 
     create_profile("work")
     old_dir = profile_dir("work")
@@ -338,9 +333,7 @@ def test_rename_profile_case_only_clears_slots_on_case_sensitive_keyring(
     tmp_path, monkeypatch
 ):
     cfg_dir = tmp_path / "cfg"
-    monkeypatch.setenv("IMMICH_GO_GUI_CONFIG", str(cfg_dir / "config.toml"))
-    monkeypatch.delenv("IMMICH_GO_GUI_NO_KEYRING", raising=False)
-    clear_profiles_cache()
+    setup_profile_env(cfg_dir, monkeypatch, no_keyring=False)
 
     create_profile("work")
     cleared: list[tuple[str, str]] = []
@@ -409,9 +402,7 @@ def test_slots_alias_probes_backend_semantics(monkeypatch):
 
 def test_rename_profile_case_only_rollback_never_clears_secrets(tmp_path, monkeypatch):
     cfg_dir = tmp_path / "cfg"
-    monkeypatch.setenv("IMMICH_GO_GUI_CONFIG", str(cfg_dir / "config.toml"))
-    monkeypatch.delenv("IMMICH_GO_GUI_NO_KEYRING", raising=False)
-    clear_profiles_cache()
+    setup_profile_env(cfg_dir, monkeypatch, no_keyring=False)
 
     create_profile("work")
     cleared: list[tuple[str, str]] = []
@@ -434,8 +425,7 @@ def test_rename_profile_case_only_rollback_never_clears_secrets(tmp_path, monkey
 
 def test_delete_profile_blocks_live_run_and_updates_index_first(tmp_path, monkeypatch):
     cfg_dir = tmp_path / "cfg"
-    monkeypatch.setenv("IMMICH_GO_GUI_CONFIG", str(cfg_dir / "config.toml"))
-    clear_profiles_cache()
+    setup_profile_env(cfg_dir, monkeypatch)
 
     create_profile("work")
     pdir = profile_dir("work")
@@ -467,8 +457,7 @@ def test_delete_profile_blocks_live_run_and_updates_index_first(tmp_path, monkey
 
 def test_clear_run_history_strict_on_corrupt_file(tmp_path, monkeypatch):
     cfg_dir = tmp_path / "cfg"
-    monkeypatch.setenv("IMMICH_GO_GUI_CONFIG", str(cfg_dir / "config.toml"))
-    clear_profiles_cache()
+    setup_profile_env(cfg_dir, monkeypatch)
 
     hpath = history_file_path("default")
     hpath.parent.mkdir(parents=True, exist_ok=True)
@@ -486,31 +475,10 @@ def test_clear_run_history_strict_on_corrupt_file(tmp_path, monkeypatch):
 def test_run_folder_upload_passes_errors_replace(tmp_path, monkeypatch):
     captured: dict = {}
 
-    class _FakeStream:
-        def readline(self):
-            return ""
-
-    class _FakeProc:
-        pid = 99999
-        stdout = _FakeStream()
-        stderr = _FakeStream()
-        returncode = 0
-
-        def __enter__(self):
-            return self
-
-        def __exit__(self, *a):
-            return False
-
-        def poll(self):
-            return 0
-
-        def wait(self, timeout=None):
-            return 0
+    from tests.factories import FakeProc
 
     def _fake_popen(*args, **kwargs):
-        captured.update(kwargs)
-        return _FakeProc()
+        return FakeProc(*args, captured=captured, pid=99999, **kwargs)
 
     monkeypatch.setattr("core.folder_runner.subprocess.Popen", _fake_popen)
     monkeypatch.setattr("core.folder_runner._resolve_binary_path", lambda: "immich-go")
@@ -724,10 +692,8 @@ def test_run_controller_cancel_populates_start_time(monkeypatch):
     monkeypatch.setattr("core.run_engine.process_start_time", lambda p: 12345.5)
     monkeypatch.setattr("core.run_engine._snapshot_process_tree", _fake_snapshot)
 
-    record = RunRecord(
+    record = make_run_record(
         run_id="r1",
-        profile_name="default",
-        tab_key="upload-folder",
         dry_run=True,
         status=RunStatus.RUNNING,
         display_command="immich-go",
@@ -798,8 +764,7 @@ def test_delete_profile_holds_lock_through_cleanup(tmp_path, monkeypatch):
     from core import profile_manager
 
     cfg_dir = tmp_path / "cfg"
-    monkeypatch.setenv("IMMICH_GO_GUI_CONFIG", str(cfg_dir / "config.toml"))
-    clear_profiles_cache()
+    setup_profile_env(cfg_dir, monkeypatch)
 
     create_profile("work")
     pdir = profile_dir("work")
@@ -905,8 +870,7 @@ def test_recover_interrupted_rename_rolls_back_and_completes_forward(
     )
 
     cfg_dir = tmp_path / "cfg"
-    monkeypatch.setenv("IMMICH_GO_GUI_CONFIG", str(cfg_dir / "config.toml"))
-    clear_profiles_cache()
+    setup_profile_env(cfg_dir, monkeypatch)
 
     # Rollback case: index still has "work", directory stranded at .rename-123-abc
     create_profile("work")
@@ -996,8 +960,7 @@ def test_existing_reserved_profile_accessible_on_non_windows(tmp_path, monkeypat
 
     monkeypatch.setattr("core.profile_manager.sys.platform", "linux")
     cfg_dir = tmp_path / "cfg"
-    monkeypatch.setenv("IMMICH_GO_GUI_CONFIG", str(cfg_dir / "config.toml"))
-    clear_profiles_cache()
+    setup_profile_env(cfg_dir, monkeypatch)
 
     idx_path = global_profiles_path()
     idx_path.parent.mkdir(parents=True, exist_ok=True)
@@ -1144,9 +1107,7 @@ def test_rename_profile_marker_unlink_failure_still_succeeds(tmp_path, monkeypat
     from core.profile_manager import _rename_marker_path, list_profiles
 
     cfg_dir = tmp_path / "cfg"
-    monkeypatch.setenv("IMMICH_GO_GUI_CONFIG", str(cfg_dir / "config.toml"))
-    monkeypatch.delenv("IMMICH_GO_GUI_NO_KEYRING", raising=False)
-    clear_profiles_cache()
+    setup_profile_env(cfg_dir, monkeypatch, no_keyring=False)
 
     create_profile("work")
     old_dir = profile_dir("work")
@@ -1195,8 +1156,7 @@ def test_create_profile_refuses_unindexed_leftover_dir(tmp_path, monkeypatch):
     from core.profile_manager import list_profiles, profiles_root
 
     cfg_dir = tmp_path / "cfg"
-    monkeypatch.setenv("IMMICH_GO_GUI_CONFIG", str(cfg_dir / "config.toml"))
-    clear_profiles_cache()
+    setup_profile_env(cfg_dir, monkeypatch)
 
     leftover = profiles_root() / "orphan"
     leftover.mkdir(parents=True, exist_ok=True)
@@ -1315,8 +1275,7 @@ def test_rename_profile_checks_live_run_inside_lock(tmp_path, monkeypatch):
     from core import profile_manager as pm
 
     cfg_dir = tmp_path / "cfg"
-    monkeypatch.setenv("IMMICH_GO_GUI_CONFIG", str(cfg_dir / "config.toml"))
-    clear_profiles_cache()
+    setup_profile_env(cfg_dir, monkeypatch)
     create_profile("alpha")
 
     lock_depths: list[int] = []
@@ -1338,9 +1297,7 @@ def test_create_profile_rollback_preserves_preexisting_dst_secrets(
     from core.config_manager import SecretStore
 
     cfg_dir = tmp_path / "cfg"
-    monkeypatch.setenv("IMMICH_GO_GUI_CONFIG", str(cfg_dir / "config.toml"))
-    monkeypatch.delenv("IMMICH_GO_GUI_NO_KEYRING", raising=False)
-    clear_profiles_cache()
+    setup_profile_env(cfg_dir, monkeypatch, no_keyring=False)
     create_profile("src")
 
     store: dict[tuple[str, str], str] = {
@@ -1389,9 +1346,7 @@ def test_rename_profile_interrupt_during_cleanup_keeps_committed_secret(
     from core.profile_manager import list_profiles
 
     cfg_dir = tmp_path / "cfg"
-    monkeypatch.setenv("IMMICH_GO_GUI_CONFIG", str(cfg_dir / "config.toml"))
-    monkeypatch.delenv("IMMICH_GO_GUI_NO_KEYRING", raising=False)
-    clear_profiles_cache()
+    setup_profile_env(cfg_dir, monkeypatch, no_keyring=False)
     create_profile("alpha")
 
     store: dict[tuple[str, str], str] = {("alpha", "api_key"): "secret-alpha"}
@@ -1433,9 +1388,7 @@ def test_rename_profile_reconciles_committed_index_on_interrupt(tmp_path, monkey
     from core.profile_manager import list_profiles
 
     cfg_dir = tmp_path / "cfg"
-    monkeypatch.setenv("IMMICH_GO_GUI_CONFIG", str(cfg_dir / "config.toml"))
-    monkeypatch.delenv("IMMICH_GO_GUI_NO_KEYRING", raising=False)
-    clear_profiles_cache()
+    setup_profile_env(cfg_dir, monkeypatch, no_keyring=False)
     create_profile("alpha")
 
     store: dict[tuple[str, str], str] = {("alpha", "api_key"): "secret-alpha"}
@@ -1484,12 +1437,9 @@ def test_rename_profile_reconciles_committed_index_on_interrupt(tmp_path, monkey
 
 def test_rename_profile_restores_rebased_history_on_interrupt(tmp_path, monkeypatch):
     from core import run_history as rh
-    from core.models import RunRecord, RunStatus
 
     cfg_dir = tmp_path / "cfg"
-    monkeypatch.setenv("IMMICH_GO_GUI_CONFIG", str(cfg_dir / "config.toml"))
-    monkeypatch.setenv("IMMICH_GO_GUI_NO_KEYRING", "1")
-    clear_profiles_cache()
+    setup_profile_env(cfg_dir, monkeypatch, no_keyring=True)
     create_profile("alpha")
     profile_config_path("alpha").write_text(
         '[secrets]\nprovider = "config"\n', encoding="utf-8"
@@ -1502,15 +1452,12 @@ def test_rename_profile_restores_rebased_history_on_interrupt(tmp_path, monkeypa
     runs_dir.mkdir(parents=True, exist_ok=True)
     log_file = runs_dir / "r1.log"
     log_file.write_text("hello transcript", encoding="utf-8")
-    rec = RunRecord(
+    rec = make_run_record(
         run_id="r1",
         profile_name="alpha",
-        tab_key="upload-folder",
         dry_run=True,
         display_command="immich-go upload from-folder --dry-run /p",
-        status=RunStatus.SUCCEEDED,
         exit_code=0,
-        started_at="2026-01-01T00:00:00+00:00",
         finished_at="2026-01-01T00:00:01+00:00",
         log_path=str(log_file),
     )
@@ -1634,9 +1581,7 @@ def test_create_profile_reconciles_committed_index_on_interrupt(tmp_path, monkey
     from core.profile_manager import list_profiles
 
     cfg_dir = tmp_path / "cfg"
-    monkeypatch.setenv("IMMICH_GO_GUI_CONFIG", str(cfg_dir / "config.toml"))
-    monkeypatch.setenv("IMMICH_GO_GUI_NO_KEYRING", "1")
-    clear_profiles_cache()
+    setup_profile_env(cfg_dir, monkeypatch, no_keyring=True)
 
     create_profile("src")
     profile_config_path("src").write_text(
@@ -1673,9 +1618,7 @@ def test_create_profile_aborts_if_dst_secret_snapshot_fails(tmp_path, monkeypatc
     from core.config_manager import SecretStore
 
     cfg_dir = tmp_path / "cfg"
-    monkeypatch.setenv("IMMICH_GO_GUI_CONFIG", str(cfg_dir / "config.toml"))
-    monkeypatch.delenv("IMMICH_GO_GUI_NO_KEYRING", raising=False)
-    clear_profiles_cache()
+    setup_profile_env(cfg_dir, monkeypatch, no_keyring=False)
     create_profile("src")
 
     monkeypatch.setattr(
@@ -1705,9 +1648,7 @@ def test_rename_profile_reload_interrupt_does_not_report_new_name(
     from core.profile_manager import ProfileRenamePartialError
 
     cfg_dir = tmp_path / "cfg"
-    monkeypatch.setenv("IMMICH_GO_GUI_CONFIG", str(cfg_dir / "config.toml"))
-    monkeypatch.setenv("IMMICH_GO_GUI_NO_KEYRING", "1")
-    clear_profiles_cache()
+    setup_profile_env(cfg_dir, monkeypatch, no_keyring=True)
     create_profile("alpha")
     profile_config_path("alpha").write_text(
         '[secrets]\nprovider = "config"\n', encoding="utf-8"

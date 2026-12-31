@@ -11,8 +11,6 @@ from collections.abc import Callable
 from datetime import UTC, datetime
 from enum import Enum
 
-from .appimage_detect import restore_appimage_ld_library_path
-from .binary_manager import scrub_sensitive_env
 from .monitor_config import ActivityConfig, ActivityPauseMethod
 
 _log = logging.getLogger(__name__)
@@ -186,16 +184,9 @@ class ActivityMonitor:
     def _check_processes_windows(self) -> str | None:
         """Fallback process check using tasklist on Windows."""
         try:
-            import subprocess
+            from ._subprocess import run_probe
 
-            result = subprocess.run(
-                ["tasklist", "/FO", "CSV", "/NH"],
-                env=restore_appimage_ld_library_path(scrub_sensitive_env()),
-                capture_output=True,
-                text=True,
-                timeout=5,
-                check=False,
-            )
+            result = run_probe(["tasklist", "/FO", "CSV", "/NH"])
             running = set()
             for line in result.stdout.lower().splitlines():
                 parts = line.replace('"', "").split(",")
@@ -225,19 +216,14 @@ class ActivityMonitor:
 
         # Try nvidia-smi
         try:
-            import subprocess
+            from ._subprocess import run_probe
 
-            result = subprocess.run(
+            result = run_probe(
                 [
                     "nvidia-smi",
                     "--query-gpu=utilization.gpu",
                     "--format=csv,noheader,nounits",
-                ],
-                env=restore_appimage_ld_library_path(scrub_sensitive_env()),
-                capture_output=True,
-                text=True,
-                timeout=5,
-                check=False,
+                ]
             )
             for line in result.stdout.strip().splitlines():
                 try:

@@ -77,28 +77,13 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Setup Rust toolchain
-        uses: dtolnay/rust-toolchain@stable
+      - name: Setup environment
+        uses: ./.github/actions/setup-env
         with:
-          components: rustfmt, clippy
-
-      - name: Cache Rust build artifacts
-        uses: Swatinem/rust-cache@v2
-        with:
-          workspaces: crates/alacritty_pty
-          key: quality
-
-      - name: Setup uv
-        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
-
-      - name: Install dependencies
-        run: uv sync --dev
-
-      - name: Install Linux Desktop Dependencies
-        if: needs.analyze-changes.outputs.run_tests == 'true'
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y libxkbcommon-x11-0 libxcb-cursor0 xvfb libegl1 libgl1 libxcb-xinerama0 libxcb-icccm4 libxcb-image0 libxcb-keysyms1 libxcb-render-util0 libxcb-shape0
+          components: 'rustfmt, clippy'
+          cache-key: quality
+          install-linux-deps: ${{ needs.analyze-changes.outputs.run_tests == 'true' || needs.analyze-changes.outputs.smoke_linux == 'true' }}
+          linux-extra-packages: ${{ needs.analyze-changes.outputs.smoke_linux == 'true' && 'xvfb rpm desktop-file-utils flatpak flatpak-builder appstream' || 'xvfb' }}
 
       - name: Run Pytest (Linux Xvfb)
         if: needs.analyze-changes.outputs.run_tests == 'true'
@@ -115,6 +100,7 @@ jobs:
           screenshot-dir: ${{ runner.temp }}/smoke-screenshots
           run-real-e2e: true
           github-token: ${{ github.token }}
+          skip-setup: 'true'
 
       - name: Upload PR GUI smoke screenshots
         if: always() && needs.analyze-changes.outputs.smoke_linux == 'true'
@@ -148,22 +134,11 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Setup Rust toolchain
-        uses: dtolnay/rust-toolchain@stable
+      - name: Setup environment
+        uses: ./.github/actions/setup-env
         with:
-          components: rustfmt, clippy
-
-      - name: Cache Rust build artifacts
-        uses: Swatinem/rust-cache@v2
-        with:
-          workspaces: crates/alacritty_pty
-          key: quality
-
-      - name: Setup uv
-        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
-
-      - name: Install dependencies
-        run: uv sync --dev
+          components: 'rustfmt, clippy'
+          cache-key: quality
 
       - name: Run Pytest (Windows)
         if: needs.analyze-changes.outputs.run_tests == 'true'
@@ -178,6 +153,7 @@ jobs:
           screenshot-dir: ${{ runner.temp }}/smoke-screenshots
           run-real-e2e: false
           github-token: ${{ github.token }}
+          skip-setup: 'true'
 
       - name: Upload PR GUI smoke screenshots
         if: always() && needs.analyze-changes.outputs.smoke_windows == 'true'
@@ -202,22 +178,11 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Setup Rust toolchain
-        uses: dtolnay/rust-toolchain@stable
+      - name: Setup environment
+        uses: ./.github/actions/setup-env
         with:
-          components: rustfmt, clippy
-
-      - name: Cache Rust build artifacts
-        uses: Swatinem/rust-cache@v2
-        with:
-          workspaces: crates/alacritty_pty
-          key: macos
-
-      - name: Setup uv
-        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
-
-      - name: Install dependencies
-        run: uv sync --dev
+          components: 'rustfmt, clippy'
+          cache-key: macos
 
       - name: Run Pytest (macOS)
         if: needs.analyze-changes.outputs.run_tests == 'true'
@@ -231,6 +196,7 @@ jobs:
           version: 1.0.0-pr.${{ github.event.pull_request.number || github.run_number }}
           screenshot-dir: ${{ runner.temp }}/smoke-screenshots
           run-real-e2e: false
+          skip-setup: 'true'
 
       - name: Upload PR GUI smoke screenshots
         if: always() && needs.analyze-changes.outputs.smoke_macos == 'true'
@@ -255,29 +221,12 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
 
-      - name: Setup Rust toolchain
-        uses: dtolnay/rust-toolchain@stable
+      - name: Setup environment
+        uses: ./.github/actions/setup-env
         with:
-          components: rustfmt, clippy
-
-      - name: Cache Rust build artifacts
-        uses: Swatinem/rust-cache@v2
-        with:
-          workspaces: crates/alacritty_pty
-          key: quality
-
-      - name: Setup uv
-        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
-
-      - name: Install dependencies
-        run: uv sync --dev
-
-      - name: Install Linux Desktop Dependencies
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y libxkbcommon-x11-0 libxcb-cursor0 libegl1 libgl1 \
-            libxcb-xinerama0 libxcb-icccm4 libxcb-image0 libxcb-keysyms1 \
-            libxcb-render-util0 libxcb-shape0
+          components: 'rustfmt, clippy'
+          cache-key: quality
+          install-linux-deps: 'true'
 
       - name: Rust Format, Clippy & Tests (alacritty_pty)
         run: |
@@ -350,41 +299,13 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
 
-      - name: Setup Rust toolchain
-        uses: dtolnay/rust-toolchain@stable
-
-      - name: Cache Rust build artifacts
-        uses: Swatinem/rust-cache@v2
+      - name: Setup environment
+        uses: ./.github/actions/setup-env
         with:
-          workspaces: crates/alacritty_pty
-          key: docs
+          cache-key: docs
 
-      - name: Setup uv
-        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
-
-      - name: Install dependencies
-        run: uv sync --dev
-
-      - name: Build docs
-        run: uv run mkdocs build --strict
-
-      # mkdocs --strict validates markdown links, not image src attributes.
-      # lychee catches missing local assets (favicon, screenshots) and broken URLs.
-      - name: Link and asset check
-        uses: lycheeverse/lychee-action@v2
-        with:
-          args: >-
-            --offline
-            --include-fragments
-            --root-dir ${{ github.workspace }}/site
-            --index-files index.html,.
-            --remap '^file://.*/site/immich-go-gui(/.*)?$ file://${{ github.workspace }}/site$1'
-            --exclude-path site/assets/javascripts
-            --exclude-path site/assets/stylesheets
-            --exclude-path site/search
-            --exclude 'https://shitan198u.github.io/immich-go-gui/.*'
-            'site/**/*.html'
-          fail: true
+      - name: Build and verify docs
+        uses: ./.github/actions/build-docs
 
   # 5. Aggregate Results & PR Commenting
   fast-feedback-complete:

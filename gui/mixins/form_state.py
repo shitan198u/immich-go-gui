@@ -169,15 +169,7 @@ class FormStateMixin:
                 return w.currentText()
             return default
 
-        def get_int(k: str, default: int = 0) -> int:
-            w = c.get(k)
-            if not w:
-                return default
-            if hasattr(w, "value"):
-                return w.value()
-            return default
-
-        if tab_key == "upload-folder":
+        if tab_key in ("upload-folder", "upload-picasa"):
             return {
                 "path": get_text("path"),
                 "folder-album": get_combo("folder-album", "NONE"),
@@ -205,16 +197,6 @@ class FormStateMixin:
                 "manage-heic-jpeg": get_combo("manage-heic-jpeg", "NoStack"),
             }
 
-        if tab_key == "upload-picasa":
-            return {
-                "path": get_text("path"),
-                "folder-album": get_combo("folder-album", "NONE"),
-                "into-album": get_text("into-album"),
-                "manage-burst": get_combo("manage-burst", "NoStack"),
-                "manage-raw-jpeg": get_combo("manage-raw-jpeg", "NoStack"),
-                "manage-heic-jpeg": get_combo("manage-heic-jpeg", "NoStack"),
-            }
-
         if tab_key == "upload-immich":
             return {
                 "from-server": get_text("from-server"),
@@ -223,7 +205,7 @@ class FormStateMixin:
                 "from-albums": get_text("from-albums"),
             }
 
-        if tab_key == "archive-folder":
+        if tab_key in ("archive-folder", "archive-icloud", "archive-picasa"):
             return {
                 "path": get_text("path"),
                 "write-to": get_text("write-to"),
@@ -236,12 +218,6 @@ class FormStateMixin:
                 "include-partner": get_bool("include-partner", True),
                 "sync-albums": get_bool("sync-albums", True),
                 "include-archived": get_bool("include-archived", True),
-            }
-
-        if tab_key == "archive-icloud" or tab_key == "archive-picasa":
-            return {
-                "path": get_text("path"),
-                "write-to": get_text("write-to"),
             }
 
         if tab_key == "archive-immich":

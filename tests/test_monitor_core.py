@@ -492,7 +492,6 @@ def test_run_folder_upload_end_to_end_with_stub(tmp_path, monkeypatch):
 
 
 def test_run_folder_upload_scrubs_host_secrets_from_child_env(tmp_path, monkeypatch):
-    import io
 
     from core import folder_runner
     from core.folder_runner import RunnerState, run_folder_upload
@@ -500,23 +499,10 @@ def test_run_folder_upload_scrubs_host_secrets_from_child_env(tmp_path, monkeypa
 
     captured: dict[str, object] = {}
 
-    class _FakeProc:
-        returncode = 0
-        pid = 12345
+    from tests.factories import FakeProc
 
-        def __init__(self, *args, **kwargs):
-            captured.update(kwargs)
-            self.stdout = io.StringIO("")
-            self.stderr = io.StringIO("")
-
-        def __enter__(self):
-            return self
-
-        def __exit__(self, *exc):
-            return False
-
-        def poll(self):
-            return 0
+    def _FakeProc(*args, **kwargs):
+        return FakeProc(*args, captured=captured, **kwargs)
 
     plan = CommandPlan()
     plan.argv = ["version"]

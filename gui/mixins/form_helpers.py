@@ -15,6 +15,71 @@ from core.advanced_flags import ADVANCED_FLAGS
 from gui.widgets import AdvancedFlagRow, Card, FormSection, make_banner
 from theme import load_themed_icon
 
+_FLAG_CATEGORIES: tuple[tuple[str, tuple[str, ...]], ...] = (
+    (
+        "Performance & Network",
+        (
+            "concurrent",
+            "timeout",
+            "ssl",
+            "pause",
+            "rate",
+            "retry",
+            "client-",
+            "session",
+        ),
+    ),
+    (
+        "Logging & Diagnostics",
+        ("log", "trace", "no-ui", "dry-run", "debug", "verbose"),
+    ),
+    (
+        "Albums, Stacking & Metadata",
+        (
+            "album",
+            "stack",
+            "manage-",
+            "tz",
+            "time",
+            "device",
+            "sidecar",
+            "xmp",
+            "live",
+            "burst",
+            "tag",
+        ),
+    ),
+    (
+        "Source & Filtering",
+        (
+            "date",
+            "include",
+            "exclude",
+            "ext",
+            "from-",
+            "favorite",
+            "archived",
+            "trash",
+            "rating",
+            "people",
+            "city",
+            "state",
+            "country",
+            "make",
+            "model",
+            "partner",
+        ),
+    ),
+)
+
+
+def _flag_category(def_) -> str:
+    f = (def_.flag or def_.key).lower()
+    for category, keywords in _FLAG_CATEGORIES:
+        if any(k in f for k in keywords):
+            return category
+    return "General Options"
+
 
 class FormHelpersMixin:
     def _make_field_error_label(self) -> QLabel:
@@ -293,75 +358,6 @@ class FormHelpersMixin:
         search_edit.textChanged.connect(_apply_filter)
         btn_enabled_only.toggled.connect(_apply_filter)
         self._adv_filter_callbacks[tab_key] = _apply_filter
-
-        def _flag_category(def_) -> str:
-            f = (def_.flag or def_.key).lower()
-            if any(
-                k in f
-                for k in (
-                    "concurrent",
-                    "timeout",
-                    "ssl",
-                    "pause",
-                    "rate",
-                    "retry",
-                    "client-",
-                    "session",
-                )
-            ):
-                return "Performance & Network"
-            if any(
-                k in f
-                for k in (
-                    "log",
-                    "trace",
-                    "no-ui",
-                    "dry-run",
-                    "debug",
-                    "verbose",
-                )
-            ):
-                return "Logging & Diagnostics"
-            if any(
-                k in f
-                for k in (
-                    "album",
-                    "stack",
-                    "manage-",
-                    "tz",
-                    "time",
-                    "device",
-                    "sidecar",
-                    "xmp",
-                    "live",
-                    "burst",
-                    "tag",
-                )
-            ):
-                return "Albums, Stacking & Metadata"
-            if any(
-                k in f
-                for k in (
-                    "date",
-                    "include",
-                    "exclude",
-                    "ext",
-                    "from-",
-                    "favorite",
-                    "archived",
-                    "trash",
-                    "rating",
-                    "people",
-                    "city",
-                    "state",
-                    "country",
-                    "make",
-                    "model",
-                    "partner",
-                )
-            ):
-                return "Source & Filtering"
-            return "General Options"
 
         def _populate_rows():
             rows: dict[str, AdvancedFlagRow] = {}

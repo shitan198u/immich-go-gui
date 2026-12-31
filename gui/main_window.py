@@ -436,29 +436,7 @@ class ImmichGoGUI(
                 event.ignore()
                 return
             self._quit_on_deferred_close = False
-            self._is_closing = True
-            for loop in list(getattr(self, "_active_event_loops", ())):
-                if loop.isRunning():
-                    loop.quit()
-            cancel_event = getattr(self, "_appimage_update_cancel", None)
-            if cancel_event is not None:
-                cancel_event.set()
-            progress = getattr(self, "_appimage_update_progress", None)
-            if progress is not None:
-                progress.close()
-                progress.deleteLater()
-                self._appimage_update_progress = None
-            bin_cancel = getattr(self, "_binary_install_cancel", None)
-            if bin_cancel is not None:
-                bin_cancel.set()
-            if getattr(self, "_appimage_update_active", False):
-                from PySide6.QtCore import QThreadPool
-
-                QThreadPool.globalInstance().waitForDone(3000)
-            self._shutdown_monitor_safely()
-            if hasattr(self, "log"):
-                self.log.info("GUI closed")
-            event.accept()
+            self._perform_shutdown(event)
             return
 
         cancel_manual_on_close = False
@@ -486,11 +464,7 @@ class ImmichGoGUI(
             box.exec()
             clicked = box.clickedButton()
             if btn_tray is not None and clicked == btn_tray:
-                self._pending_close_after_cancel = False
-                self._discard_config_on_deferred_close = False
-                self._discarded_config_snapshot = None
-                self._quit_on_deferred_close = False
-                self._pending_restart_command = None
+                self._clear_deferred_close_state(clear_restart=True)
                 self.hide()
                 tray.notify(
                     "Immich-Go GUI",
@@ -500,11 +474,7 @@ class ImmichGoGUI(
                 event.ignore()
                 return
             if clicked != btn_cancel_quit:
-                self._pending_close_after_cancel = False
-                self._discard_config_on_deferred_close = False
-                self._discarded_config_snapshot = None
-                self._quit_on_deferred_close = False
-                self._pending_restart_command = None
+                self._clear_deferred_close_state(clear_restart=True)
                 event.ignore()
                 return
             cancel_manual_on_close = True
@@ -518,20 +488,12 @@ class ImmichGoGUI(
 
         reply = self._prompt_save_pending_configuration("closing")
         if reply == QMessageBox.StandardButton.Cancel:
-            self._pending_restart_command = None
-            self._pending_close_after_cancel = False
-            self._discard_config_on_deferred_close = False
-            self._discarded_config_snapshot = None
-            self._quit_on_deferred_close = False
+            self._clear_deferred_close_state(clear_restart=True)
             event.ignore()
             return
         if reply == QMessageBox.StandardButton.Save:
             if not self._save_pending_configuration(show_popup=False):
-                self._pending_restart_command = None
-                self._pending_close_after_cancel = False
-                self._discard_config_on_deferred_close = False
-                self._discarded_config_snapshot = None
-                self._quit_on_deferred_close = False
+                self._clear_deferred_close_state(clear_restart=True)
                 event.ignore()
                 return
 
@@ -577,12 +539,20 @@ class ImmichGoGUI(
                         event.ignore()
                         return
 
-        if not getattr(self, "_restart_intent", False):
-            self._pending_restart_command = None
+        self._clear_deferred_close_state(
+            clear_restart=not getattr(self, "_restart_intent", False)
+        )
+        self._perform_shutdown(event)
+
+    def _clear_deferred_close_state(self, *, clear_restart: bool = True) -> None:
         self._pending_close_after_cancel = False
         self._discard_config_on_deferred_close = False
         self._discarded_config_snapshot = None
         self._quit_on_deferred_close = False
+        if clear_restart:
+            self._pending_restart_command = None
+
+    def _perform_shutdown(self, event) -> None:
         self._is_closing = True
         for loop in list(getattr(self, "_active_event_loops", ())):
             if loop.isRunning():

@@ -1,6 +1,8 @@
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtGui import QBrush, QColor, QPainter, QPen
-from PySide6.QtWidgets import QApplication, QWidget
+from PySide6.QtWidgets import QWidget
+
+from theme import active_theme, theme_tokens
 
 
 class SwitchButton(QWidget):
@@ -28,17 +30,15 @@ class SwitchButton(QWidget):
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
         rect = self.rect().adjusted(0, 0, -1, -1)
-        app = QApplication.instance()
-        theme = app.property("theme") if app else "dark"
-        is_light = str(theme) == "light"
+        tokens = theme_tokens(active_theme("dark"))
         if self._checked:
-            border_color = QColor("#0F766E") if is_light else QColor("#4FB3A4")
-            bg_color = QColor("#CCFBF1") if is_light else QColor("#17332F")
-            circle_color = QColor("#0F766E") if is_light else QColor("#4FB3A4")
+            border_color = QColor(tokens["accent"])
+            bg_color = QColor(tokens["accent_subtle"])
+            circle_color = QColor(tokens["accent"])
         else:
-            border_color = QColor("#9CA3AF") if is_light else QColor("#3A4045")
-            bg_color = QColor("#F8F9FA") if is_light else QColor("#1D2226")
-            circle_color = QColor("#6B7280") if is_light else QColor("#5B6267")
+            border_color = QColor(tokens["border_strong"])
+            bg_color = QColor(tokens["surface_alt"])
+            circle_color = QColor(tokens["text_muted"])
         painter.setPen(QPen(border_color, 1))
         painter.setBrush(QBrush(bg_color))
         painter.drawRoundedRect(rect, 11, 11)

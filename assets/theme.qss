@@ -247,34 +247,25 @@ QCheckBox:disabled {{
     color: {text_faint};
 }}
 
-        /* ---- Check / radio indicators: explicit so they survive QSS styled-mode ---- */
-        QCheckBox::indicator,
-        QRadioButton::indicator {{
+        /* ---- Check indicators: explicit so they survive QSS styled-mode ---- */
+        QCheckBox::indicator {{
             width: 16px;
             height: 16px;
             border: 1px solid {border_strong};
             border-radius: 4px;
             background-color: {input_bg};
         }}
-        QCheckBox::indicator:hover,
-        QRadioButton::indicator:hover {{
-            border-color: {accent};
-        }}
-        QCheckBox::indicator:checked,
-        QRadioButton::indicator:checked {{
-            background-color: {accent};
+        QCheckBox::indicator:hover {{
             border-color: {accent};
         }}
         QCheckBox::indicator:checked {{
+            background-color: {accent};
+            border-color: {accent};
             image: url("{check_icon}");
         }}
-        QCheckBox::indicator:disabled,
-        QRadioButton::indicator:disabled {{
+        QCheckBox::indicator:disabled {{
             background-color: {surface_alt};
             border-color: {border};
-        }}
-        QRadioButton::indicator {{
-            border-radius: 8px;
         }}
         /* ---- Combo / spin arrows: CSS triangles, no image files needed ---- */
         QComboBox::down-arrow {{
@@ -545,7 +536,7 @@ QLabel#WatcherStatusDot {{
 }}
 
 QLabel#WatcherStatusDot[state="active"] {{
-    color: #22c55e;
+    color: {status_ok};
 }}
 
 QLabel#WatcherStatusDot[state="inactive"] {{
@@ -553,7 +544,7 @@ QLabel#WatcherStatusDot[state="inactive"] {{
 }}
 
 QLabel#WatcherStatusDot[state="error"] {{
-    color: #ef4444;
+    color: {status_err};
 }}
 
 QLabel#WatcherStatusText {{
@@ -564,6 +555,7 @@ QLabel#WatcherStatusText {{
 /* Refined shell, banners, flags, and monitor widgets */
 QFrame#SidebarDivider {{
     background-color: {border};
+    border: none;
     max-height: 1px;
     min-height: 1px;
     margin: 4px 8px;
@@ -599,12 +591,6 @@ QLabel#ProfileName {{
     font-weight: 600;
     color: {text};
     background-color: transparent;
-}}
-
-QFrame#SidebarDivider {{
-    background-color: {border};
-    border: none;
-    max-height: 1px;
 }}
 
 QFrame#ModeCard {{
@@ -665,7 +651,7 @@ QLabel#FooterReadiness {{
 }}
 
 QLabel#FooterReadiness[tone="err"] {{
-    color: #E06C75;
+    color: {footer_err};
 }}
 
 QLabel#FooterReadiness[tone="warn"] {{
@@ -673,7 +659,7 @@ QLabel#FooterReadiness[tone="warn"] {{
 }}
 
 QLabel#FooterReadiness[tone="ok"] {{
-    color: #22C55E;
+    color: {status_ok};
 }}
 
 QFrame#InfoBanner {{

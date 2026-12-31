@@ -1,6 +1,10 @@
 from PySide6.QtWidgets import QLineEdit, QWidget
 
-from gui.tabs.common import create_tab_page, finalize_tab_page
+from gui.tabs.common import (
+    add_immich_filter_rows,
+    create_tab_page,
+    finalize_tab_page,
+)
 from gui.widgets import Card, FormSection, make_banner
 
 
@@ -38,18 +42,7 @@ def build_upload_immich_tab(host) -> QWidget:
         host._wrap_with_field_error("upload-immich", "from-api-key", t_api),
     )
 
-    d_range = QLineEdit()
-    d_range.setPlaceholderText("2023-01-01,2023-12-31")
-    host.inputs["upload-immich"]["from-date-range"] = d_range
-    form.add_row(
-        "Date Range Filter",
-        host._wrap_with_field_error("upload-immich", "from-date-range", d_range),
-    )
-
-    t_albums = QLineEdit()
-    t_albums.setPlaceholderText("Family, Travel")
-    host.inputs["upload-immich"]["from-albums"] = t_albums
-    form.add_row("Filter by Albums", t_albums)
+    add_immich_filter_rows(host, form, "upload-immich", albums_label="Filter by Albums")
 
     card.layout.addLayout(form)
     lay.addWidget(card)

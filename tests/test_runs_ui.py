@@ -13,6 +13,7 @@ from core.models import CommandPlan, RunRecord, RunStatus
 from core.run_engine import RunController
 from core.run_history import save_run_log, upsert_run_record
 from gui.widgets.terminal_canvas import TerminalCanvas
+from tests.factories import make_run_record
 
 
 def test_terminal_canvas_renders_and_translates_keys(qapp) -> None:
@@ -50,12 +51,10 @@ def test_runs_page_displays_history_and_completion_banner(gui, qapp) -> None:
     log_path = save_run_log(
         "hist_1", "Uploaded 4 files cleanly", profile_name=gui.app_config.profile_name
     )
-    rec = RunRecord(
+    rec = make_run_record(
         run_id="hist_1",
         profile_name=gui.app_config.profile_name,
-        tab_key="upload-folder",
         dry_run=True,
-        status=RunStatus.SUCCEEDED,
         display_command="immich-go upload from-folder --dry-run /photos",
         started_at="2026-01-01T12:00:00+00:00",
         finished_at="2026-01-01T12:00:05+00:00",
@@ -209,12 +208,10 @@ def test_close_event_deferred_cancel_preserves_pending_restart(
     )
     monkeypatch.setattr(gui, "_set_runs_nav_live", lambda *_: None)
     monkeypatch.setattr(gui, "update_status", lambda: None)
-    rec = RunRecord(
+    rec = make_run_record(
         run_id="deferred_1",
         profile_name=gui.app_config.profile_name,
-        tab_key="upload-folder",
         dry_run=True,
-        status=RunStatus.SUCCEEDED,
         display_command="immich-go upload from-folder --dry-run /photos",
         started_at="2026-01-01T12:00:00+00:00",
         finished_at="2026-01-01T12:00:05+00:00",
@@ -352,21 +349,16 @@ def test_run_again_reuses_plan_only_for_matching_run_id(gui, monkeypatch) -> Non
         dry_run=True,
         binary_path="./immich-go",
     )
-    rec_a = RunRecord(
+    rec_a = make_run_record(
         run_id="run_a",
-        profile_name="default",
         tab_key="stack",
         dry_run=True,
-        status=RunStatus.SUCCEEDED,
         display_command="immich-go --dry-run stack",
-        started_at="2026-01-01T00:00:00+00:00",
     )
-    rec_b = RunRecord(
+    rec_b = make_run_record(
         run_id="run_b",
-        profile_name="default",
         tab_key="stack",
         dry_run=True,
-        status=RunStatus.SUCCEEDED,
         display_command="immich-go --dry-run stack",
         started_at="2026-01-01T00:01:00+00:00",
     )
@@ -411,14 +403,13 @@ def test_cancel_active_run_retries_persistence_without_wedging(
         def poll_exit(self) -> int | None:
             return None if self.running else -15
 
-    record = RunRecord(
+    record = make_run_record(
         run_id="cancel_retry_1",
         profile_name=gui.app_config.profile_name,
         tab_key="stack",
         dry_run=True,
         status=RunStatus.RUNNING,
         display_command="immich-go --dry-run stack",
-        started_at="2026-01-01T00:00:00+00:00",
     )
     plan = CommandPlan(
         argv=["--dry-run", "stack"],
@@ -485,17 +476,16 @@ def test_profile_switch_reconciles_runs_and_guards_active_run(
     from core.run_history import load_run_history
 
     create_profile("work")
-    dead = RunRecord(
+    dead = make_run_record(
         run_id="work_dead",
         profile_name="work",
         tab_key="stack",
         dry_run=True,
         status=RunStatus.RUNNING,
         display_command="immich-go stack",
-        started_at="2026-01-01T00:00:00+00:00",
         owner_pid=9999999,
     )
-    live = RunRecord(
+    live = make_run_record(
         run_id="work_live",
         profile_name="work",
         tab_key="stack",
@@ -576,14 +566,11 @@ def test_on_profile_changed_resets_state_even_when_reconcile_fails(
     page = gui.runs_page
     page._last_plan = plan
     page._last_plan_key = ("old_run", "default")
-    page._displayed_record = RunRecord(
+    page._displayed_record = make_run_record(
         run_id="old_run",
-        profile_name="default",
         tab_key="stack",
         dry_run=True,
-        status=RunStatus.SUCCEEDED,
         display_command="immich-go stack",
-        started_at="2026-01-01T00:00:00+00:00",
     )
 
     def _boom(_profile: str) -> int:
@@ -652,14 +639,12 @@ def test_retained_terminal_becomes_read_only_after_non_cancelled_completion(
         def terminate(self, _grace_ms: int = 1500) -> None:
             return None
 
-    record = RunRecord(
+    record = make_run_record(
         run_id="readonly_after_done",
-        profile_name="default",
         tab_key="stack",
         dry_run=True,
         status=RunStatus.RUNNING,
         display_command="immich-go stack",
-        started_at="2026-01-01T00:00:00+00:00",
     )
     plan = CommandPlan(
         argv=["--dry-run", "stack"],
@@ -726,14 +711,12 @@ def test_close_event_and_tray_quit_wait_for_pending_cancel_persistence(
             def terminate(self, _grace_ms: int = 1500) -> None:
                 return None
 
-        rec = RunRecord(
+        rec = make_run_record(
             run_id=run_id,
-            profile_name="default",
             tab_key="stack",
             dry_run=True,
             status=RunStatus.RUNNING,
             display_command="immich-go stack",
-            started_at="2026-01-01T00:00:00+00:00",
         )
         return RunController(
             record=rec,
@@ -907,27 +890,21 @@ def test_reusable_plan_for_and_named_section_navigation(gui) -> None:
         dry_run=True,
         binary_path="./immich-go",
     )
-    matching = RunRecord(
+    matching = make_run_record(
         run_id="r_match",
-        profile_name="default",
         tab_key="stack",
         dry_run=True,
-        status=RunStatus.SUCCEEDED,
         display_command="immich-go stack",
-        started_at="2026-01-01T00:00:00+00:00",
     )
     page._last_plan = plan
     page._last_plan_key = ("r_match", "default")
     try:
         assert page.reusable_plan_for(matching) is plan
-        wrong_id = RunRecord(
+        wrong_id = make_run_record(
             run_id="r_other",
-            profile_name="default",
             tab_key="stack",
             dry_run=True,
-            status=RunStatus.SUCCEEDED,
             display_command="immich-go stack",
-            started_at="2026-01-01T00:00:00+00:00",
         )
         assert page.reusable_plan_for(wrong_id) is None
 
@@ -1072,12 +1049,10 @@ def test_deferred_close_revalidates_configuration(gui, monkeypatch) -> None:
     monkeypatch.setattr(gui, "close", lambda: close_calls.append(True) or True)
     launched = []
     monkeypatch.setattr(gui, "_launch_pending_restart", lambda: launched.append(True))
-    rec = RunRecord(
+    rec = make_run_record(
         run_id="deferred_save_1",
         profile_name=gui.app_config.profile_name,
-        tab_key="upload-folder",
         dry_run=True,
-        status=RunStatus.SUCCEEDED,
         display_command="immich-go upload from-folder --dry-run /photos",
         started_at="2026-01-01T12:00:00+00:00",
         finished_at="2026-01-01T12:00:05+00:00",
@@ -1133,12 +1108,10 @@ def test_deferred_close_respects_discard_choice(gui, monkeypatch) -> None:
     monkeypatch.setattr(gui, "close", lambda: close_calls.append(True) or True)
     launched = []
     monkeypatch.setattr(gui, "_launch_pending_restart", lambda: launched.append(True))
-    rec = RunRecord(
+    rec = make_run_record(
         run_id="deferred_discard_1",
         profile_name=gui.app_config.profile_name,
-        tab_key="upload-folder",
         dry_run=True,
-        status=RunStatus.SUCCEEDED,
         display_command="immich-go upload from-folder --dry-run /photos",
         started_at="2026-01-01T12:00:00+00:00",
         finished_at="2026-01-01T12:00:05+00:00",
@@ -1184,12 +1157,10 @@ def test_deferred_close_reprompts_when_config_changes_after_discard(
     monkeypatch.setattr(gui, "close", lambda: close_calls.append(True) or True)
     launched = []
     monkeypatch.setattr(gui, "_launch_pending_restart", lambda: launched.append(True))
-    rec = RunRecord(
+    rec = make_run_record(
         run_id="deferred_discard_changed_1",
         profile_name=gui.app_config.profile_name,
-        tab_key="upload-folder",
         dry_run=True,
-        status=RunStatus.SUCCEEDED,
         display_command="immich-go upload from-folder --dry-run /photos",
         started_at="2026-01-01T12:00:00+00:00",
         finished_at="2026-01-01T12:00:05+00:00",
@@ -1265,7 +1236,7 @@ def test_close_wait_dialog_accepts_when_run_finished_during_exec(
     from PySide6.QtGui import QCloseEvent
     from PySide6.QtWidgets import QMessageBox
 
-    from core.models import CommandPlan, RunRecord, RunStatus
+    from core.models import CommandPlan, RunStatus
     from core.run_engine import RunController
 
     page = gui.runs_page
@@ -1326,14 +1297,12 @@ def test_close_wait_dialog_accepts_when_run_finished_during_exec(
         dry_run=True,
     )
     ctrl = RunController(
-        record=RunRecord(
+        record=make_run_record(
             run_id="wait_race",
-            profile_name="default",
             tab_key="stack",
             dry_run=True,
             status=RunStatus.RUNNING,
             display_command="immich-go stack",
-            started_at="2026-01-01T00:00:00+00:00",
         ),
         session=_DoneSession(),
         secret_values=[],
@@ -1412,12 +1381,10 @@ def test_runs_page_blocks_opening_log_outside_profile_runs_dir(
 
     outside = tmp_path / "outside.log"
     outside.write_text("not in runs dir", encoding="utf-8")
-    rec = RunRecord(
+    rec = make_run_record(
         run_id="escape_1",
         profile_name=gui.app_config.profile_name,
-        tab_key="upload-folder",
         dry_run=True,
-        status=RunStatus.SUCCEEDED,
         display_command="immich-go upload",
         started_at="2026-01-01T12:00:00+00:00",
         finished_at="2026-01-01T12:00:01+00:00",

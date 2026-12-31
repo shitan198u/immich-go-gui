@@ -2,7 +2,7 @@ import logging
 import subprocess
 import webbrowser
 
-from PySide6.QtCore import QObject, QRunnable, Qt, QThreadPool, Signal
+from PySide6.QtCore import QObject, Qt, QThreadPool, Signal
 from PySide6.QtWidgets import QMessageBox, QProgressDialog
 
 from core.app_update import (
@@ -18,6 +18,7 @@ from core.appimage_detect import (
 from core.appimage_update import update_appimage
 from core.binary_manager import GITHUB_HTML_HOSTS, is_allowed_github_url
 from core.version import get_app_version as _gui_version
+from gui.mixins._async import CancellableRunnable
 
 _log = logging.getLogger(__name__)
 
@@ -28,16 +29,12 @@ class _UpdateCheckSignals(QObject):
     finished = Signal(object)
 
 
-class _UpdateCheckTask(QRunnable):
+class _UpdateCheckTask(CancellableRunnable):
     """Fetches the latest GUI release off the GUI thread to avoid freezing the UI."""
 
     def __init__(self, signals: _UpdateCheckSignals, is_closing_fn=None) -> None:
-        super().__init__()
+        super().__init__(is_closing_fn=is_closing_fn)
         self._signals = signals
-        self._is_closing_fn = is_closing_fn
-
-    def _is_closing(self) -> bool:
-        return bool(self._is_closing_fn is not None and self._is_closing_fn())
 
     def run(self) -> None:
         if self._is_closing():
@@ -45,10 +42,7 @@ class _UpdateCheckTask(QRunnable):
         release = get_latest_gui_release()
         if self._is_closing():
             return
-        try:
-            self._signals.finished.emit(release)
-        except RuntimeError:
-            pass
+        self._safe_emit(self._signals.finished, release)
 
 
 class _AppImageUpdateSignals(QObject):
@@ -58,7 +52,7 @@ class _AppImageUpdateSignals(QObject):
     progress = Signal(int)
 
 
-class _AppImageUpdateTask(QRunnable):
+class _AppImageUpdateTask(CancellableRunnable):
     """Runs core.appimage_update.update_appimage off the GUI thread."""
 
     def __init__(
@@ -68,22 +62,15 @@ class _AppImageUpdateTask(QRunnable):
         cancel_event,
         is_closing_fn=None,
     ) -> None:
-        super().__init__()
+        super().__init__(is_closing_fn=is_closing_fn)
         self._signals = signals
         self._release = release
         self._cancel_event = cancel_event
-        self._is_closing_fn = is_closing_fn
-
-    def _is_closing(self) -> bool:
-        return bool(self._is_closing_fn is not None and self._is_closing_fn())
 
     def _emit_progress(self, percent: int) -> None:
         if self._is_closing():
             return
-        try:
-            self._signals.progress.emit(percent)
-        except RuntimeError:
-            pass
+        self._safe_emit(self._signals.progress, percent)
 
     def run(self) -> None:
         if self._is_closing():
@@ -95,10 +82,7 @@ class _AppImageUpdateTask(QRunnable):
         )
         if self._is_closing():
             return
-        try:
-            self._signals.finished.emit(result)
-        except RuntimeError:
-            pass
+        self._safe_emit(self._signals.finished, result)
 
 
 class AppUpdateMixin:

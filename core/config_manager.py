@@ -15,6 +15,8 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 
+import tomli_w
+
 from .models import AppConfig
 
 _log = logging.getLogger(__name__)
@@ -516,18 +518,19 @@ def load_config(path: Path | None = None, profile_name: str | None = None) -> Ap
     cfg.server_url = srv.get("url", "")
     cfg.skip_ssl = srv.get("skip_ssl", False)
     raw_timeout = srv.get("client_timeout_minutes", 60)
-    if isinstance(raw_timeout, bool):
-        cfg.client_timeout_minutes = 60
-    else:
+    from .monitor_config import _coerce_int
+
+    coerced = _coerce_int(raw_timeout, default=60)
+    if coerced == 60 and not isinstance(raw_timeout, bool):
         try:
-            cfg.client_timeout_minutes = int(raw_timeout)
+            int(raw_timeout)
         except (TypeError, ValueError):
             _log.warning(
                 "Invalid client_timeout_minutes %r in %s; defaulting to 60",
                 raw_timeout,
                 path,
             )
-            cfg.client_timeout_minutes = 60
+    cfg.client_timeout_minutes = coerced
 
     sec = data.get("secrets", {})
     if not isinstance(sec, dict):
@@ -612,8 +615,6 @@ def save_config(
         },
     }
 
-    import tomli_w
-
     text = tomli_w.dumps(data)
     _atomic_write_text(path, text, mode=0o644)
 
@@ -645,14 +646,11 @@ def save_server_url(
     data["server"] = server
     data["schema_version"] = 3
 
-    import tomli_w
-
     text = tomli_w.dumps(data)
     _atomic_write_text(path, text, mode=0o644)
 
 
-def read_secrets_readonly(path: Path | None = None) -> dict:
-    """Read plaintext secrets from secrets.toml without quarantining or mutating disk."""
+def _read_secrets_impl(path: Path | None, *, quarantine: bool) -> dict:
     if path is None:
         path = default_secrets_path()
 
@@ -664,37 +662,32 @@ def read_secrets_readonly(path: Path | None = None) -> dict:
         data = tomllib.loads(content)
         return data if isinstance(data, dict) else {}
     except Exception as exc:
-        _log.warning(
-            "Failed to read secrets (read-only) %s: %s",
-            path,
-            type(exc).__name__,
-        )
+        if quarantine:
+            _log.warning("Failed to parse secrets %s: %s", path, type(exc).__name__)
+            _quarantine_corrupt_file(path)
+        else:
+            _log.warning(
+                "Failed to read secrets (read-only) %s: %s",
+                path,
+                type(exc).__name__,
+            )
         return {}
+
+
+def read_secrets_readonly(path: Path | None = None) -> dict:
+    """Read plaintext secrets from secrets.toml without quarantining or mutating disk."""
+    return _read_secrets_impl(path, quarantine=False)
 
 
 def load_secrets(path: Path | None = None) -> dict:
     """Loads plaintext secrets from secrets.toml."""
-    if path is None:
-        path = default_secrets_path()
-
-    if not path.exists():
-        return {}
-
-    try:
-        content = path.read_text(encoding="utf-8")
-        return tomllib.loads(content)
-    except Exception as exc:
-        _log.warning("Failed to parse secrets %s: %s", path, type(exc).__name__)
-        _quarantine_corrupt_file(path)
-        return {}
+    return _read_secrets_impl(path, quarantine=True)
 
 
 def save_secrets(secrets: dict, path: Path | None = None) -> None:
     """Saves plaintext secrets to secrets.toml with 0600 permissions."""
     if path is None:
         path = default_secrets_path()
-
-    import tomli_w
 
     text = tomli_w.dumps(secrets)
     _atomic_write_text(path, text, mode=0o600)
@@ -777,6 +770,19 @@ def get_secret_with_fallback(
     return val
 
 
+def _clear_file_secret(key: str, secrets_path: Path) -> None:
+    secrets = load_secrets(secrets_path)
+    changed = False
+    if key in secrets:
+        secrets.pop(key, None)
+        changed = True
+    if key in _file_override_keys(secrets):
+        _unmark_file_override(secrets, key)
+        changed = True
+    if changed:
+        save_secrets(secrets, secrets_path)
+
+
 def save_secret_with_fallback(
     profile_name: str = "default",
     key: str = "api_key",
@@ -803,16 +809,7 @@ def save_secret_with_fallback(
             read_back = SecretStore.get_secret(profile_name, key)
             if read_back == value:
                 # Clear local file secret if present
-                secrets = load_secrets(target_secrets_path)
-                changed = False
-                if key in secrets:
-                    secrets.pop(key, None)
-                    changed = True
-                if key in _file_override_keys(secrets):
-                    _unmark_file_override(secrets, key)
-                    changed = True
-                if changed:
-                    save_secrets(secrets, target_secrets_path)
+                _clear_file_secret(key, target_secrets_path)
                 return SecretSaveResult(ok=True, provider_used="keyring")
 
         # Keyring write failed or failed verification -> Fallback to file
@@ -850,17 +847,7 @@ def get_api_key(config: AppConfig | None = None) -> str:
 def clear_api_key(config: AppConfig | None = None) -> None:
     """Clears API key (backwards-compatible wrapper)."""
     SecretStore.clear_secret("default", "api_key")
-    secrets_path = default_secrets_path("default")
-    secrets = load_secrets(secrets_path)
-    changed = False
-    if "api_key" in secrets:
-        secrets.pop("api_key", None)
-        changed = True
-    if "api_key" in _file_override_keys(secrets):
-        _unmark_file_override(secrets, "api_key")
-        changed = True
-    if changed:
-        save_secrets(secrets, secrets_path)
+    _clear_file_secret("api_key", default_secrets_path("default"))
 
 
 def set_api_key(value: str, config: AppConfig) -> SecretSaveResult:

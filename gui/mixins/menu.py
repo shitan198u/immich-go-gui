@@ -114,7 +114,6 @@ class MenuMixin:
 
     def show_cli_compatibility_dialog(self):
         from core.binary_manager import (
-            TESTED_IMMICH_GO_VERSION,
             get_binary_path,
             load_binary_metadata,
         )
