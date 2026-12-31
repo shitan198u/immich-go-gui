@@ -409,3 +409,30 @@ def test_standalone_breadcrumbs_capitalized(gui):
     gui.switch_tab(3, "stack", gui.btn_stack)
     assert gui.lbl_crumb.text() == "Stack Assets"
     assert gui.lbl_app_name.text() == "Stack Assets"
+
+
+def test_advanced_rows_precede_footer_in_tab_order(gui):
+    prev_adv = gui.is_advanced
+    try:
+        gui.switch_to_section("upload")
+        gui.toggle_advanced(True)
+        gui._ensure_advanced_built("upload-folder")
+        adv_rows = gui.adv_rows["upload-folder"]
+        sample_row = next(
+            r for r in adv_rows.values() if getattr(r, "value_widget", None) is not None
+        )
+        chain = []
+        cur = gui.upload_tabs.tabBar()
+        for _ in range(500):
+            chain.append(cur)
+            nxt = cur.nextInFocusChain()
+            if nxt is None or nxt is gui.upload_tabs.tabBar():
+                break
+            cur = nxt
+        assert sample_row.enable in chain
+        assert sample_row.value_widget in chain
+        assert gui.btn_run in chain
+        assert chain.index(sample_row.enable) < chain.index(gui.btn_run)
+        assert chain.index(sample_row.value_widget) < chain.index(gui.btn_run)
+    finally:
+        gui.toggle_advanced(prev_adv)

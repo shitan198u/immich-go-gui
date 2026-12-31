@@ -226,36 +226,44 @@ class LayoutMixin:
                     lambda w=widget: self._schedule_status_update()
                 )
 
+    def _refresh_tab_focus_order(self, tab_key: str) -> None:
+        roots = getattr(self, "_lazy_tab_roots", None)
+        if not isinstance(roots, dict):
+            return
+        real_tab = roots.get(tab_key)
+        if real_tab is None:
+            return
+        parent_tabs: QWidget | None = real_tab.parentWidget()
+        while parent_tabs is not None and not isinstance(parent_tabs, QTabWidget):
+            parent_tabs = parent_tabs.parentWidget()
+        if not isinstance(parent_tabs, QTabWidget):
+            return
+        tab_bar = parent_tabs.tabBar()
+        win = tab_bar.window()
+        focusable = [
+            w
+            for w in real_tab.findChildren(QWidget)
+            if w.focusPolicy() != Qt.FocusPolicy.NoFocus
+            and w.objectName() != "qt_scrollarea_viewport"
+            and (w.inherits("QPlainTextEdit") or not w.inherits("QAbstractScrollArea"))
+            and w.window() is win
+        ]
+        if focusable:
+            prev_w: QWidget = tab_bar
+            for nxt_w in focusable:
+                QWidget.setTabOrder(prev_w, nxt_w)
+                prev_w = nxt_w
+
     def _register_lazy_tab(self, tab_key: str, slot_layout: QVBoxLayout) -> None:
         def _build():
             real_tab = _build_lazy_tab_widget(self, tab_key)
             slot_layout.addWidget(real_tab)
-            slot = slot_layout.parentWidget()
-            parent_tabs: QWidget | None = (
-                slot.parentWidget() if slot is not None else None
-            )
-            while parent_tabs is not None and not isinstance(parent_tabs, QTabWidget):
-                parent_tabs = parent_tabs.parentWidget()
-            if isinstance(parent_tabs, QTabWidget):
-                tab_bar = parent_tabs.tabBar()
-                win = tab_bar.window()
-                focusable = [
-                    w
-                    for w in real_tab.findChildren(QWidget)
-                    if w.focusPolicy() != Qt.FocusPolicy.NoFocus
-                    and w.isEnabled()
-                    and w.objectName() != "qt_scrollarea_viewport"
-                    and (
-                        w.inherits("QPlainTextEdit")
-                        or not w.inherits("QAbstractScrollArea")
-                    )
-                    and w.window() is win
-                ]
-                if focusable:
-                    prev_w: QWidget = tab_bar
-                    for nxt_w in focusable:
-                        QWidget.setTabOrder(prev_w, nxt_w)
-                        prev_w = nxt_w
+            roots = getattr(self, "_lazy_tab_roots", None)
+            if not isinstance(roots, dict):
+                roots = {}
+                self._lazy_tab_roots = roots
+            roots[tab_key] = real_tab
+            self._refresh_tab_focus_order(tab_key)
             self._connect_tab_signals(tab_key)
             if tab_key in ("archive-immich", "stack") and hasattr(
                 self, "_sync_target_server_labels"

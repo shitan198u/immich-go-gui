@@ -418,6 +418,8 @@ class FormHelpersMixin:
                     self._pending_monitor_advanced_state = None
                     _apply_filter()
             _apply_filter()
+            if hasattr(self, "_refresh_tab_focus_order"):
+                self._refresh_tab_focus_order(tab_key)
             return rows
 
         if hasattr(self.adv_rows, "register_factory"):
