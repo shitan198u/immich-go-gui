@@ -5,6 +5,44 @@ All notable changes to the Immich-Go GUI project will be documented in this file
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.8.0](https://github.com/shitan198u/immich-go-gui/compare/v1.7.0...v1.8.0) (2026-12-31)
+
+**v1.8.0** adds AppImage in-place self-updates, completes a repo-wide security and reliability hardening sweep, fixes Flatpak tray/notification permissions, modernizes the docs site, and ships live E2E UI/UX polish across every screen. Tested with `immich-go 0.32.0` and verified with **993 tests across 38 modules**.
+
+### 🚀 Features & Documentation
+
+* **AppImage In-Place Self-Update (`zsync` Delta + Verified Fallback)** ([#205](https://github.com/shitan198u/immich-go-gui/pull/205)):
+  * Added in-place AppImage updates using `zsync` delta patching with a SHA-256-verified full-download fallback, bounded ELF/staging checks, cancellation support, progress UI, and safe close/restart coordination across tray minimize and active-run prompts.
+* **Modernized Docs Website & Support Tab** ([#219](https://github.com/shitan198u/immich-go-gui/pull/219)):
+  * Refreshed the documentation homepage, README, and demo media, added a **Support** tab, tracked template version chips automatically, and qualified Flatpak periodic network-pause documentation ([63b5ff3](https://github.com/shitan198u/immich-go-gui/commit/63b5ff3374aea5bfa221277523b186415e8100e7)).
+
+### 🛡️ Security Hardening
+
+* **URL Validation, Redirect Safety & Network Handling** ([#206](https://github.com/shitan198u/immich-go-gui/pull/206), [#211](https://github.com/shitan198u/immich-go-gui/pull/211), [#214](https://github.com/shitan198u/immich-go-gui/pull/214)):
+  * Rejected unsupported URL schemes, hardened redirect and hostname canonicalization while preserving local server support, ASCII hostnames, URL authority, and IPv6 scope IDs, fixed `getaddrinfo` handling by trying all validated addresses, and masked proxy credentials.
+* **Child Environments, Secrets, Symlinks & Log Containment** ([#206](https://github.com/shitan198u/immich-go-gui/pull/206), [#214](https://github.com/shitan198u/immich-go-gui/pull/214), [#221](https://github.com/shitan198u/immich-go-gui/pull/221)):
+  * Hardened subprocess environments (including restoring `LD_LIBRARY_PATH` for child tools inside AppImages), secret redaction, binary install file descriptors, FIFO-safe `chmod`, private monitor log directory containment, Windows `lstat` + `(st_dev, st_ino)` symlink guards on diagnostics reads, and removed clear-text key names from profile-load warnings.
+
+### 🐛 Bug Fixes, Reliability & UI/UX Polish
+
+* **Flatpak Tray & Notification Permissions** ([#207](https://github.com/shitan198u/immich-go-gui/pull/207)):
+  * Granted required D-Bus names so system tray icons and desktop notifications work inside the Flatpak sandbox.
+* **Core Command Builder, Preflight, Profile & History Correctness** ([#215](https://github.com/shitan198u/immich-go-gui/pull/215), [#221](https://github.com/shitan198u/immich-go-gui/pull/221)):
+  * Fixed command building, preflight, and history edge cases, serialized profile index repairs and invalid `active_profile` recovery, added `ProfileRenamePartialError` rollback handling, anchored Linux `iwconfig` ESSID quote parsing, and tightened destination secret snapshots in `create_profile()`.
+* **Monitor Persistence & Network-Pause Watcher Handling** ([#216](https://github.com/shitan198u/immich-go-gui/pull/216), [#221](https://github.com/shitan198u/immich-go-gui/pull/221)):
+  * Hardened monitor persistence, profile-switch safety, and dialog responsiveness, queued paused watcher batches in a locked `_pending_watcher_run` dispatched on resume (cleared on profile switch), restarted network checks on server URL save when monitoring is enabled, and warned on failed monitor-disable saves.
+* **UI/UX Polish & Keyboard Accessibility** ([#221](https://github.com/shitan198u/immich-go-gui/pull/221), [#222](https://github.com/shitan198u/immich-go-gui/pull/222)):
+  * Addressed findings from a live E2E UI/UX audit against Immich `v4.0.1` + `immich-go v0.32.0`: refreshed lazy-tab focus order (keeping `QPlainTextEdit` source editors before browse buttons and advanced flag rows before footer buttons), capitalized standalone header breadcrumbs (`Configuration`, `Stack Assets`, `Monitor`, `Runs`), validated `FolderListWidget` directory existence, and measured wrapped confirm-dialog command height accurately via a scratch `QTextDocument`.
+
+### 🔧 Refactoring, Testing & Release Engineering
+
+* **Shared Helpers Consolidation** ([#217](https://github.com/shitan198u/immich-go-gui/pull/217)):
+  * Consolidated shared file, checksum, and download helpers across modules and slimmed AppImage detection and download loops.
+* **Expanded Test Coverage & E2E Verification** ([#209](https://github.com/shitan198u/immich-go-gui/pull/209), [#216](https://github.com/shitan198u/immich-go-gui/pull/216), [#218](https://github.com/shitan198u/immich-go-gui/pull/218), [#222](https://github.com/shitan198u/immich-go-gui/pull/222)):
+  * Added AppImage update, release validation, restart-consent, and persistence tests plus `RunController` embedded PTY dry-run E2E coverage, isolated shared `gui` fixture tray/monitor state across tests, and switched focus-chain tests to cycle-safe full traversal.
+* **Hardened CI & Verified Draft Releases** ([#213](https://github.com/shitan198u/immich-go-gui/pull/213), [#220](https://github.com/shitan198u/immich-go-gui/pull/220)):
+  * Hardened `manual-prerelease`, pinned packaging tool downloads, quoted the `zsync` header check heredoc, and updated production releases to finish as verified drafts covering all 12 release assets (including `.zsync`).
+
 ## [1.7.0](https://github.com/shitan198u/immich-go-gui/compare/v1.6.0...v1.7.0) (2026-12-19)
 
 
