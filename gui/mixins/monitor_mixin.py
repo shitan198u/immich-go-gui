@@ -13,6 +13,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from PySide6.QtCore import QObject, QTimer, Signal
+from PySide6.QtWidgets import QMessageBox
 
 if TYPE_CHECKING:
     from core.activity_monitor import ActivityMonitor
@@ -421,6 +422,12 @@ class MonitorMixin:
                         self._sync_tray_minimize()
                 else:
                     self._configure_monitor_activation()
+                    QMessageBox.warning(
+                        self,
+                        "Save Failed",
+                        "Monitoring has been stopped for this session, but the "
+                        "setting could not be saved and may re-enable after restart.",
+                    )
         else:
             self._save_monitor_config()
             self._configure_monitor_activation()
@@ -441,12 +448,11 @@ class MonitorMixin:
         if not files or self._is_monitor_inactive():
             return
         signals = getattr(self, "_monitor_signals", None)
-        paused_reason = self._auto_pause_reason
-        if paused_reason and signals is not None:
+        if self._auto_pause_reason and signals is not None:
             try:
                 signals.log_entry.emit(
                     "",
-                    f"Deferred {len(files)} changed files (paused: {paused_reason})",
+                    f"Deferred {len(files)} changed files (paused: {self._auto_pause_reason})",
                     "warn",
                 )
             except RuntimeError:
@@ -475,7 +481,7 @@ class MonitorMixin:
         ):
             return
 
-        if not paused_reason and signals is not None:
+        if not self._auto_pause_reason and signals is not None:
             try:
                 signals.log_entry.emit(
                     "",
@@ -515,9 +521,9 @@ class MonitorMixin:
                 folder_state = state.get_folder_state(folder)
                 folder_state.pending_files.extend(folder_files)
             MonitorStateStore.save(state, owner_profile)
-            paused_now = bool(paused_reason or self._auto_pause_reason)
+            paused_now = bool(self._auto_pause_reason)
             if paused_now:
-                self._pending_retry = True
+                self._pending_watcher_run = True
 
         # The debounce callback runs on threading.Timer's worker thread.
         # Request the run through a Qt signal so _start_run executes on the
@@ -678,7 +684,12 @@ class MonitorMixin:
         reason = getattr(self, "_network_pause_reason", None) or getattr(
             self, "_activity_pause_reason", None
         )
-        self._auto_pause_reason = reason
+        lock = getattr(self, "_state_lock", None)
+        if lock is not None:
+            with lock:
+                self._auto_pause_reason = reason
+        else:
+            self._auto_pause_reason = reason
         if reason:
             self._pause_uploads(reason)
         else:
@@ -860,15 +871,35 @@ class MonitorMixin:
                 )
             else:
                 self.progress_card.set_idle()
-        if (
-            rs is not None
-            and getattr(self, "_pending_retry", False)
-            and not self._auto_pause_reason
-            and self.monitor_config.monitor_enabled
-            and not rs.get_running()
-        ):
-            self._pending_retry = False
-            self._start_run(full_rescan=False, trigger="retry")
+        if rs is not None:
+            dispatch_trigger: str | None = None
+            lock = getattr(self, "_state_lock", None)
+            if lock is not None:
+                with lock:
+                    if (
+                        not self._auto_pause_reason
+                        and self.monitor_config.monitor_enabled
+                        and not rs.get_running()
+                    ):
+                        if getattr(self, "_pending_watcher_run", False):
+                            self._pending_watcher_run = False
+                            dispatch_trigger = "watcher"
+                        elif getattr(self, "_pending_retry", False):
+                            self._pending_retry = False
+                            dispatch_trigger = "retry"
+            elif (
+                not self._auto_pause_reason
+                and self.monitor_config.monitor_enabled
+                and not rs.get_running()
+            ):
+                if getattr(self, "_pending_watcher_run", False):
+                    self._pending_watcher_run = False
+                    dispatch_trigger = "watcher"
+                elif getattr(self, "_pending_retry", False):
+                    self._pending_retry = False
+                    dispatch_trigger = "retry"
+            if dispatch_trigger is not None:
+                self._start_run(full_rescan=False, trigger=dispatch_trigger)
 
     # ── Run Orchestration ──────────────────────────────────
 
@@ -883,6 +914,8 @@ class MonitorMixin:
         if hasattr(self, "_retry_timer"):
             self._retry_timer.stop()
         self._pending_retry = False
+        if trigger != "retry":
+            self._pending_watcher_run = False
 
         folders = [f for f in self.monitor_config.folders if os.path.isdir(f)]
         if trigger == "retry":

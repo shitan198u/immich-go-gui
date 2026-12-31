@@ -40,6 +40,14 @@ class ProfileInfo:
     config_path: str = ""
 
 
+class ProfileRenamePartialError(RuntimeError):
+    """Raised when a profile rename failed late and rollback kept the new name."""
+
+    def __init__(self, message: str, *, retained_name: str) -> None:
+        super().__init__(message)
+        self.retained_name = retained_name
+
+
 _PROFILE_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9 _-]{0,63}$")
 _WINDOWS_RESERVED_NAMES = frozenset(
     {
@@ -775,8 +783,10 @@ def create_profile(name: str, copy_from: str | None = None) -> ProfileInfo:
                                 k: SecretStore._get_secret_strict(clean_name, k)
                                 for k in ("api_key", "admin_api_key")
                             }
-                        except Exception:
-                            prev_dst_secrets = None
+                        except Exception as exc:
+                            raise RuntimeError(
+                                "Failed to snapshot destination secrets before copying."
+                            ) from exc
                         copied_ok = SecretStore.copy_secrets(
                             clean_copy_from, clean_name
                         )
@@ -994,7 +1004,7 @@ def rename_profile(old_name: str, new_name: str) -> None:
 
             history_rebase_attempted = True
             rebase_run_history_profile(clean_old, clean_new)
-        except BaseException:
+        except BaseException as exc:
             index_still_points_to_new = False
             if index_write_attempted:
                 try:
@@ -1012,28 +1022,33 @@ def rename_profile(old_name: str, new_name: str) -> None:
                         _save_profiles_index(persisted)
                 except BaseException:
                     index_still_points_to_new = True
-            if not index_still_points_to_new:
-                dir_restored = False
-                if renamed_dir and new_p_dir.exists():
-                    try:
-                        if used_two_step_rename and _same_path(new_p_dir, old_p_dir):
-                            _two_step_rename(new_p_dir, old_p_dir)
-                            dir_restored = True
-                        elif not old_p_dir.exists():
-                            new_p_dir.rename(old_p_dir)
-                            dir_restored = True
-                    except OSError:
-                        pass
-                if history_rebase_attempted and (dir_restored or not renamed_dir):
-                    try:
-                        from .run_history import rebase_run_history_profile
+            if index_still_points_to_new:
+                raise ProfileRenamePartialError(
+                    f"Profile was renamed to '{clean_new}' on disk, but finalizing "
+                    f"the rename failed: {exc}",
+                    retained_name=clean_new,
+                ) from exc
+            dir_restored = False
+            if renamed_dir and new_p_dir.exists():
+                try:
+                    if used_two_step_rename and _same_path(new_p_dir, old_p_dir):
+                        _two_step_rename(new_p_dir, old_p_dir)
+                        dir_restored = True
+                    elif not old_p_dir.exists():
+                        new_p_dir.rename(old_p_dir)
+                        dir_restored = True
+                except OSError:
+                    pass
+            if history_rebase_attempted and (dir_restored or not renamed_dir):
+                try:
+                    from .run_history import rebase_run_history_profile
 
-                        rebase_run_history_profile(clean_new, clean_old)
-                    except Exception:
-                        pass
-                if secrets_copied and not keyring_aliases:
-                    SecretStore.clear_secret(clean_new, "api_key")
-                    SecretStore.clear_secret(clean_new, "admin_api_key")
+                    rebase_run_history_profile(clean_new, clean_old)
+                except Exception:
+                    pass
+            if secrets_copied and not keyring_aliases:
+                SecretStore.clear_secret(clean_new, "api_key")
+                SecretStore.clear_secret(clean_new, "admin_api_key")
             raise
 
         # Delete old secret slots only after the rename is fully committed so

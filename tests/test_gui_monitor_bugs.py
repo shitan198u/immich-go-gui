@@ -1014,11 +1014,16 @@ def test_execution_rechecks_initiating_profile_after_update_binary(
 
 def test_set_monitor_enabled_false_stops_services_even_if_save_fails(gui, monkeypatch):
     activated: list[bool] = []
+    warnings: list[tuple] = []
     monkeypatch.setattr(gui, "_save_monitor_state", lambda **_k: False)
     monkeypatch.setattr(
         gui,
         "_configure_monitor_activation",
         lambda **_k: activated.append(gui.monitor_config.monitor_enabled),
+    )
+    monkeypatch.setattr(
+        "gui.mixins.monitor_mixin.QMessageBox.warning",
+        lambda *args: warnings.append(args),
     )
     monkeypatch.setattr(gui.monitor_config, "monitor_enabled", True)
 
@@ -1026,6 +1031,8 @@ def test_set_monitor_enabled_false_stops_services_even_if_save_fails(gui, monkey
 
     assert gui.monitor_config.monitor_enabled is False
     assert activated == [False]
+    assert len(warnings) == 1
+    assert "could not be saved" in warnings[0][2]
 
     # Enabling with a failed save must not trigger an extra activation restart.
     activated.clear()
@@ -1535,9 +1542,10 @@ def test_watcher_batch_retained_while_network_paused_and_resumed(
     gui._network_pause_reason = "Network paused: re-checking policy"
     gui._auto_pause_reason = "Network paused: re-checking policy"
     gui._pending_retry = False
+    gui._pending_watcher_run = False
 
     requested: list[tuple[bool, str]] = []
-    started: list[tuple[bool, str]] = []
+    dispatched: list[tuple[list[str], bool, str]] = []
     monkeypatch.setattr(
         "core.monitor_state.MonitorStateStore.save", lambda *_a, **_k: None
     )
@@ -1545,14 +1553,28 @@ def test_watcher_batch_retained_while_network_paused_and_resumed(
         lambda full, trig: requested.append((full, trig))
     )
     monkeypatch.setattr(
-        gui,
-        "_start_run",
-        lambda full_rescan, trigger: started.append((full_rescan, trigger)),
+        gui, "_resolve_monitor_credentials", lambda: ("http://127.0.0.1:2283", "key")
     )
+    monkeypatch.setattr(
+        gui,
+        "_run_all_folders",
+        lambda folders, full, trig, *_a: dispatched.append((list(folders), full, trig)),
+    )
+
+    class _SyncThread:
+        def __init__(self, target, args=(), daemon=True):
+            self._target = target
+            self._args = args
+
+        def start(self):
+            self._target(*self._args)
+
+    monkeypatch.setattr("gui.mixins.monitor_mixin.threading.Thread", _SyncThread)
 
     gui._on_watcher_batch_ready([str(photo)])
     assert requested == []
-    assert gui._pending_retry is True
+    assert gui._pending_watcher_run is True
+    assert gui._pending_retry is False
     assert (
         str(photo)
         in gui.monitor_state.get_folder_state(str(folder.resolve())).pending_files
@@ -1560,8 +1582,8 @@ def test_watcher_batch_retained_while_network_paused_and_resumed(
 
     gui._network_pause_reason = None
     gui._sync_auto_pause_state()
-    assert started == [(False, "retry")]
-    assert gui._pending_retry is False
+    assert dispatched == [([str(folder)], False, "watcher")]
+    assert gui._pending_watcher_run is False
 
 
 def test_save_server_details_restarts_network_check_when_monitor_active(
@@ -1592,3 +1614,35 @@ def test_save_server_details_restarts_network_check_when_monitor_active(
     gui.save_server_details(show_popup=False)
     nm.set_server_url.assert_called_once_with("http://127.0.0.1:2283")
     assert ticks == [prev_gen + 1]
+
+
+def test_rename_profile_partial_error_reconciles_gui(gui, monkeypatch):
+    from core.config_manager import default_secrets_path
+    from core.profile_manager import ProfileRenamePartialError
+
+    warnings: list[tuple] = []
+    monkeypatch.setattr(gui, "_session_profile_name", lambda: "alpha")
+    gui._monitor_state_owner = "alpha"
+    monkeypatch.setattr(
+        "gui.mixins.profiles_ui.QInputDialog.getText",
+        lambda *_a, **_k: ("beta", True),
+    )
+    monkeypatch.setattr(
+        "gui.mixins.profiles_ui.rename_profile",
+        lambda _old, _new: (_ for _ in ()).throw(
+            ProfileRenamePartialError("partial", retained_name="beta")
+        ),
+    )
+    monkeypatch.setattr(
+        "gui.mixins.profiles_ui.QMessageBox.warning",
+        lambda *args: warnings.append(args),
+    )
+    monkeypatch.setattr(gui, "update_profiles_menu", lambda: None)
+    monkeypatch.setattr(gui, "update_window_title", lambda: None)
+
+    gui.on_rename_profile_clicked()
+    assert gui.app_config.profile_name == "beta"
+    assert gui._monitor_state_owner == "beta"
+    assert gui.lbl_secrets_path_hint.toolTip() == str(default_secrets_path("beta"))
+    assert len(warnings) == 1
+    assert "Partially Completed" in warnings[0][1]

@@ -1,6 +1,7 @@
 from PySide6.QtWidgets import QInputDialog, QMessageBox
 
 from core.profile_manager import (
+    ProfileRenamePartialError,
     active_profile_name,
     create_profile,
     delete_profile,
@@ -177,34 +178,38 @@ class ProfilesUIMixin:
                 return
             try:
                 rename_profile(active, clean_n)
-                if hasattr(self, "app_config") and self.app_config is not None:
-                    self.app_config.profile_name = clean_n
-                if getattr(self, "_monitor_state_owner", None) == active:
-                    state_lock = getattr(self, "_state_lock", None)
-                    if state_lock is not None:
-                        with state_lock:
-                            if getattr(self, "_monitor_state_owner", None) == active:
-                                self._monitor_state_owner = clean_n
-                    else:
-                        self._monitor_state_owner = clean_n
-                if hasattr(self, "_invalidate_pending_confirmation"):
-                    self._invalidate_pending_confirmation()
-                if hasattr(self, "lbl_secrets_path_hint"):
-                    from core.config_manager import default_secrets_path
-
-                    secrets_path_str = str(default_secrets_path(clean_n))
-                    self.lbl_secrets_path_hint.setText(
-                        f"Local secrets path: {secrets_path_str}"
-                    )
-                    self.lbl_secrets_path_hint.setToolTip(secrets_path_str)
-                self.update_profiles_menu()
-                self.update_window_title()
-                if hasattr(self, "runs_page") and hasattr(
-                    self.runs_page, "on_profile_changed"
-                ):
-                    self.runs_page.on_profile_changed(clean_n)
+                self._apply_renamed_profile_to_gui(active, clean_n)
+            except ProfileRenamePartialError as e:
+                self._apply_renamed_profile_to_gui(active, e.retained_name)
+                QMessageBox.warning(self, "Rename Partially Completed", str(e))
             except Exception as e:
                 QMessageBox.critical(self, "Error Renaming Profile", str(e))
+
+    def _apply_renamed_profile_to_gui(self, active: str, new_name: str) -> None:
+        if hasattr(self, "app_config") and self.app_config is not None:
+            self.app_config.profile_name = new_name
+        if getattr(self, "_monitor_state_owner", None) == active:
+            state_lock = getattr(self, "_state_lock", None)
+            if state_lock is not None:
+                with state_lock:
+                    if getattr(self, "_monitor_state_owner", None) == active:
+                        self._monitor_state_owner = new_name
+            else:
+                self._monitor_state_owner = new_name
+        if hasattr(self, "_invalidate_pending_confirmation"):
+            self._invalidate_pending_confirmation()
+        if hasattr(self, "lbl_secrets_path_hint"):
+            from core.config_manager import default_secrets_path
+
+            secrets_path_str = str(default_secrets_path(new_name))
+            self.lbl_secrets_path_hint.setText(
+                f"Local secrets path: {secrets_path_str}"
+            )
+            self.lbl_secrets_path_hint.setToolTip(secrets_path_str)
+        self.update_profiles_menu()
+        self.update_window_title()
+        if hasattr(self, "runs_page") and hasattr(self.runs_page, "on_profile_changed"):
+            self.runs_page.on_profile_changed(new_name)
 
     def on_delete_profile_clicked(self):
         active = self._session_profile_name()

@@ -454,6 +454,9 @@ class PersistenceMixin:
             self._network_monitor.set_server_url(server_url)
             if (
                 getattr(self, "_monitor_initialized", False)
+                and getattr(
+                    getattr(self, "monitor_config", None), "monitor_enabled", False
+                )
                 and not (
                     hasattr(self, "_is_monitor_inactive")
                     and self._is_monitor_inactive()

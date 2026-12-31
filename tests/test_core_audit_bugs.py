@@ -1667,3 +1667,32 @@ def test_create_profile_reconciles_committed_index_on_interrupt(tmp_path, monkey
     assert profile_secrets_path("dst").read_text(encoding="utf-8") == (
         'api_key = "src-key"\n'
     )
+
+
+def test_create_profile_aborts_if_dst_secret_snapshot_fails(tmp_path, monkeypatch):
+    from core.config_manager import SecretStore
+
+    cfg_dir = tmp_path / "cfg"
+    monkeypatch.setenv("IMMICH_GO_GUI_CONFIG", str(cfg_dir / "config.toml"))
+    monkeypatch.delenv("IMMICH_GO_GUI_NO_KEYRING", raising=False)
+    clear_profiles_cache()
+    create_profile("src")
+
+    monkeypatch.setattr(
+        SecretStore,
+        "_get_secret_strict",
+        staticmethod(
+            lambda _p, _k: (_ for _ in ()).throw(RuntimeError("keyring read"))
+        ),
+    )
+    copied = {"called": False}
+    monkeypatch.setattr(
+        SecretStore,
+        "copy_secrets",
+        staticmethod(lambda _s, _d: (copied.__setitem__("called", True), True)[1]),
+    )
+
+    with pytest.raises(RuntimeError, match="Failed to snapshot destination secrets"):
+        create_profile("dst", copy_from="src")
+    assert copied["called"] is False
+    assert not profile_dir("dst").exists()
