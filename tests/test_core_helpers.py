@@ -109,11 +109,16 @@ def test_mask_command_admin_api_key():
 
 
 def test_validate_date_range():
+    import core
+
+    assert core.validate_date_range("") is True
+    assert core.validate_date_range("2023") is True
+    assert core.validate_date_range("2023-07") is True
+    assert core.validate_date_range("2023-07-15") is True
+    assert core.validate_date_range("2023-01-01,2023-12-31") is True
+    assert core.validate_date_range("invalid-date") is False
+
     assert validate_date_range_core("")[0] is True
-    assert validate_date_range_core("2023")[0] is True
-    assert validate_date_range_core("2023-07")[0] is True
-    assert validate_date_range_core("2023-07-15")[0] is True
-    assert validate_date_range_core("2023-01-01,2023-12-31")[0] is True
     assert validate_date_range_core("invalid-date")[0] is False
 
 

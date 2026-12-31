@@ -166,7 +166,6 @@ if TYPE_CHECKING:
         save_run_log,
         upsert_run_record,
     )
-    from .validation import validate_date_range
     from .version import __version__, get_app_version, is_development_build
 
 
@@ -223,7 +222,6 @@ _EXPORT_MAP: dict[str, tuple[str, str]] = {
     "collect_paths": (".command_builder", "collect_paths"),
     "collect_safety_warnings": (".command_builder", "collect_safety_warnings"),
     "mask_command_for_display": (".command_builder", "mask_command_for_display"),
-    "validate_date_range": (".validation", "validate_date_range"),
     "validate_state": (".command_builder", "validate_state"),
     "validate_state_light": (".command_builder", "validate_state_light"),
     # config_manager
@@ -440,6 +438,13 @@ __all__ = [
     "validate_state",
     "validate_state_light",
 ]
+
+
+def validate_date_range(text: str) -> bool:
+    """Validate immich-go date range format (preserves boolean public API)."""
+    from .validation import validate_date_range as _validate_date_range
+
+    return _validate_date_range(text)[0]
 
 
 def __getattr__(name: str):

@@ -15,8 +15,11 @@ class DroppableLineEdit(QLineEdit):
         super().__init__(parent)
         self.setAcceptDrops(True)
 
-    dragEnterEvent = staticmethod(_accept_url_drag)
-    dragMoveEvent = staticmethod(_accept_url_drag)
+    def dragEnterEvent(self, event):
+        _accept_url_drag(event)
+
+    def dragMoveEvent(self, event):
+        _accept_url_drag(event)
 
     def dropEvent(self, event):
         paths = _local_drop_paths(event)
@@ -32,8 +35,11 @@ class DroppablePlainTextEdit(QPlainTextEdit):
         super().__init__(parent)
         self.setAcceptDrops(True)
 
-    dragEnterEvent = staticmethod(_accept_url_drag)
-    dragMoveEvent = staticmethod(_accept_url_drag)
+    def dragEnterEvent(self, event):
+        _accept_url_drag(event)
+
+    def dragMoveEvent(self, event):
+        _accept_url_drag(event)
 
     def dropEvent(self, event):
         paths = _local_drop_paths(event)
