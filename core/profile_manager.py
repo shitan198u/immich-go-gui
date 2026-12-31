@@ -1007,21 +1007,27 @@ def rename_profile(old_name: str, new_name: str) -> None:
         except BaseException as exc:
             index_still_points_to_new = False
             if index_write_attempted:
+                needs_revert = False
+                persisted = None
                 try:
                     persisted = _load_profiles_index(force_reload=True)
                     needs_revert = persisted.get("active_profile") == clean_new or any(
                         isinstance(item, dict) and item.get("name") == clean_new
                         for item in persisted.get("profiles", [])
                     )
-                    if needs_revert:
+                except BaseException:
+                    # Index state is unknown; do not report clean_new as retained.
+                    needs_revert = False
+                if needs_revert and persisted is not None:
+                    try:
                         for item in persisted.get("profiles", []):
                             if isinstance(item, dict) and item.get("name") == clean_new:
                                 item["name"] = clean_old
                         if persisted.get("active_profile") == clean_new:
                             persisted["active_profile"] = clean_old
                         _save_profiles_index(persisted)
-                except BaseException:
-                    index_still_points_to_new = True
+                    except BaseException:
+                        index_still_points_to_new = True
             if index_still_points_to_new:
                 raise ProfileRenamePartialError(
                     f"Profile was renamed to '{clean_new}' on disk, but finalizing "

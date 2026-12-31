@@ -599,6 +599,11 @@ class PersistenceMixin:
             )
             self._auto_pause_reason = None
             self._pending_retry = False
+            if state_lock is not None:
+                with state_lock:
+                    self._pending_watcher_run = False
+            else:
+                self._pending_watcher_run = False
             if hasattr(self, "_retry_timer"):
                 self._retry_timer.stop()
             watcher = getattr(self, "_watcher", None)

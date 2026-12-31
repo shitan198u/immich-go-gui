@@ -1182,6 +1182,33 @@ class MonitorMixin:
             rs.set_running(False)
             rs.set_current_file("")
             rs.set_current_folder("")
+            should_dispatch_watcher = False
+            lock = getattr(self, "_state_lock", None)
+            if lock is not None:
+                with lock:
+                    current_owner = getattr(self, "_monitor_state_owner", None)
+                    profile = self._monitor_profile_name()
+                    should_dispatch_watcher = (
+                        bool(getattr(self, "_pending_watcher_run", False))
+                        and cfg.monitor_enabled
+                        and not rs.cancel_event.is_set()
+                        and not self._auto_pause_reason
+                        and not self._is_monitor_inactive()
+                        and (current_owner is None or current_owner == profile)
+                    )
+            else:
+                current_owner = getattr(self, "_monitor_state_owner", None)
+                profile = self._monitor_profile_name()
+                should_dispatch_watcher = (
+                    bool(getattr(self, "_pending_watcher_run", False))
+                    and cfg.monitor_enabled
+                    and not rs.cancel_event.is_set()
+                    and not self._auto_pause_reason
+                    and not self._is_monitor_inactive()
+                    and (current_owner is None or current_owner == profile)
+                )
+            if should_dispatch_watcher:
+                self._safe_monitor_emit("run_requested", False, "watcher")
 
     def _safe_monitor_emit(self, signal_name: str, *args) -> None:
         """Emit a monitor signal, ignoring RuntimeError after Qt teardown."""

@@ -91,7 +91,7 @@ Each profile has its own keyring entries and config. Switching profiles reloads 
 - Does not phone home except for:
   - Immich server checks you initiate
   - GitHub Releases API checks when checking for GUI or `immich-go` updates
-  - GitHub Releases downloads when installing/updating `immich-go`, downloading `appimageupdatetool`, or self-updating the AppImage (all restricted to HTTPS GitHub hosts with SHA-256 manifest verification and a 512 MiB cap)
+  - GitHub Releases downloads when installing/updating `immich-go`, downloading `appimageupdatetool`, or self-updating the AppImage. Downloads made by the app are restricted to HTTPS GitHub hosts, capped at 512 MiB, and SHA-256 verified (release manifests for `immich-go` and the AppImage; a digest pinned in the app for `appimageupdatetool`). Delta requests are made by `appimageupdatetool`, outside the app's host and size limits; the app verifies the staged result against the release manifest before replacing the AppImage.
 - Hardens local & network handling with DNS-pinned SSRF/redirect guards, credential redaction (including proxy URLs), private `0600` fallback `secrets.toml` and monitor logs, and symlink/FIFO refusal on sensitive file operations
 - Does not upload your media itself — immich-go does, to **your** Immich server
 - Does not store photo contents in the config directory

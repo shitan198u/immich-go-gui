@@ -1696,3 +1696,74 @@ def test_create_profile_aborts_if_dst_secret_snapshot_fails(tmp_path, monkeypatc
         create_profile("dst", copy_from="src")
     assert copied["called"] is False
     assert not profile_dir("dst").exists()
+
+
+def test_rename_profile_reload_interrupt_does_not_report_new_name(
+    tmp_path, monkeypatch
+):
+    from core import profile_manager as pm
+    from core.profile_manager import ProfileRenamePartialError
+
+    cfg_dir = tmp_path / "cfg"
+    monkeypatch.setenv("IMMICH_GO_GUI_CONFIG", str(cfg_dir / "config.toml"))
+    monkeypatch.setenv("IMMICH_GO_GUI_NO_KEYRING", "1")
+    clear_profiles_cache()
+    create_profile("alpha")
+    profile_config_path("alpha").write_text(
+        '[secrets]\nprovider = "config"\n', encoding="utf-8"
+    )
+    profile_secrets_path("alpha").write_text('api_key = "k"\n', encoding="utf-8")
+
+    save_failed = {"yes": False}
+
+    def _fail_save(_idx: dict) -> None:
+        save_failed["yes"] = True
+        raise OSError("save failed before replace")
+
+    monkeypatch.setattr(pm, "_save_profiles_index", _fail_save)
+    real_load = pm._load_profiles_index
+
+    def _interrupt_recovery_reload(*, force_reload: bool = False):
+        if force_reload and save_failed["yes"]:
+            raise KeyboardInterrupt("interrupted during recovery reload")
+        return real_load(force_reload=force_reload)
+
+    monkeypatch.setattr(pm, "_load_profiles_index", _interrupt_recovery_reload)
+
+    with pytest.raises(OSError, match="save failed before replace") as exc_info:
+        rename_profile("alpha", "beta")
+    assert not isinstance(exc_info.value, ProfileRenamePartialError)
+    assert profile_dir("alpha").exists()
+    assert not profile_dir("beta").exists()
+
+
+def test_linux_ssid_iwconfig_embedded_quote(monkeypatch):
+    import subprocess
+
+    from core.network_awareness import _get_ssid_linux
+
+    def _fake_run(cmd, **_k):
+        if cmd[0] == "nmcli":
+            return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
+        return subprocess.CompletedProcess(
+            cmd,
+            0,
+            stdout='wlan0     IEEE 802.11  ESSID:"Home\\"Guest"  Nickname:"x"\n',
+            stderr="",
+        )
+
+    monkeypatch.setattr("core.network_awareness.subprocess.run", _fake_run)
+    assert _get_ssid_linux() == 'Home\\"Guest'
+
+    def _fake_run_unescaped(cmd, **_k):
+        if cmd[0] == "nmcli":
+            return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
+        return subprocess.CompletedProcess(
+            cmd,
+            0,
+            stdout='wlan0     IEEE 802.11  ESSID:"Home"Guest"  Nickname:"x"\n',
+            stderr="",
+        )
+
+    monkeypatch.setattr("core.network_awareness.subprocess.run", _fake_run_unescaped)
+    assert _get_ssid_linux() == 'Home"Guest'

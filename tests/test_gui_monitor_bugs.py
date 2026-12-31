@@ -1526,23 +1526,42 @@ def test_rename_profile_updates_secrets_path_tooltip(gui, monkeypatch):
 def test_watcher_batch_retained_while_network_paused_and_resumed(
     gui, tmp_path, monkeypatch
 ):
+    from core.folder_runner import RunnerState
     from core.monitor_config import MonitorConfig
     from core.monitor_state import MonitorState
 
     _ = gui.monitor_enabled_check
     gui._ensure_monitor_backends()
+    monkeypatch.setattr(gui, "_monitor_runner_state", RunnerState())
+    monkeypatch.setattr(gui, "_monitor_thread", None, raising=False)
     folder = tmp_path / "photos"
     folder.mkdir()
     photo = folder / "img.jpg"
     photo.write_bytes(b"img")
 
-    gui.monitor_config = MonitorConfig(monitor_enabled=True, folders=[str(folder)])
-    gui.monitor_state = MonitorState()
-    gui._monitor_state_owner = gui._monitor_profile_name()
-    gui._network_pause_reason = "Network paused: re-checking policy"
-    gui._auto_pause_reason = "Network paused: re-checking policy"
-    gui._pending_retry = False
-    gui._pending_watcher_run = False
+    monkeypatch.setattr(
+        gui,
+        "monitor_config",
+        MonitorConfig(monitor_enabled=True, folders=[str(folder)]),
+    )
+    monkeypatch.setattr(gui, "monitor_state", MonitorState())
+    monkeypatch.setattr(
+        gui, "_monitor_state_owner", gui._monitor_profile_name(), raising=False
+    )
+    monkeypatch.setattr(
+        gui,
+        "_network_pause_reason",
+        "Network paused: re-checking policy",
+        raising=False,
+    )
+    monkeypatch.setattr(
+        gui,
+        "_auto_pause_reason",
+        "Network paused: re-checking policy",
+        raising=False,
+    )
+    monkeypatch.setattr(gui, "_pending_retry", False, raising=False)
+    monkeypatch.setattr(gui, "_pending_watcher_run", False, raising=False)
 
     requested: list[tuple[bool, str]] = []
     dispatched: list[tuple[list[str], bool, str]] = []

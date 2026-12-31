@@ -6,6 +6,7 @@ Detects metered connections, Wi-Fi SSID, and enforces upload policies
 
 import logging
 import os
+import re
 import subprocess
 import sys
 import threading
@@ -281,7 +282,11 @@ def _get_ssid_linux() -> str | None:
         )
         for line in result.stdout.splitlines():
             if 'ESSID:"' in line:
-                ssid = line.split('ESSID:"', 1)[1].split('"', 1)[0]
+                match = re.search(
+                    r'ESSID:"(.*?)"(?=(?:\s+\[\d+\])?(?:\s+Nickname:"|\s*$))',
+                    line,
+                )
+                ssid = match.group(1) if match else None
                 if ssid and ssid != "off/any":
                     return ssid
     except Exception:
