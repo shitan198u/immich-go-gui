@@ -36,7 +36,7 @@ To recover an incomplete or failed `v*` production tag release, re-run the origi
 
 **Important:** Update `.github/.release-please-manifest.json` when performing manual version bumps so Release Please tracks the correct baseline. On each release PR, also update the `date="YYYY-MM-DD"` attribute on `<release>` in `packaging/linux/immich-go-gui.appdata.xml` and `packaging/linux/immich-go-gui.metainfo.xml` (`scripts/sync_version.py` syncs only the version string and intentionally avoids reading the system clock so CI checks remain deterministic).
 
-Current version is defined in `pyproject.toml` (e.g. `1.7.0`<!-- x-release-please-version -->).
+Current version is defined in `pyproject.toml` (e.g. `1.8.0`<!-- x-release-please-version -->).
 
 ## Release Artifacts
 

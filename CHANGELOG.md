@@ -5,6 +5,90 @@ All notable changes to the Immich-Go GUI project will be documented in this file
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.8.0](https://github.com/shitan198u/immich-go-gui/compare/v1.7.0...v1.8.0) (2026-12-31)
+
+
+### 🚀 Features & UI Completeness
+
+* AppImage in-place self-update (zsync delta + verified fallback) ([aa09c27](https://github.com/shitan198u/immich-go-gui/commit/aa09c27c7aa0d7d8121ddfbd532415ed0463457d))
+* AppImage in-place self-update with zsync delta + verified fallback ([c1c67d8](https://github.com/shitan198u/immich-go-gui/commit/c1c67d89cd76ed9bf74bf02a37f11c8267d63bc6))
+* **docs:** modernize website, add Support tab, and refresh README ([071432b](https://github.com/shitan198u/immich-go-gui/commit/071432b69ccae43aea88c44236ec238ee2a20e9a))
+* **docs:** modernize website, add Support tab, and refresh README ([48657bf](https://github.com/shitan198u/immich-go-gui/commit/48657bf0bd437183520d601b2b625825bbbf6cd5))
+
+
+### 🐛 Bug Fixes & Discrepancy Resolution
+
+* address CodeRabbit and live UI/UX audit findings ([2300e5a](https://github.com/shitan198u/immich-go-gui/commit/2300e5ab41a0e1d3d65b76ce8d9ee197137766a8))
+* address CodeRabbit review comments on PR [#221](https://github.com/shitan198u/immich-go-gui/issues/221) ([0ccbe0d](https://github.com/shitan198u/immich-go-gui/commit/0ccbe0d33b9b9d82dcf08cd4d3ca2b73b88ebe96))
+* address CodeRabbit review comments on PR [#221](https://github.com/shitan198u/immich-go-gui/issues/221) ([54c9f9a](https://github.com/shitan198u/immich-go-gui/commit/54c9f9a8ff16fe78d2f3a85242e915fcc19e948b))
+* address CodeRabbit review findings on core bug fixes ([835457b](https://github.com/shitan198u/immich-go-gui/commit/835457ba09c7f0e8b356751a6a66e773822fa985))
+* address CodeRabbit review findings on GUI monitor fixes ([0557786](https://github.com/shitan198u/immich-go-gui/commit/055778638deca5e5e14d6dd5671ce1706506b8d2))
+* address CodeRabbit review findings on PR [#221](https://github.com/shitan198u/immich-go-gui/issues/221) ([d1dbe9a](https://github.com/shitan198u/immich-go-gui/commit/d1dbe9afdbf2827b9c086456b8b249f5ece311a0))
+* address CodeRabbit review findings on security hardening ([e6810a0](https://github.com/shitan198u/immich-go-gui/commit/e6810a0484732881ff0d7d21fa20103fe1bf0d4b))
+* address CodeRabbit review findings on shared helpers refactor ([5e2face](https://github.com/shitan198u/immich-go-gui/commit/5e2faceae5598ac0a0f2368baede5a2ce1222925))
+* address follow-up CodeRabbit findings on core bug fixes ([bf7103d](https://github.com/shitan198u/immich-go-gui/commit/bf7103db2ff68718ab6031281d2d8d50f19d726e))
+* address follow-up CodeRabbit findings on GUI monitor fixes ([422aea0](https://github.com/shitan198u/immich-go-gui/commit/422aea05dbdc52b1743df6f885a5cb63feeabd69))
+* address follow-up profile and redaction findings ([7727e4a](https://github.com/shitan198u/immich-go-gui/commit/7727e4a02702abd75ce2e8320135cd11ab464b73))
+* address follow-up UI/UX polish and focus order findings ([1f7f3e8](https://github.com/shitan198u/immich-go-gui/commit/1f7f3e801e9592fd3e7138b724b7525ae2f6be62))
+* address remaining CodeRabbit review comments on PR [#221](https://github.com/shitan198u/immich-go-gui/issues/221) ([b0b3535](https://github.com/shitan198u/immich-go-gui/commit/b0b3535dfb0e9bdfd4d5bc397237467e423f2429))
+* address review findings and restore local server support ([40412af](https://github.com/shitan198u/immich-go-gui/commit/40412af62b36012a84f6d2f4e4939d4ea5cd4b59))
+* address v1.8.0 release-readiness audit findings ([6247bf8](https://github.com/shitan198u/immich-go-gui/commit/6247bf8cd7e991197b637b768ff0721244224e29))
+* address v1.8.0 release-readiness audit findings ([cc63a88](https://github.com/shitan198u/immich-go-gui/commit/cc63a884fae01d9c2dc4035941110d7dc20b6675))
+* **appimage:** address CodeRabbit findings on self-update ([69b3e81](https://github.com/shitan198u/immich-go-gui/commit/69b3e812650f44e64f22af168dadd23e72e3f247))
+* **appimage:** address CodeRabbit review findings on fallback and deferred close ([82b1329](https://github.com/shitan198u/immich-go-gui/commit/82b1329dbe722d1fe9664e813587ac5919f4888b))
+* **appimage:** bound ELF reads and defer download dest open ([c6d2e66](https://github.com/shitan198u/immich-go-gui/commit/c6d2e665d8e2618a9f9eeca0743a992d64fa6875))
+* **appimage:** close before relaunch so active-run prompt is preserved ([163cb05](https://github.com/shitan198u/immich-go-gui/commit/163cb05fab3733a22267921fb7c04d61bb2a5176))
+* **appimage:** close self-update hijack, data-loss, and restart-state defects ([8105415](https://github.com/shitan198u/immich-go-gui/commit/810541538b206a6e9ec592d6189a202b6b2c2af6))
+* **appimage:** close staging fd before replace and fix CI zsync check ([08ca4d4](https://github.com/shitan198u/immich-go-gui/commit/08ca4d42b953e29b1d6dd1e5f266c5dad55e6988))
+* **appimage:** keep pending restart on accepted close, dialog on cancel ([f0416a4](https://github.com/shitan198u/immich-go-gui/commit/f0416a4cbf5123ef1a2b20601557d36d303775b9))
+* **appimage:** preserve restart across tray minimize and deferred close ([3bc7c7f](https://github.com/shitan198u/immich-go-gui/commit/3bc7c7fc8933881978b575f672d13f23d29dd946))
+* **appimage:** resolve CodeRabbit review findings on delta staging and restart ([4f75774](https://github.com/shitan198u/immich-go-gui/commit/4f757744ad7b16ddc8fbf76508337405f275557f))
+* **appimage:** respect discard on deferred close, bound staging names, show progress ([4501b50](https://github.com/shitan198u/immich-go-gui/commit/4501b50967f56f5daa522dd78ecfeab15af4196f))
+* **appimage:** restore cancellation and harden delta cleanup ([a2ee900](https://github.com/shitan198u/immich-go-gui/commit/a2ee900241cca80b7a010a9de9f71938dd8ed9a3))
+* **appimage:** restore LD_LIBRARY_PATH for children, cancel on close, tighten checks ([c91621b](https://github.com/shitan198u/immich-go-gui/commit/c91621bf0ce75c4816dcb5605646cc41580c4c0e))
+* avoid FIFO block in chmod and keep monitor log dir private/exact ([3276339](https://github.com/shitan198u/immich-go-gui/commit/32763390fb11005f37b442f164fd65ff2803b16e))
+* canonicalize hostnames, preserve URL authority, dedupe addresses ([2fbc09f](https://github.com/shitan198u/immich-go-gui/commit/2fbc09f889c5cc3865c1e55b931e5d8a0366d902))
+* **ci:** quote zsync header check heredoc ([e73ae39](https://github.com/shitan198u/immich-go-gui/commit/e73ae3968a7539c9f46df5994a4d4ab2bf1346e9))
+* **core:** command builder, preflight, profile & history correctness ([01410c1](https://github.com/shitan198u/immich-go-gui/commit/01410c16594b6f4a7a7289d1d4ed34029446c708))
+* **core:** command builder, preflight, profile & history correctness ([aa8a221](https://github.com/shitan198u/immich-go-gui/commit/aa8a2213c7903a2704ae25c21c2c928ebd6b6356))
+* **docs:** address review feedback, track template versions, and re-record demo ([3da51e4](https://github.com/shitan198u/immich-go-gui/commit/3da51e4dcea97bce14982dc48498f842a811fc64))
+* **docs:** honor reload cache bypass in hero download callback ([2438d37](https://github.com/shitan198u/immich-go-gui/commit/2438d372e63e587d667068ff724c2af0b4acaa0b))
+* **flatpak:** grant tray and notification bus names ([1892b50](https://github.com/shitan198u/immich-go-gui/commit/1892b50b258bf9a57bd5e07b56d361a5858f6ad1))
+* **flatpak:** grant tray and notification bus names ([5bb53e5](https://github.com/shitan198u/immich-go-gui/commit/5bb53e5c0025ecb1bc7131a456ab9c91d3b1441d))
+* follow-up security hardening from PR [#206](https://github.com/shitan198u/immich-go-gui/issues/206) audit ([374c9e8](https://github.com/shitan198u/immich-go-gui/commit/374c9e8ee234bef883e064f9e19f2ef41090589e))
+* follow-up security hardening from PR [#206](https://github.com/shitan198u/immich-go-gui/issues/206) audit ([1a61223](https://github.com/shitan198u/immich-go-gui/commit/1a61223b6f53c35c45dc107731a8575bf7b0efaa))
+* guard diagnostics symlink reads with lstat on Windows ([51c8c65](https://github.com/shitan198u/immich-go-gui/commit/51c8c65106bb3867a5ee30a57776dc197980a4d2))
+* **gui:** isolate shared test fixture state and guard monitor disconnect ([c32610c](https://github.com/shitan198u/immich-go-gui/commit/c32610ce3279b0d9836e93af05152f37c2e7121f))
+* **gui:** monitor persistence, profile switch safety & dialog responsiveness ([64e24ee](https://github.com/shitan198u/immich-go-gui/commit/64e24ee097be254bca15416da85147089ce51470))
+* **gui:** monitor persistence, profile switch safety & dialog responsiveness ([bbe7e10](https://github.com/shitan198u/immich-go-gui/commit/bbe7e10f698fec2517151916bde937a7099a233b))
+* harden child env, connection test, binary install, history and profiles ([2cd2ac3](https://github.com/shitan198u/immich-go-gui/commit/2cd2ac3797d1da59825366685452b8b430bfbf70))
+* keep QPlainTextEdit source editors before browse buttons in tab order ([caaab39](https://github.com/shitan198u/immich-go-gui/commit/caaab39652a2d3ef6fe88aae807ae5ea0d849824))
+* match capitalized standalone breadcrumbs in header title ([e4db3bb](https://github.com/shitan198u/immich-go-gui/commit/e4db3bb22643677755ae0b49ef9a1500db5dce42))
+* measure wrapped confirm command height and include advanced rows in tab order ([cf9d18e](https://github.com/shitan198u/immich-go-gui/commit/cf9d18e967bb49837d0d37fab6c3b8564eeb8543))
+* **network:** preserve ASCII hostnames, IPv6 scope IDs, and stream errors ([6d33641](https://github.com/shitan198u/immich-go-gui/commit/6d3364183e696e05bb26a5a99b3aaa409a622345))
+* reject unsupported URL schemes and repair invalid active_profile ([f979d69](https://github.com/shitan198u/immich-go-gui/commit/f979d69c6abc6b3d40dd30f9164763ad01b5f763))
+* repo-wide security hardening ([c79ab8e](https://github.com/shitan198u/immich-go-gui/commit/c79ab8e96731a3baaed63d6f7f5fd2e1116e2b87))
+* resolve CodeQL log warning and monitor re-check follow-ups ([68e6f25](https://github.com/shitan198u/immich-go-gui/commit/68e6f256a14935c530780ebf2da2aa416ec1e8a5))
+* resolve getaddrinfo outage, tighten security guards, and harden tests ([94c3866](https://github.com/shitan198u/immich-go-gui/commit/94c3866d60246f0c17793c2483ad36de824c5c07))
+* **security:** harden URL/redirect checks, redaction & log containment ([8119dab](https://github.com/shitan198u/immich-go-gui/commit/8119dab850dbbbd8f95c708f413ac04fa3f40472))
+* **security:** harden URL/redirect checks, redaction & log containment ([88a18aa](https://github.com/shitan198u/immich-go-gui/commit/88a18aaeccb264624f835a61ef65124980ac8c55))
+* serialize profile index repairs and mask proxy credentials ([c27809d](https://github.com/shitan198u/immich-go-gui/commit/c27809d9241877231ea1fa7f1876c2ca484aa4ac))
+* single-close install fds and try all validated addresses ([f5d7b07](https://github.com/shitan198u/immich-go-gui/commit/f5d7b07922d88e3f5163b418a24de993f0827a54))
+* UI/UX polish and lazy-tab focus order follow-ups ([d9b9ee8](https://github.com/shitan198u/immich-go-gui/commit/d9b9ee807c59fb51513fce2a8ccb76ac3e270427))
+
+
+### 📚 Documentation
+
+* **flatpak:** qualify periodic network-pause claims ([63b5ff3](https://github.com/shitan198u/immich-go-gui/commit/63b5ff3374aea5bfa221277523b186415e8100e7))
+* sync test count to 795 after rebasing onto master ([2ba9480](https://github.com/shitan198u/immich-go-gui/commit/2ba94804844e78e923b8c118b7ccdaac8197b6db))
+
+
+### 🔧 Refactoring & Architecture
+
+* **appimage:** remove dead helpers, slim detection, dedupe download loop ([af0106b](https://github.com/shitan198u/immich-go-gui/commit/af0106b173198843f5777f789331ad10104a3824))
+* consolidate shared file, checksum & download helpers ([fbc9b29](https://github.com/shitan198u/immich-go-gui/commit/fbc9b298c05fb2b9e9c3cb31ba77c86108a85710))
+* consolidate shared file, checksum & download helpers ([7ede955](https://github.com/shitan198u/immich-go-gui/commit/7ede955b6b068a30a599d95207e3d7751f55cc81))
+
 ## [1.7.0](https://github.com/shitan198u/immich-go-gui/compare/v1.6.0...v1.7.0) (2026-12-19)
 
 
