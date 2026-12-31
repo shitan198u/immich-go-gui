@@ -1014,11 +1014,16 @@ def test_execution_rechecks_initiating_profile_after_update_binary(
 
 def test_set_monitor_enabled_false_stops_services_even_if_save_fails(gui, monkeypatch):
     activated: list[bool] = []
+    warnings: list[tuple] = []
     monkeypatch.setattr(gui, "_save_monitor_state", lambda **_k: False)
     monkeypatch.setattr(
         gui,
         "_configure_monitor_activation",
         lambda **_k: activated.append(gui.monitor_config.monitor_enabled),
+    )
+    monkeypatch.setattr(
+        "gui.mixins.monitor_mixin.QMessageBox.warning",
+        lambda *args: warnings.append(args),
     )
     monkeypatch.setattr(gui.monitor_config, "monitor_enabled", True)
 
@@ -1026,6 +1031,8 @@ def test_set_monitor_enabled_false_stops_services_even_if_save_fails(gui, monkey
 
     assert gui.monitor_config.monitor_enabled is False
     assert activated == [False]
+    assert len(warnings) == 1
+    assert "could not be saved" in warnings[0][2]
 
     # Enabling with a failed save must not trigger an extra activation restart.
     activated.clear()
@@ -1195,3 +1202,466 @@ def test_windows_startup_toggle_rolls_back_registry_when_save_fails(gui, monkeyp
     assert calls == [True, False]
     assert len(warns) == 1
     assert "Out of Sync" in warns[0][1]
+
+
+def test_rename_active_profile_syncs_monitor_owner_and_secrets_hint(gui, monkeypatch):
+    from core.profile_manager import create_profile, set_active_profile_name
+
+    create_profile("watchprof")
+    set_active_profile_name("watchprof")
+    gui.load_configuration()
+    gui._monitor_state_owner = "watchprof"
+
+    monkeypatch.setattr(
+        "gui.mixins.profiles_ui.QInputDialog.getText",
+        lambda *_a, **_k: ("watchprof2", True),
+    )
+    gui.on_rename_profile_clicked()
+    assert gui.app_config.profile_name == "watchprof2"
+    assert gui._monitor_state_owner == "watchprof2"
+    if hasattr(gui, "lbl_secrets_path_hint"):
+        assert "watchprof2" in gui.lbl_secrets_path_hint.text()
+
+
+def test_tray_quit_resets_force_close_when_deferred(gui, monkeypatch):
+    from gui.tray import TrayManager
+
+    tm = TrayManager.__new__(TrayManager)
+    tm._window = gui
+    monkeypatch.setattr(gui, "close", lambda: False)
+
+    tm._quit_app()
+    assert gui._force_close is False
+    assert gui._quit_on_deferred_close is True
+
+
+def test_apply_monitor_config_clears_unlisted_advanced_flags(gui):
+    from core.monitor_config import MonitorConfig
+
+    _ = gui.monitor_enabled_check
+    if hasattr(gui, "_ensure_monitor_tab_built"):
+        gui._ensure_monitor_tab_built()
+    mon_rows = gui.adv_rows.get("monitor", {})
+    assert mon_rows
+    first_key, first_row = next(iter(mon_rows.items()))
+    first_row.set_state({"enabled": True, "value": first_row.def_.default})
+
+    gui._apply_monitor_config_to_widgets(MonitorConfig())
+    assert first_row.state()["enabled"] is False
+
+
+def test_resume_uploads_tolerates_missing_runner_state(gui, monkeypatch):
+    monkeypatch.setattr(gui, "_monitor_runner_state", None, raising=False)
+    gui._resume_uploads()
+
+
+def test_open_monitor_log_folder_handles_oserror(gui, monkeypatch, tmp_path):
+    from pathlib import Path
+
+    warns: list[tuple] = []
+    monkeypatch.setattr(gui.monitor_config, "log_dir", str(tmp_path / "blocked"))
+    monkeypatch.setattr(
+        Path,
+        "mkdir",
+        lambda *_a, **_k: (_ for _ in ()).throw(OSError("read-only")),
+    )
+    monkeypatch.setattr(
+        "gui.mixins.diagnostics.QMessageBox.warning",
+        lambda *args: warns.append(args),
+    )
+    gui.open_monitor_log_folder()
+    assert len(warns) == 1
+    assert "read-only" in warns[0][2]
+
+
+def test_deferred_close_prompts_before_saving_edits_made_during_wait(gui, monkeypatch):
+    from PySide6.QtWidgets import QMessageBox
+
+    from core.models import RunRecord, RunStatus
+
+    prompts: list[str] = []
+    saved: list[bool] = []
+    monkeypatch.setattr(gui, "_pending_close_after_cancel", True, raising=False)
+    monkeypatch.setattr(gui, "_discard_config_on_deferred_close", False, raising=False)
+    monkeypatch.setattr(gui, "has_unsaved_changes", lambda: True)
+    monkeypatch.setattr(gui, "has_unsaved_server_details", lambda: False)
+    monkeypatch.setattr(
+        gui,
+        "_prompt_save_pending_configuration",
+        lambda ctx: (prompts.append(ctx), QMessageBox.StandardButton.Cancel)[1],
+    )
+    monkeypatch.setattr(
+        gui,
+        "_save_pending_configuration",
+        lambda **_k: (saved.append(True), True)[1],
+    )
+
+    rec = RunRecord(
+        run_id="r1",
+        profile_name="default",
+        tab_key="upload-folder",
+        dry_run=True,
+        display_command="immich-go upload from-folder --dry-run /photos",
+        status=RunStatus.CANCELLED,
+        exit_code=-1,
+        started_at="2026-01-01T00:00:00+00:00",
+        finished_at="2026-01-01T00:00:01+00:00",
+        log_path="",
+    )
+    gui._on_manual_run_finished(rec)
+    assert prompts == ["closing"]
+    assert saved == []
+    assert gui._pending_close_after_cancel is False
+
+
+def test_set_monitor_enabled_reverts_when_save_fails(gui, monkeypatch):
+    _ = gui.monitor_enabled_check
+    gui.monitor_config.monitor_enabled = False
+    gui.monitor_enabled_check.blockSignals(True)
+    gui.monitor_enabled_check.setChecked(True)
+    gui.monitor_enabled_check.blockSignals(False)
+    monkeypatch.setattr(gui, "_save_monitor_state", lambda **_k: False)
+    monkeypatch.setattr(gui, "_configure_monitor_activation", lambda **_k: None)
+
+    gui.set_monitor_enabled(True)
+    assert gui.monitor_config.monitor_enabled is False
+    assert gui.monitor_enabled_check.isChecked() is False
+
+
+def test_disabling_monitor_keeps_active_network_paused_upload_paused(gui, monkeypatch):
+    from core.folder_runner import RunnerState
+
+    _ = gui.monitor_enabled_check
+    gui._ensure_monitor_backends()
+    rs = RunnerState()
+    rs.set_running(True)
+    rs.set_paused(True)
+    rs.pause_event.clear()
+    monkeypatch.setattr(gui, "_monitor_runner_state", rs)
+    gui.monitor_config.monitor_enabled = False
+    gui._network_pause_reason = "Network paused: offline"
+    gui._activity_pause_reason = None
+    gui._auto_pause_reason = "Network paused: offline"
+
+    gui._configure_monitor_activation()
+    assert rs.pause_event.is_set() is False
+    assert rs.get_paused() is True
+
+
+def test_resume_uploads_keeps_idle_progress_card_idle(gui, monkeypatch):
+    _ = gui.monitor_enabled_check
+    gui._ensure_monitor_backends()
+    rs = gui._monitor_runner_state
+    rs.set_running(False)
+    states: list[str] = []
+    monkeypatch.setattr(
+        gui.progress_card, "set_running", lambda *_a, **_k: states.append("running")
+    )
+    monkeypatch.setattr(gui.progress_card, "set_idle", lambda: states.append("idle"))
+
+    gui._resume_uploads()
+    assert states == ["idle"]
+
+
+def test_export_diagnostics_ignores_symlinked_log(gui, tmp_path, monkeypatch):
+    import zipfile
+
+    import pytest
+
+    cfg_dir = tmp_path / "cfg"
+    log_dir = cfg_dir / "logs"
+    log_dir.mkdir(parents=True)
+    secret_target = tmp_path / "secret_outside.txt"
+    secret_target.write_text("CANARY_DO_NOT_EXPORT", encoding="utf-8")
+    try:
+        (log_dir / "immich-go-gui.log").symlink_to(secret_target)
+    except OSError as exc:
+        pytest.skip(f"Symlink creation unavailable: {exc}")
+    cfg_path = cfg_dir / "config.toml"
+    cfg_path.write_text('server = "http://localhost:2283"\n', encoding="utf-8")
+    zip_path = tmp_path / "diag.zip"
+
+    monkeypatch.setattr(
+        "gui.mixins.diagnostics.default_config_dir", lambda _p=None: cfg_dir
+    )
+    monkeypatch.setattr(
+        "gui.mixins.diagnostics.default_config_path", lambda _p=None: cfg_path
+    )
+    monkeypatch.setattr(
+        "gui.mixins.diagnostics.default_metadata_path",
+        lambda _p=None: cfg_dir / "binary_metadata.json",
+    )
+    monkeypatch.setattr(
+        "core.profile_manager.global_profiles_path",
+        lambda: cfg_dir / "profiles.toml",
+    )
+    monkeypatch.setattr(
+        "gui.mixins.diagnostics.QFileDialog.getSaveFileName",
+        lambda *_a, **_k: (str(zip_path), "ZIP (*.zip)"),
+    )
+    monkeypatch.setattr(
+        "gui.mixins.diagnostics.QMessageBox.information",
+        lambda *_a, **_k: None,
+    )
+
+    gui.export_diagnostics()
+    assert zip_path.is_file()
+    with zipfile.ZipFile(zip_path) as zf:
+        assert "log_tail.txt" not in zf.namelist()
+        for name in zf.namelist():
+            assert "CANARY_DO_NOT_EXPORT" not in zf.read(name).decode(
+                "utf-8", errors="replace"
+            )
+
+
+def test_config_tab_inline_url_validation(gui):
+    assert gui.switch_to_section("configuration") is True
+    for bad in ("ftp://example.com", "http://localhost:99999", "http://host name"):
+        gui.server_url_edit.setText(bad)
+        res = gui.validate_inputs_light()
+        assert "server" in res.field_errors
+        assert res.errors
+
+    for ok in ("http://127.0.0.1:2283", "localhost:2283", "immich", ""):
+        gui.server_url_edit.setText(ok)
+        res_ok = gui.validate_inputs_light()
+        assert "server" not in res_ok.field_errors
+
+
+def test_binary_check_updates_keeps_checking_caption_during_local_probe(
+    gui, monkeypatch
+):
+    from core.binary_manager import BinaryStatus
+
+    gui._binary_update_check_in_flight = True
+    gui.btn_check_updates.setText("Checking…")
+    gui._apply_binary_version_result(
+        BinaryStatus(state="ok", card_text="Binary: 0.32.0", version_text="0.32.0"),
+        "/bin/immich-go",
+    )
+    assert gui.btn_check_updates.text() == "Checking…"
+    assert gui._binary_restore_caption == "Check for Updates"
+
+    monkeypatch.setattr(
+        "gui.mixins.binary_ui.QMessageBox.information", lambda *_a: None
+    )
+    gui._on_binary_updates_fetched("0.32.0", "0.32.0", "")
+    assert gui._binary_update_check_in_flight is False
+    assert gui.btn_check_updates.text() == "Check for Updates"
+
+
+def test_tray_quit_double_re_deferral_preserves_quit_flag(gui, monkeypatch):
+    from core.models import RunRecord, RunStatus
+
+    gui._pending_close_after_cancel = True
+    gui._quit_on_deferred_close = True
+    gui._discard_config_on_deferred_close = False
+    monkeypatch.setattr(gui, "has_unsaved_changes", lambda: False)
+    monkeypatch.setattr(gui, "has_unsaved_server_details", lambda: False)
+    monkeypatch.setattr(gui, "_cancel_active_manual_run", lambda: False)
+
+    rec = RunRecord(
+        run_id="r2",
+        profile_name="default",
+        tab_key="upload-folder",
+        dry_run=True,
+        display_command="immich-go upload from-folder --dry-run /photos",
+        status=RunStatus.CANCELLED,
+        exit_code=-1,
+        started_at="2026-01-01T00:00:00+00:00",
+        finished_at="2026-01-01T00:00:01+00:00",
+        log_path="",
+    )
+    gui._on_manual_run_finished(rec)
+    assert gui._pending_close_after_cancel is True
+    assert gui._quit_on_deferred_close is True
+
+
+def test_eliding_labels_used_for_config_footer_and_runs_meta(gui):
+    from gui.widgets import ElidingLabel
+
+    assert isinstance(gui.lbl_secrets_path_hint, ElidingLabel)
+    assert isinstance(gui.lbl_footer_status, ElidingLabel)
+    assert isinstance(gui.runs_page.lbl_run_meta, ElidingLabel)
+
+
+def test_profile_switch_keeps_network_pause_until_check_returns(gui, monkeypatch):
+    from core.monitor_config import MonitorConfig
+
+    _ = gui.monitor_enabled_check
+    gui._monitor_initialized = True
+    gui._network_pause_reason = "Network paused: old profile"
+    gui._auto_pause_reason = "Network paused: old profile"
+    enabled_cfg = MonitorConfig(monitor_enabled=True)
+    monkeypatch.setattr(
+        "core.monitor_config.MonitorConfigStore.load", lambda _p: enabled_cfg
+    )
+    monkeypatch.setattr(gui, "_configure_monitor_activation", lambda **_k: None)
+    gui._load_monitor_state()
+    assert gui._network_pause_reason == "Network paused: re-checking policy"
+    assert gui._auto_pause_reason == "Network paused: re-checking policy"
+
+
+def test_rename_profile_updates_secrets_path_tooltip(gui, monkeypatch):
+    from core.config_manager import default_secrets_path
+
+    monkeypatch.setattr(gui, "_session_profile_name", lambda: "alpha")
+    monkeypatch.setattr(
+        "gui.mixins.profiles_ui.QInputDialog.getText",
+        lambda *_a, **_k: ("beta", True),
+    )
+    monkeypatch.setattr(
+        "gui.mixins.profiles_ui.rename_profile",
+        lambda _old, _new: None,
+    )
+    monkeypatch.setattr(gui, "update_profiles_menu", lambda: None)
+    monkeypatch.setattr(gui, "update_window_title", lambda: None)
+
+    gui.on_rename_profile_clicked()
+    expected = str(default_secrets_path("beta"))
+    assert gui.lbl_secrets_path_hint.toolTip() == expected
+    assert expected in gui.lbl_secrets_path_hint.text()
+
+
+def test_watcher_batch_retained_while_network_paused_and_resumed(
+    gui, tmp_path, monkeypatch
+):
+    from core.folder_runner import RunnerState
+    from core.monitor_config import MonitorConfig
+    from core.monitor_state import MonitorState
+
+    _ = gui.monitor_enabled_check
+    gui._ensure_monitor_backends()
+    monkeypatch.setattr(gui, "_monitor_runner_state", RunnerState())
+    monkeypatch.setattr(gui, "_monitor_thread", None, raising=False)
+    folder = tmp_path / "photos"
+    folder.mkdir()
+    photo = folder / "img.jpg"
+    photo.write_bytes(b"img")
+
+    monkeypatch.setattr(
+        gui,
+        "monitor_config",
+        MonitorConfig(monitor_enabled=True, folders=[str(folder)]),
+    )
+    monkeypatch.setattr(gui, "monitor_state", MonitorState())
+    monkeypatch.setattr(
+        gui, "_monitor_state_owner", gui._monitor_profile_name(), raising=False
+    )
+    monkeypatch.setattr(
+        gui,
+        "_network_pause_reason",
+        "Network paused: re-checking policy",
+        raising=False,
+    )
+    monkeypatch.setattr(
+        gui,
+        "_auto_pause_reason",
+        "Network paused: re-checking policy",
+        raising=False,
+    )
+    monkeypatch.setattr(gui, "_pending_retry", False, raising=False)
+    monkeypatch.setattr(gui, "_pending_watcher_run", False, raising=False)
+
+    requested: list[tuple[bool, str]] = []
+    dispatched: list[tuple[list[str], bool, str]] = []
+    monkeypatch.setattr(
+        "core.monitor_state.MonitorStateStore.save", lambda *_a, **_k: None
+    )
+    gui._monitor_signals.run_requested.connect(
+        lambda full, trig: requested.append((full, trig))
+    )
+    monkeypatch.setattr(
+        gui, "_resolve_monitor_credentials", lambda: ("http://127.0.0.1:2283", "key")
+    )
+    monkeypatch.setattr(
+        gui,
+        "_run_all_folders",
+        lambda folders, full, trig, *_a: dispatched.append((list(folders), full, trig)),
+    )
+
+    class _SyncThread:
+        def __init__(self, target, args=(), daemon=True):
+            self._target = target
+            self._args = args
+
+        def start(self):
+            self._target(*self._args)
+
+    monkeypatch.setattr("gui.mixins.monitor_mixin.threading.Thread", _SyncThread)
+
+    gui._on_watcher_batch_ready([str(photo)])
+    assert requested == []
+    assert gui._pending_watcher_run is True
+    assert gui._pending_retry is False
+    assert (
+        str(photo)
+        in gui.monitor_state.get_folder_state(str(folder.resolve())).pending_files
+    )
+
+    gui._network_pause_reason = None
+    gui._sync_auto_pause_state()
+    assert dispatched == [([str(folder)], False, "watcher")]
+    assert gui._pending_watcher_run is False
+
+
+def test_save_server_details_restarts_network_check_when_monitor_active(
+    gui, monkeypatch
+):
+    from unittest.mock import MagicMock
+
+    _ = gui.monitor_enabled_check
+    gui._monitor_initialized = True
+    gui.monitor_config.monitor_enabled = True
+    nm = MagicMock()
+    gui._network_monitor = nm
+    ticks: list[int] = []
+    monkeypatch.setattr(gui, "_is_monitor_inactive", lambda: False)
+    monkeypatch.setattr(
+        gui, "_on_network_tick", lambda: ticks.append(gui._network_check_gen)
+    )
+    monkeypatch.setattr(
+        "gui.mixins.persistence.save_server_url", lambda *_a, **_k: None
+    )
+    monkeypatch.setattr(
+        gui, "_resolve_and_save_secret", lambda **_k: (MagicMock(message=""), False)
+    )
+    gui.server_url_edit.setText("http://127.0.0.1:2283")
+    gui.api_key_edit.setText("dummy-key")
+    prev_gen = getattr(gui, "_network_check_gen", 0)
+
+    gui.save_server_details(show_popup=False)
+    nm.set_server_url.assert_called_once_with("http://127.0.0.1:2283")
+    assert ticks == [prev_gen + 1]
+
+
+def test_rename_profile_partial_error_reconciles_gui(gui, monkeypatch):
+    from core.config_manager import default_secrets_path
+    from core.profile_manager import ProfileRenamePartialError
+
+    warnings: list[tuple] = []
+    monkeypatch.setattr(gui, "_session_profile_name", lambda: "alpha")
+    gui._monitor_state_owner = "alpha"
+    monkeypatch.setattr(
+        "gui.mixins.profiles_ui.QInputDialog.getText",
+        lambda *_a, **_k: ("beta", True),
+    )
+    monkeypatch.setattr(
+        "gui.mixins.profiles_ui.rename_profile",
+        lambda _old, _new: (_ for _ in ()).throw(
+            ProfileRenamePartialError("partial", retained_name="beta")
+        ),
+    )
+    monkeypatch.setattr(
+        "gui.mixins.profiles_ui.QMessageBox.warning",
+        lambda *args: warnings.append(args),
+    )
+    monkeypatch.setattr(gui, "update_profiles_menu", lambda: None)
+    monkeypatch.setattr(gui, "update_window_title", lambda: None)
+
+    gui.on_rename_profile_clicked()
+    assert gui.app_config.profile_name == "beta"
+    assert gui._monitor_state_owner == "beta"
+    assert gui.lbl_secrets_path_hint.toolTip() == str(default_secrets_path("beta"))
+    assert len(warnings) == 1
+    assert "Partially Completed" in warnings[0][1]

@@ -36,7 +36,7 @@ from core import (
     resolve_profile_name,
 )
 from core.run_history import is_inside_profile_runs_dir
-from gui.widgets import TerminalCanvas
+from gui.widgets import ElidingLabel, TerminalCanvas
 
 
 def _format_duration(seconds: float) -> str:
@@ -134,10 +134,12 @@ class RunsPage(QWidget):
         title_row.addStretch()
         meta_col.addLayout(title_row)
 
-        self.lbl_run_meta = QLabel(
-            "Launch Preview (Dry Run) or Run Command from Upload, Archive, or Stack."
+        self.lbl_run_meta = ElidingLabel(
+            "Launch Preview (Dry Run) or Run Command from Upload, Archive, or Stack.",
+            Qt.TextElideMode.ElideRight,
         )
         self.lbl_run_meta.setObjectName("Hint")
+        self.lbl_run_meta.setMinimumWidth(0)
         meta_col.addWidget(self.lbl_run_meta)
         hdr_lay.addLayout(meta_col, 1)
 
@@ -422,7 +424,9 @@ class RunsPage(QWidget):
         self.lbl_mode_badge.setVisible(True)
         self.lbl_status_badge.setText(_status_label(record))
         ts = _format_timestamp(record.started_at)
-        self.lbl_run_meta.setText(f"Profile: {record.profile_name}  •  Started: {ts}")
+        meta_text = f"Profile: {record.profile_name}  •  Started: {ts}"
+        self.lbl_run_meta.setText(meta_text)
+        self.lbl_run_meta.setToolTip(meta_text)
         self.lbl_elapsed.setText(_format_duration(record.duration_seconds))
         self.btn_copy_cmd.setEnabled(bool(record.display_command))
 

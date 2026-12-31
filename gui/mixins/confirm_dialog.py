@@ -146,6 +146,7 @@ class ConfirmDialogMixin:
                 loops.remove(loop)
             if loop in preflight_loops:
                 preflight_loops.remove(loop)
+            signals.deleteLater()
         if getattr(self, "_is_closing", False):
             return None
         return result_box["res"]
@@ -170,6 +171,12 @@ class ConfirmDialogMixin:
             )
             if reply == QMessageBox.StandardButton.Yes:
                 if not self.update_binary(force_download=True):
+                    return
+                if (
+                    getattr(self, "_is_closing", False)
+                    or preflight_gen != getattr(self, "_preflight_gen", preflight_gen)
+                    or self._current_confirm_profile() != initiating_profile
+                ):
                     return
                 ready, msg = self.check_binary_ready()
                 if not ready:
@@ -235,6 +242,12 @@ class ConfirmDialogMixin:
                     QMessageBox.StandardButton.No,
                 )
                 if reply != QMessageBox.StandardButton.Yes:
+                    return
+                if (
+                    getattr(self, "_is_closing", False)
+                    or preflight_gen != getattr(self, "_preflight_gen", preflight_gen)
+                    or self._current_confirm_profile() != initiating_profile
+                ):
                     return
                 plan.warnings.insert(
                     0, f"Server pre-flight check failed: {conn_res.message}"

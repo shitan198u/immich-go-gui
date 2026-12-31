@@ -6,6 +6,7 @@ captures stdout/stderr for logging, and supports cancellation.
 
 import logging
 import os
+import stat
 import subprocess
 import threading
 from collections.abc import Callable
@@ -221,13 +222,17 @@ def count_pending_files(
 
 def _open_upload_log(log_dir: str, safe_folder_key: str) -> tuple[str, Any]:
     """Exclusively create a private (0o600) upload log without following symlinks."""
-    if not os.path.exists(log_dir):
-        os.makedirs(log_dir, exist_ok=True)
-        if os.name == "posix":
-            try:
-                os.chmod(log_dir, 0o700)
-            except OSError:
-                pass
+    if os.name == "posix" and os.path.islink(log_dir):
+        raise OSError(f"Refusing symlinked monitor log directory: {log_dir}")
+    os.makedirs(log_dir, mode=0o700, exist_ok=True)
+    if os.name == "posix":
+        try:
+            st = os.lstat(log_dir)
+            if not stat.S_ISDIR(st.st_mode):
+                raise OSError(f"Monitor log path is not a directory: {log_dir}")
+            os.chmod(log_dir, 0o700)
+        except OSError:
+            pass
     stamp = datetime.now(UTC).strftime("%Y-%m-%d-%H%M%S")
     flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0)
     for suffix in ("", *tuple(f"-{i}" for i in range(1, 100))):

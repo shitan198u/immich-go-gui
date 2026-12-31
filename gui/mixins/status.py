@@ -7,13 +7,29 @@ from core import (
     validate_state,
     validate_state_light,
 )
+from core.validation import validate_server_url
+
+
+def _validate_config_server_url(raw_url: str) -> str | None:
+    """Return an inline validation message for a non-empty Config server URL."""
+    clean = raw_url.strip()
+    if not clean:
+        return None
+    ok, err = validate_server_url(normalize_server_url(clean))
+    return None if ok else (err or "Invalid server URL format")
 
 
 class StatusMixin:
     def _validate_inputs_impl(self, *, light: bool) -> ValidationResult:
         tab_key = self._get_active_tab_key()
         if tab_key == "config":
-            return ValidationResult()
+            res = ValidationResult()
+            config_state = self._collect_config_state()
+            err = _validate_config_server_url(str(config_state.get("server", "")))
+            if err:
+                res.errors.append(err)
+                res.field_errors["server"] = err
+            return res
 
         config_state = self._collect_config_state()
         tab_state = self._collect_tab_state(tab_key)

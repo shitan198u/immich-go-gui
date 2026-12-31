@@ -20,6 +20,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import urljoin, urlsplit
 
+from .appimage_detect import restore_appimage_ld_library_path
 from .config_manager import DEFAULT_FLATPAK_APP_ID, flatpak_app_id, is_flatpak
 from .models import (
     BinaryStatus,
@@ -428,7 +429,7 @@ def _run_version_probe(binary_path: str, *, timeout: int) -> str:
     resolved_path = str(Path(binary_path).resolve())
     res = subprocess.run(
         [resolved_path, "version"],
-        env=scrub_sensitive_env(),
+        env=restore_appimage_ld_library_path(scrub_sensitive_env()),
         capture_output=True,
         text=True,
         timeout=timeout,

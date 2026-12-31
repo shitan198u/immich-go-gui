@@ -9,6 +9,7 @@ import logging
 import os
 import re
 import shutil
+import stat
 import sys
 import threading
 import tomllib
@@ -37,6 +38,14 @@ class ProfileInfo:
     active: bool = False
     created_at: str = ""
     config_path: str = ""
+
+
+class ProfileRenamePartialError(RuntimeError):
+    """Raised when a profile rename failed late and rollback kept the new name."""
+
+    def __init__(self, message: str, *, retained_name: str) -> None:
+        super().__init__(message)
+        self.retained_name = retained_name
 
 
 _PROFILE_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9 _-]{0,63}$")
@@ -284,7 +293,28 @@ def _profiles_index_lock():
                 _profiles_file_lock_depth.depth = depth
             return
         lock_path.parent.mkdir(parents=True, exist_ok=True)
-        with lock_path.open("a+b") as fh:
+        open_flags = (
+            os.O_RDWR
+            | os.O_CREAT
+            | getattr(os, "O_NOFOLLOW", 0)
+            | getattr(os, "O_NONBLOCK", 0)
+            | getattr(os, "O_BINARY", 0)
+        )
+        fd = os.open(lock_path, open_flags, 0o600)
+        try:
+            if os.name == "posix":
+                st = os.fstat(fd)
+                if not stat.S_ISREG(st.st_mode):
+                    raise OSError(f"Refusing non-regular lock file: {lock_path}")
+                if hasattr(os, "fchmod"):
+                    os.fchmod(fd, 0o600)
+            fh = os.fdopen(fd, "a+b")
+            fd = -1
+        except BaseException:
+            if fd != -1:
+                os.close(fd)
+            raise
+        with fh:
             if sys.platform.startswith("win"):
                 import msvcrt
 
@@ -665,6 +695,9 @@ def create_profile(name: str, copy_from: str | None = None) -> ProfileInfo:
             )
         p_dir.mkdir(parents=True, exist_ok=True)
 
+        rollback_fn = None
+        secrets_copied = False
+        prev_dst_secrets: dict[str, str] | None = None
         if clean_copy_from:
             src_dir = profile_dir(clean_copy_from, allow_reserved=allow_reserved)
             if src_dir.exists():
@@ -703,6 +736,7 @@ def create_profile(name: str, copy_from: str | None = None) -> ProfileInfo:
                         except OSError:
                             pass
 
+                rollback_fn = _rollback_copied_files
                 dst_cfg = profile_config_path(clean_name, allow_reserved=False)
                 dst_sec = profile_secrets_path(clean_name, allow_reserved=False)
                 try:
@@ -721,7 +755,21 @@ def create_profile(name: str, copy_from: str | None = None) -> ProfileInfo:
                     # Evaluate against the copied destination snapshot rather than
                     # rereading the live source files to avoid a TOCTOU race.
                     missing_keys = _missing_non_keyring_secret_keys(dst_cfg, dst_sec)
+                    dst_provider = _read_secrets_provider(dst_cfg)
                     if not missing_keys:
+                        copied_ok = True
+                    elif (
+                        _keyring_disabled()
+                        and dst_provider in ("config", "file")
+                        and "api_key" not in missing_keys
+                    ):
+                        _log.warning(
+                            "Copied profile '%s' to '%s' while keyring is disabled; "
+                            "any keyring-only optional credentials could not be "
+                            "transferred and may need to be re-entered.",
+                            clean_copy_from,
+                            clean_name,
+                        )
                         copied_ok = True
                     elif _keyring_disabled():
                         raise RuntimeError(
@@ -730,9 +778,19 @@ def create_profile(name: str, copy_from: str | None = None) -> ProfileInfo:
                             "secrets provider to 'config' (file) or re-enable keyring."
                         )
                     else:
+                        try:
+                            prev_dst_secrets = {
+                                k: SecretStore._get_secret_strict(clean_name, k)
+                                for k in ("api_key", "admin_api_key")
+                            }
+                        except Exception as exc:
+                            raise RuntimeError(
+                                "Failed to snapshot destination secrets before copying."
+                            ) from exc
                         copied_ok = SecretStore.copy_secrets(
                             clean_copy_from, clean_name
                         )
+                        secrets_copied = bool(copied_ok)
                 except BaseException:
                     _rollback_copied_files()
                     raise
@@ -741,9 +799,51 @@ def create_profile(name: str, copy_from: str | None = None) -> ProfileInfo:
                     raise RuntimeError("Failed to copy secrets to new profile.")
 
         now_iso = datetime.now(UTC).isoformat()
+        if not isinstance(p_list, list):
+            p_list = []
         p_list.append({"name": clean_name, "created_at": now_iso})
         idx_data["profiles"] = p_list
-        _save_profiles_index(idx_data)
+        try:
+            _save_profiles_index(idx_data)
+        except BaseException:
+            index_still_registered = False
+            try:
+                persisted = _load_profiles_index(force_reload=True)
+                persisted_profiles = persisted.get("profiles", [])
+                if any(
+                    isinstance(item, dict) and item.get("name") == clean_name
+                    for item in persisted_profiles
+                ):
+                    persisted["profiles"] = [
+                        item
+                        for item in persisted_profiles
+                        if not (
+                            isinstance(item, dict) and item.get("name") == clean_name
+                        )
+                    ]
+                    if persisted.get("active_profile") == clean_name:
+                        persisted["active_profile"] = "default"
+                    _save_profiles_index(persisted)
+            except BaseException:
+                index_still_registered = True
+            if not index_still_registered:
+                if rollback_fn is not None:
+                    rollback_fn()
+                elif not p_dir_existed:
+                    shutil.rmtree(p_dir, ignore_errors=True)
+                if secrets_copied and prev_dst_secrets is not None:
+                    for k, prev_val in prev_dst_secrets.items():
+                        try:
+                            curr_val = SecretStore._get_secret_strict(clean_name, k)
+                        except Exception:
+                            curr_val = None
+                        if curr_val == prev_val:
+                            continue
+                        if prev_val:
+                            SecretStore.set_secret(clean_name, k, prev_val)
+                        else:
+                            SecretStore.clear_secret(clean_name, k)
+            raise
 
     return ProfileInfo(
         name=clean_name,
@@ -771,29 +871,14 @@ def rename_profile(old_name: str, new_name: str) -> None:
         return
 
     allow_reserved = _allow_reserved_existing()
-    existing = [p.name for p in list_profiles()]
-    if clean_old not in existing:
-        raise ValueError(f"Profile '{clean_old}' does not exist.")
-
-    other_existing = [e for e in existing if e != clean_old]
-    valid, err = validate_profile_name(clean_new, other_existing, allow_reserved=False)
-    if not valid:
-        raise ValueError(err or "Invalid new profile name.")
-
-    from .run_history import profile_has_live_run
-
-    if profile_has_live_run(clean_old):
-        raise RuntimeError(
-            "Cannot rename a profile while one of its runs is still active."
-        )
-
     old_p_dir = profile_dir(clean_old, allow_reserved=allow_reserved)
     new_p_dir = profile_dir(clean_new, allow_reserved=False)
     case_only = clean_old.lower() == clean_new.lower()
     renamed_dir = False
     used_two_step_rename = False
     secrets_copied = False
-    index_updated = False
+    index_write_attempted = False
+    history_rebase_attempted = False
     keyring_aliases = False
 
     def _two_step_rename(src: Path, dst: Path) -> None:
@@ -832,12 +917,50 @@ def rename_profile(old_name: str, new_name: str) -> None:
 
     with _profiles_index_lock():
         _recover_interrupted_rename()
-        try:
-            missing_keys = _missing_non_keyring_secret_keys(
-                profile_config_path(clean_old, allow_reserved=allow_reserved),
-                profile_secrets_path(clean_old, allow_reserved=allow_reserved),
+        idx_data = _load_profiles_index(force_reload=True)
+        existing = [
+            item["name"]
+            for item in idx_data.get("profiles", [])
+            if isinstance(item, dict)
+            and isinstance(item.get("name"), str)
+            and item["name"]
+        ]
+        if clean_old not in existing:
+            raise ValueError(f"Profile '{clean_old}' does not exist.")
+
+        other_existing = [e for e in existing if e != clean_old]
+        valid, err = validate_profile_name(
+            clean_new, other_existing, allow_reserved=False
+        )
+        if not valid:
+            raise ValueError(err or "Invalid new profile name.")
+
+        from .run_history import profile_has_live_run
+
+        if profile_has_live_run(clean_old):
+            raise RuntimeError(
+                "Cannot rename a profile while one of its runs is still active."
             )
-            if missing_keys:
+
+        try:
+            old_cfg = profile_config_path(clean_old, allow_reserved=allow_reserved)
+            old_sec = profile_secrets_path(clean_old, allow_reserved=allow_reserved)
+            missing_keys = _missing_non_keyring_secret_keys(old_cfg, old_sec)
+            old_provider = _read_secrets_provider(old_cfg)
+            skip_keyring_copy = (
+                _keyring_disabled()
+                and old_provider in ("config", "file")
+                and "api_key" not in missing_keys
+            )
+            if missing_keys and skip_keyring_copy:
+                _log.warning(
+                    "Renamed profile '%s' to '%s' while keyring is disabled; "
+                    "any keyring-only optional credentials could not be "
+                    "transferred and may need to be re-entered.",
+                    clean_old,
+                    clean_new,
+                )
+            elif missing_keys:
                 if _keyring_disabled():
                     raise RuntimeError(
                         "Cannot rename profile while keyring is disabled because "
@@ -874,40 +997,71 @@ def rename_profile(old_name: str, new_name: str) -> None:
                     item["name"] = clean_new
 
             idx_data["profiles"] = p_list
+            index_write_attempted = True
             _save_profiles_index(idx_data)
-            index_updated = True
 
             from .run_history import rebase_run_history_profile
 
+            history_rebase_attempted = True
             rebase_run_history_profile(clean_old, clean_new)
-
-            if secrets_copied and not keyring_aliases:
-                SecretStore.clear_secret(clean_old, "api_key")
-                SecretStore.clear_secret(clean_old, "admin_api_key")
-        except Exception:
-            if index_updated:
+        except BaseException as exc:
+            index_still_points_to_new = False
+            if index_write_attempted:
+                needs_revert = False
+                persisted = None
                 try:
-                    idx_data = _load_profiles_index(force_reload=True)
-                    for item in idx_data.get("profiles", []):
-                        if isinstance(item, dict) and item.get("name") == clean_new:
-                            item["name"] = clean_old
-                    if idx_data.get("active_profile") == clean_new:
-                        idx_data["active_profile"] = clean_old
-                    _save_profiles_index(idx_data)
-                except Exception:
-                    pass
+                    persisted = _load_profiles_index(force_reload=True)
+                    needs_revert = persisted.get("active_profile") == clean_new or any(
+                        isinstance(item, dict) and item.get("name") == clean_new
+                        for item in persisted.get("profiles", [])
+                    )
+                except BaseException:
+                    # Index state is unknown; do not report clean_new as retained.
+                    needs_revert = False
+                if needs_revert and persisted is not None:
+                    try:
+                        for item in persisted.get("profiles", []):
+                            if isinstance(item, dict) and item.get("name") == clean_new:
+                                item["name"] = clean_old
+                        if persisted.get("active_profile") == clean_new:
+                            persisted["active_profile"] = clean_old
+                        _save_profiles_index(persisted)
+                    except BaseException:
+                        index_still_points_to_new = True
+            if index_still_points_to_new:
+                raise ProfileRenamePartialError(
+                    f"Profile was renamed to '{clean_new}' on disk, but finalizing "
+                    f"the rename failed: {exc}",
+                    retained_name=clean_new,
+                ) from exc
+            dir_restored = False
             if renamed_dir and new_p_dir.exists():
                 try:
                     if used_two_step_rename and _same_path(new_p_dir, old_p_dir):
                         _two_step_rename(new_p_dir, old_p_dir)
+                        dir_restored = True
                     elif not old_p_dir.exists():
                         new_p_dir.rename(old_p_dir)
+                        dir_restored = True
                 except OSError:
+                    pass
+            if history_rebase_attempted and (dir_restored or not renamed_dir):
+                try:
+                    from .run_history import rebase_run_history_profile
+
+                    rebase_run_history_profile(clean_new, clean_old)
+                except Exception:
                     pass
             if secrets_copied and not keyring_aliases:
                 SecretStore.clear_secret(clean_new, "api_key")
                 SecretStore.clear_secret(clean_new, "admin_api_key")
             raise
+
+        # Delete old secret slots only after the rename is fully committed so
+        # an interrupt during cleanup cannot trigger rollback and lose both copies.
+        if secrets_copied and not keyring_aliases:
+            SecretStore.clear_secret(clean_old, "api_key")
+            SecretStore.clear_secret(clean_old, "admin_api_key")
 
 
 def delete_profile(name: str) -> None:

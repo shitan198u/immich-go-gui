@@ -147,6 +147,7 @@ class ConnectionMixin:
             self._conn_dialog_active = False
             if loop in loops:
                 loops.remove(loop)
+            signals.deleteLater()
 
         if getattr(self, "_is_closing", False):
             return

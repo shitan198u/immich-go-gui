@@ -7,7 +7,7 @@ repos:
       - id: check-yaml
         args: ['--unsafe']
       - id: check-added-large-files
-        args: ['--maxkb=2000'] # Allows up to 2MB (for your PNG files)
+        args: ['--maxkb=2200'] # Allows up to ~2.2MB (for screenshots and immich-demo.gif)
 
   - repo: https://github.com/astral-sh/ruff-pre-commit
     rev: v0.16.0

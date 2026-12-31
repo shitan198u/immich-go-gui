@@ -30,6 +30,14 @@
         {
           "type": "generic",
           "path": "overrides/partials/footer.html"
+        },
+        {
+          "type": "generic",
+          "path": "packaging/linux/immich-go-gui.appdata.xml"
+        },
+        {
+          "type": "generic",
+          "path": "packaging/linux/immich-go-gui.metainfo.xml"
         }
       ],
       "changelog-sections": [

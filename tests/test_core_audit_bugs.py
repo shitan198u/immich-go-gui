@@ -1207,3 +1207,563 @@ def test_create_profile_refuses_unindexed_leftover_dir(tmp_path, monkeypatch):
         create_profile("orphan")
     assert "orphan" not in [p.name for p in list_profiles()]
     assert secret_file.read_text(encoding="utf-8") == 'api_key = "stale"\n'
+
+
+def test_setup_logging_refuses_symlink_fail_closed(tmp_path, monkeypatch):
+    import logging
+    import os
+
+    from core import logging_config
+
+    if os.name != "posix":
+        pytest.skip("POSIX symlink guard test")
+
+    cfg_dir = tmp_path / "cfg"
+    monkeypatch.setenv("IMMICH_GO_GUI_CONFIG", str(cfg_dir / "config.toml"))
+    log_dir = cfg_dir / "logs"
+    log_dir.mkdir(parents=True, mode=0o700)
+    target = tmp_path / "outside.log"
+    (log_dir / "immich-go-gui.log").symlink_to(target)
+
+    logger = logging.getLogger("immich_go_gui")
+    orig_handlers = list(logger.handlers)
+    for h in orig_handlers:
+        logger.removeHandler(h)
+    try:
+        logging_config.setup_logging()
+        logger.info("must-not-follow-symlink")
+        assert not target.exists()
+        assert logger.handlers == []
+    finally:
+        for h in list(logger.handlers):
+            logger.removeHandler(h)
+            h.close()
+        for h in orig_handlers:
+            logger.addHandler(h)
+
+
+def test_iwconfig_essid_strips_trailing_whitespace_and_quote(monkeypatch):
+    import subprocess
+    from types import SimpleNamespace
+
+    from core.network_awareness import _get_ssid_linux
+
+    def _fake_run(cmd, **_kwargs):
+        if cmd[0] == "nmcli":
+            raise FileNotFoundError
+        return SimpleNamespace(
+            stdout='wlan0     IEEE 802.11  ESSID:"My Home WiFi"  \n',
+            returncode=0,
+        )
+
+    monkeypatch.setattr(subprocess, "run", _fake_run)
+    assert _get_ssid_linux() == "My Home WiFi"
+
+
+def test_collect_safety_warnings_handles_none_admin_api_key():
+    from core.command_builder import collect_safety_warnings
+
+    warnings = collect_safety_warnings(
+        "upload-folder",
+        {"admin_api_key": None},
+        advanced_state={},
+    )
+    assert isinstance(warnings, list)
+
+
+def test_elf_section_headers_caps_table_allocation():
+    import io
+    import struct
+
+    from core.appimage_detect import _elf_section_headers
+
+    # ELF64 header with SHN_UNDEF (e_shnum=0) and section header 0 sh_size=300000
+    ehdr = (
+        b"\x7fELF"
+        + bytes([2, 1, 1, 0])
+        + b"\x00" * 8
+        + struct.pack("<HHIQQQIHHHHHH", 2, 62, 1, 0, 0, 64, 0, 64, 0, 0, 64, 0, 0)
+    )
+    shdr0 = struct.pack("<IIQQQQIIQQ", 0, 0, 0, 0, 0, 300000, 0, 0, 0, 0)
+
+    class _LargeSeekBytesIO(io.BytesIO):
+        def __init__(self, data: bytes, fake_size: int) -> None:
+            super().__init__(data)
+            self._fake_size = fake_size
+            self.read_sizes: list[int] = []
+
+        def seek(self, offset: int, whence: int = 0) -> int:
+            if whence == 2:
+                return super().seek(self._fake_size + offset, 0)
+            return super().seek(offset, whence)
+
+        def read(self, size: int | None = -1) -> bytes:
+            if size is not None and size >= 0:
+                self.read_sizes.append(size)
+            return super().read(size)
+
+    buf = _LargeSeekBytesIO(ehdr + shdr0, 64 + 300000 * 64 + 1024)
+    headers, idx = _elf_section_headers(buf)
+    assert headers == [] and idx == -1
+    assert buf.read_sizes
+    assert max(buf.read_sizes) <= 16 * 1024 * 1024
+    # Confirm we actually read section header 0 (64 bytes) and stopped at the cap
+    assert 64 in buf.read_sizes
+
+
+def test_rename_profile_checks_live_run_inside_lock(tmp_path, monkeypatch):
+    from core import profile_manager as pm
+
+    cfg_dir = tmp_path / "cfg"
+    monkeypatch.setenv("IMMICH_GO_GUI_CONFIG", str(cfg_dir / "config.toml"))
+    clear_profiles_cache()
+    create_profile("alpha")
+
+    lock_depths: list[int] = []
+
+    def _fake_live_run(_name: str) -> bool:
+        lock_depths.append(getattr(pm._profiles_file_lock_depth, "depth", 0))
+        return True
+
+    monkeypatch.setattr("core.run_history.profile_has_live_run", _fake_live_run)
+    with pytest.raises(RuntimeError, match="still active"):
+        rename_profile("alpha", "beta")
+    assert lock_depths == [1]
+
+
+def test_create_profile_rollback_preserves_preexisting_dst_secrets(
+    tmp_path, monkeypatch
+):
+    from core import profile_manager as pm
+    from core.config_manager import SecretStore
+
+    cfg_dir = tmp_path / "cfg"
+    monkeypatch.setenv("IMMICH_GO_GUI_CONFIG", str(cfg_dir / "config.toml"))
+    monkeypatch.delenv("IMMICH_GO_GUI_NO_KEYRING", raising=False)
+    clear_profiles_cache()
+    create_profile("src")
+
+    store: dict[tuple[str, str], str] = {
+        ("src", "api_key"): "src-api",
+        ("src", "admin_api_key"): "src-admin",
+        ("dst", "api_key"): "existing-dst-api",
+        ("dst", "admin_api_key"): "existing-dst-admin",
+    }
+    monkeypatch.setattr(
+        SecretStore,
+        "_get_secret_strict",
+        staticmethod(lambda p, k: store.get((p, k), "")),
+    )
+    monkeypatch.setattr(
+        SecretStore,
+        "set_secret",
+        staticmethod(lambda p, k, v: (store.__setitem__((p, k), v), True)[1]),
+    )
+    monkeypatch.setattr(
+        SecretStore,
+        "clear_secret",
+        staticmethod(lambda p, k: (store.pop((p, k), None), True)[1]),
+    )
+    monkeypatch.setattr(
+        SecretStore,
+        "get_secret",
+        staticmethod(lambda p, k: store.get((p, k), "")),
+    )
+    monkeypatch.setattr(
+        pm,
+        "_save_profiles_index",
+        lambda _idx: (_ for _ in ()).throw(OSError("disk full")),
+    )
+
+    with pytest.raises(OSError, match="disk full"):
+        create_profile("dst", copy_from="src")
+
+    assert store[("dst", "api_key")] == "existing-dst-api"
+    assert store[("dst", "admin_api_key")] == "existing-dst-admin"
+
+
+def test_rename_profile_interrupt_during_cleanup_keeps_committed_secret(
+    tmp_path, monkeypatch
+):
+    from core.config_manager import SecretStore
+    from core.profile_manager import list_profiles
+
+    cfg_dir = tmp_path / "cfg"
+    monkeypatch.setenv("IMMICH_GO_GUI_CONFIG", str(cfg_dir / "config.toml"))
+    monkeypatch.delenv("IMMICH_GO_GUI_NO_KEYRING", raising=False)
+    clear_profiles_cache()
+    create_profile("alpha")
+
+    store: dict[tuple[str, str], str] = {("alpha", "api_key"): "secret-alpha"}
+
+    def _clear(p: str, k: str) -> bool:
+        if p == "alpha" and k == "admin_api_key":
+            raise KeyboardInterrupt("simulated interrupt during cleanup")
+        store.pop((p, k), None)
+        return True
+
+    monkeypatch.setattr(
+        SecretStore,
+        "_get_secret_strict",
+        staticmethod(lambda p, k: store.get((p, k), "")),
+    )
+    monkeypatch.setattr(
+        SecretStore,
+        "get_secret",
+        staticmethod(lambda p, k: store.get((p, k), "")),
+    )
+    monkeypatch.setattr(
+        SecretStore,
+        "set_secret",
+        staticmethod(lambda p, k, v: (store.__setitem__((p, k), v), True)[1]),
+    )
+    monkeypatch.setattr(SecretStore, "clear_secret", staticmethod(_clear))
+
+    with pytest.raises(KeyboardInterrupt):
+        rename_profile("alpha", "beta")
+
+    names = [p.name for p in list_profiles()]
+    assert "beta" in names
+    assert store.get(("beta", "api_key")) == "secret-alpha"
+
+
+def test_rename_profile_reconciles_committed_index_on_interrupt(tmp_path, monkeypatch):
+    from core import profile_manager as pm
+    from core.config_manager import SecretStore
+    from core.profile_manager import list_profiles
+
+    cfg_dir = tmp_path / "cfg"
+    monkeypatch.setenv("IMMICH_GO_GUI_CONFIG", str(cfg_dir / "config.toml"))
+    monkeypatch.delenv("IMMICH_GO_GUI_NO_KEYRING", raising=False)
+    clear_profiles_cache()
+    create_profile("alpha")
+
+    store: dict[tuple[str, str], str] = {("alpha", "api_key"): "secret-alpha"}
+    monkeypatch.setattr(
+        SecretStore,
+        "_get_secret_strict",
+        staticmethod(lambda p, k: store.get((p, k), "")),
+    )
+    monkeypatch.setattr(
+        SecretStore,
+        "get_secret",
+        staticmethod(lambda p, k: store.get((p, k), "")),
+    )
+    monkeypatch.setattr(
+        SecretStore,
+        "set_secret",
+        staticmethod(lambda p, k, v: (store.__setitem__((p, k), v), True)[1]),
+    )
+    monkeypatch.setattr(
+        SecretStore,
+        "clear_secret",
+        staticmethod(lambda p, k: (store.pop((p, k), None), True)[1]),
+    )
+
+    real_save = pm._save_profiles_index
+    calls = {"n": 0}
+
+    def _interrupt_after_commit(idx: dict) -> None:
+        real_save(idx)
+        calls["n"] += 1
+        if calls["n"] == 1:
+            raise KeyboardInterrupt("interrupted right after atomic replace")
+
+    monkeypatch.setattr(pm, "_save_profiles_index", _interrupt_after_commit)
+
+    with pytest.raises(KeyboardInterrupt):
+        rename_profile("alpha", "beta")
+
+    names = [p.name for p in list_profiles()]
+    assert "alpha" in names
+    assert "beta" not in names
+    assert profile_dir("alpha").exists()
+    assert not profile_dir("beta").exists()
+    assert store.get(("alpha", "api_key")) == "secret-alpha"
+
+
+def test_rename_profile_restores_rebased_history_on_interrupt(tmp_path, monkeypatch):
+    from core import run_history as rh
+    from core.models import RunRecord, RunStatus
+
+    cfg_dir = tmp_path / "cfg"
+    monkeypatch.setenv("IMMICH_GO_GUI_CONFIG", str(cfg_dir / "config.toml"))
+    monkeypatch.setenv("IMMICH_GO_GUI_NO_KEYRING", "1")
+    clear_profiles_cache()
+    create_profile("alpha")
+    profile_config_path("alpha").write_text(
+        '[secrets]\nprovider = "config"\n', encoding="utf-8"
+    )
+    profile_secrets_path("alpha").write_text(
+        'api_key = "k"\nadmin_api_key = "ak"\n', encoding="utf-8"
+    )
+
+    runs_dir = rh.profile_runs_dir("alpha")
+    runs_dir.mkdir(parents=True, exist_ok=True)
+    log_file = runs_dir / "r1.log"
+    log_file.write_text("hello transcript", encoding="utf-8")
+    rec = RunRecord(
+        run_id="r1",
+        profile_name="alpha",
+        tab_key="upload-folder",
+        dry_run=True,
+        display_command="immich-go upload from-folder --dry-run /p",
+        status=RunStatus.SUCCEEDED,
+        exit_code=0,
+        started_at="2026-01-01T00:00:00+00:00",
+        finished_at="2026-01-01T00:00:01+00:00",
+        log_path=str(log_file),
+    )
+    rh.upsert_run_record(rec)
+
+    real_rebase = rh.rebase_run_history_profile
+    calls = {"n": 0}
+
+    def _interrupt_after_rebase(old_n: str, new_n: str) -> None:
+        real_rebase(old_n, new_n)
+        calls["n"] += 1
+        if calls["n"] == 1:
+            raise KeyboardInterrupt("interrupted after history rebase")
+
+    monkeypatch.setattr(rh, "rebase_run_history_profile", _interrupt_after_rebase)
+
+    with pytest.raises(KeyboardInterrupt):
+        rename_profile("alpha", "beta")
+
+    restored = rh.load_run_history("alpha")
+    assert len(restored) == 1
+    assert restored[0].profile_name == "alpha"
+    assert restored[0].log_path == str(log_file)
+    assert rh.read_run_log(restored[0]) == "hello transcript"
+
+
+def test_file_backed_profile_copy_and_rename_without_admin_key_no_keyring(
+    tmp_path, monkeypatch
+):
+    cfg_dir = tmp_path / "cfg"
+    monkeypatch.setenv("IMMICH_GO_GUI_CONFIG", str(cfg_dir / "config.toml"))
+    monkeypatch.setenv("IMMICH_GO_GUI_NO_KEYRING", "1")
+    monkeypatch.delenv("IMMICH_GO_GUI_API_KEY", raising=False)
+    monkeypatch.delenv("IMMICH_GO_GUI_ADMIN_API_KEY", raising=False)
+    clear_profiles_cache()
+
+    create_profile("p1")
+    profile_config_path("p1").write_text(
+        '[secrets]\nprovider = "config"\n', encoding="utf-8"
+    )
+    profile_secrets_path("p1").write_text('api_key = "only-api"\n', encoding="utf-8")
+
+    monkeypatch.setattr(
+        SecretStore,
+        "copy_secrets",
+        staticmethod(lambda _s, _d: (_ for _ in ()).throw(AssertionError("called"))),
+    )
+
+    create_profile("p1_dup", copy_from="p1")
+    assert profile_secrets_path("p1_dup").read_text(encoding="utf-8") == (
+        'api_key = "only-api"\n'
+    )
+    rename_profile("p1_dup", "p1_renamed")
+    assert profile_dir("p1_renamed").exists()
+    assert not profile_dir("p1_dup").exists()
+
+
+def test_archive_immich_preflight_respects_from_skip_ssl_override(monkeypatch):
+    from core.network import ConnectionTestResult, check_preflight_server_connection
+
+    calls: list[tuple[str, bool]] = []
+
+    def _fake_test(url, api_key, *, skip_ssl=False, timeout=3.0, allow_local=True):
+        calls.append((url, skip_ssl))
+        return ConnectionTestResult(ok=True, message="ok")
+
+    monkeypatch.setattr("core.network.test_immich_connection", _fake_test)
+
+    cfg = {"server": "https://src.example", "api_key": "sk", "skip-ssl": True}
+    check_preflight_server_connection(
+        "archive-immich",
+        cfg,
+        {"write-to": "/out"},
+        advanced_state={"from-skip-ssl": {"enabled": True, "value": False}},
+    )
+    assert calls == [("https://src.example", False)]
+
+    calls.clear()
+    check_preflight_server_connection(
+        "archive-immich",
+        {**cfg, "skip-ssl": False},
+        {"write-to": "/out"},
+        advanced_state={"from-skip-ssl": {"enabled": True, "value": True}},
+    )
+    assert calls == [("https://src.example", True)]
+
+
+def test_immich_to_immich_advanced_from_skip_ssl_false_no_conflict_or_warning():
+    from core.command_builder import build_plan_from_state
+
+    cfg = {"server": "https://dest.example", "api_key": "dk", "skip-ssl": True}
+    for tab_key, tab_state in [
+        ("archive-immich", {"write-to": "/out"}),
+        (
+            "upload-immich",
+            {"from-server": "https://src.example", "from-api-key": "sk"},
+        ),
+    ]:
+        plan = build_plan_from_state(
+            tab_key=tab_key,
+            config_state=cfg,
+            tab_state=tab_state,
+            advanced_state={"from-skip-ssl": {"enabled": True, "value": False}},
+        )
+        assert "--from-skip-verify-ssl" not in plan.argv
+        assert "--from-skip-verify-ssl=false" in plan.argv
+        assert not any("Source SSL verification" in w for w in plan.warnings)
+
+        plan_true = build_plan_from_state(
+            tab_key=tab_key,
+            config_state=cfg,
+            tab_state=tab_state,
+            advanced_state={"from-skip-ssl": {"enabled": True, "value": True}},
+        )
+        assert plan_true.argv.count("--from-skip-verify-ssl") == 1
+        assert sum("Source SSL verification" in w for w in plan_true.warnings) == 1
+
+
+def test_create_profile_reconciles_committed_index_on_interrupt(tmp_path, monkeypatch):
+    from core import profile_manager as pm
+    from core.profile_manager import list_profiles
+
+    cfg_dir = tmp_path / "cfg"
+    monkeypatch.setenv("IMMICH_GO_GUI_CONFIG", str(cfg_dir / "config.toml"))
+    monkeypatch.setenv("IMMICH_GO_GUI_NO_KEYRING", "1")
+    clear_profiles_cache()
+
+    create_profile("src")
+    profile_config_path("src").write_text(
+        '[secrets]\nprovider = "config"\n', encoding="utf-8"
+    )
+    profile_secrets_path("src").write_text('api_key = "src-key"\n', encoding="utf-8")
+
+    real_save = pm._save_profiles_index
+    calls = {"n": 0}
+
+    def _interrupt_after_commit(idx: dict) -> None:
+        real_save(idx)
+        calls["n"] += 1
+        if calls["n"] == 1:
+            raise KeyboardInterrupt("interrupted after index commit")
+
+    monkeypatch.setattr(pm, "_save_profiles_index", _interrupt_after_commit)
+
+    with pytest.raises(KeyboardInterrupt):
+        create_profile("dst", copy_from="src")
+
+    names = [p.name for p in list_profiles()]
+    assert "dst" not in names
+    assert not profile_secrets_path("dst").exists()
+    # Retrying must succeed instead of failing with duplicate profile name
+    create_profile("dst", copy_from="src")
+    assert "dst" in [p.name for p in list_profiles()]
+    assert profile_secrets_path("dst").read_text(encoding="utf-8") == (
+        'api_key = "src-key"\n'
+    )
+
+
+def test_create_profile_aborts_if_dst_secret_snapshot_fails(tmp_path, monkeypatch):
+    from core.config_manager import SecretStore
+
+    cfg_dir = tmp_path / "cfg"
+    monkeypatch.setenv("IMMICH_GO_GUI_CONFIG", str(cfg_dir / "config.toml"))
+    monkeypatch.delenv("IMMICH_GO_GUI_NO_KEYRING", raising=False)
+    clear_profiles_cache()
+    create_profile("src")
+
+    monkeypatch.setattr(
+        SecretStore,
+        "_get_secret_strict",
+        staticmethod(
+            lambda _p, _k: (_ for _ in ()).throw(RuntimeError("keyring read"))
+        ),
+    )
+    copied = {"called": False}
+    monkeypatch.setattr(
+        SecretStore,
+        "copy_secrets",
+        staticmethod(lambda _s, _d: (copied.__setitem__("called", True), True)[1]),
+    )
+
+    with pytest.raises(RuntimeError, match="Failed to snapshot destination secrets"):
+        create_profile("dst", copy_from="src")
+    assert copied["called"] is False
+    assert not profile_dir("dst").exists()
+
+
+def test_rename_profile_reload_interrupt_does_not_report_new_name(
+    tmp_path, monkeypatch
+):
+    from core import profile_manager as pm
+    from core.profile_manager import ProfileRenamePartialError
+
+    cfg_dir = tmp_path / "cfg"
+    monkeypatch.setenv("IMMICH_GO_GUI_CONFIG", str(cfg_dir / "config.toml"))
+    monkeypatch.setenv("IMMICH_GO_GUI_NO_KEYRING", "1")
+    clear_profiles_cache()
+    create_profile("alpha")
+    profile_config_path("alpha").write_text(
+        '[secrets]\nprovider = "config"\n', encoding="utf-8"
+    )
+    profile_secrets_path("alpha").write_text('api_key = "k"\n', encoding="utf-8")
+
+    save_failed = {"yes": False}
+
+    def _fail_save(_idx: dict) -> None:
+        save_failed["yes"] = True
+        raise OSError("save failed before replace")
+
+    monkeypatch.setattr(pm, "_save_profiles_index", _fail_save)
+    real_load = pm._load_profiles_index
+
+    def _interrupt_recovery_reload(*, force_reload: bool = False):
+        if force_reload and save_failed["yes"]:
+            raise KeyboardInterrupt("interrupted during recovery reload")
+        return real_load(force_reload=force_reload)
+
+    monkeypatch.setattr(pm, "_load_profiles_index", _interrupt_recovery_reload)
+
+    with pytest.raises(OSError, match="save failed before replace") as exc_info:
+        rename_profile("alpha", "beta")
+    assert not isinstance(exc_info.value, ProfileRenamePartialError)
+    assert profile_dir("alpha").exists()
+    assert not profile_dir("beta").exists()
+
+
+def test_linux_ssid_iwconfig_embedded_quote(monkeypatch):
+    import subprocess
+
+    from core.network_awareness import _get_ssid_linux
+
+    def _fake_run(cmd, **_k):
+        if cmd[0] == "nmcli":
+            return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
+        return subprocess.CompletedProcess(
+            cmd,
+            0,
+            stdout='wlan0     IEEE 802.11  ESSID:"Home\\"Guest"  Nickname:"x"\n',
+            stderr="",
+        )
+
+    monkeypatch.setattr("core.network_awareness.subprocess.run", _fake_run)
+    assert _get_ssid_linux() == 'Home\\"Guest'
+
+    def _fake_run_unescaped(cmd, **_k):
+        if cmd[0] == "nmcli":
+            return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
+        return subprocess.CompletedProcess(
+            cmd,
+            0,
+            stdout='wlan0     IEEE 802.11  ESSID:"Home"Guest"  Nickname:"x"\n',
+            stderr="",
+        )
+
+    monkeypatch.setattr("core.network_awareness.subprocess.run", _fake_run_unescaped)
+    assert _get_ssid_linux() == 'Home"Guest'

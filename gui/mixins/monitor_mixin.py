@@ -13,6 +13,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from PySide6.QtCore import QObject, QTimer, Signal
+from PySide6.QtWidgets import QMessageBox
 
 if TYPE_CHECKING:
     from core.activity_monitor import ActivityMonitor
@@ -336,12 +337,23 @@ class MonitorMixin:
         """Apply monitor config to background services without losing queued events."""
         watcher = getattr(self, "_watcher", None)
         if not self.monitor_config.monitor_enabled:
+            self._network_check_gen = getattr(self, "_network_check_gen", 0) + 1
             if hasattr(self, "_activity_monitor") and self._activity_monitor:
                 self._activity_monitor.stop()
                 self._activity_monitor = None
-            if getattr(self, "_activity_pause_reason", None):
+            if getattr(self, "_activity_pause_reason", None) or getattr(
+                self, "_network_pause_reason", None
+            ):
+                was_network_paused = bool(getattr(self, "_network_pause_reason", None))
                 self._activity_pause_reason = None
-                self._sync_auto_pause_state()
+                self._network_pause_reason = None
+                rs = getattr(self, "_monitor_runner_state", None)
+                if was_network_paused and rs is not None and rs.get_running():
+                    # Keep an active network-paused upload paused once periodic
+                    # network checks stop.
+                    self._auto_pause_reason = None
+                else:
+                    self._sync_auto_pause_state()
             self._scheduler_timer.stop()
             self._network_timer.stop()
             if hasattr(self, "_retry_timer"):
@@ -397,8 +409,25 @@ class MonitorMixin:
         self.monitor_config.monitor_enabled = enabled
         if hasattr(self, "_save_monitor_state"):
             saved = self._save_monitor_state()
-            if not enabled and saved is False:
-                self._configure_monitor_activation()
+            if saved is False:
+                if enabled:
+                    self.monitor_config.monitor_enabled = False
+                    if getattr(
+                        self, "_is_monitor_tab_built", lambda: False
+                    )() and hasattr(self, "monitor_enabled_check"):
+                        self.monitor_enabled_check.blockSignals(True)
+                        self.monitor_enabled_check.setChecked(False)
+                        self.monitor_enabled_check.blockSignals(False)
+                    if hasattr(self, "_sync_tray_minimize"):
+                        self._sync_tray_minimize()
+                else:
+                    self._configure_monitor_activation()
+                    QMessageBox.warning(
+                        self,
+                        "Save Failed",
+                        "Monitoring has been stopped for this session, but the "
+                        "setting could not be saved and may re-enable after restart.",
+                    )
         else:
             self._save_monitor_config()
             self._configure_monitor_activation()
@@ -410,6 +439,7 @@ class MonitorMixin:
         check_status reports BLOCKED_OFFLINE regardless of policy.
         """
         self._network_timer.start()
+        QTimer.singleShot(0, self._on_network_tick)
 
     # ── Watcher Callback ───────────────────────────────────
 
@@ -418,24 +448,12 @@ class MonitorMixin:
         if not files or self._is_monitor_inactive():
             return
         signals = getattr(self, "_monitor_signals", None)
-        if self._auto_pause_reason:
-            if signals is not None:
-                try:
-                    signals.log_entry.emit(
-                        "",
-                        f"Deferred {len(files)} changed files (paused: {self._auto_pause_reason})",
-                        "warn",
-                    )
-                except RuntimeError:
-                    pass
-            return
-
-        if signals is not None:
+        if self._auto_pause_reason and signals is not None:
             try:
                 signals.log_entry.emit(
                     "",
-                    f"File watcher detected {len(files)} changed files — queuing upload",
-                    "info",
+                    f"Deferred {len(files)} changed files (paused: {self._auto_pause_reason})",
+                    "warn",
                 )
             except RuntimeError:
                 pass
@@ -462,6 +480,16 @@ class MonitorMixin:
             or owner_profile != profile
         ):
             return
+
+        if not self._auto_pause_reason and signals is not None:
+            try:
+                signals.log_entry.emit(
+                    "",
+                    f"File watcher detected {len(files)} changed files — queuing upload",
+                    "info",
+                )
+            except RuntimeError:
+                pass
 
         by_folder: defaultdict[str, list[str]] = defaultdict(list)
         for f in files:
@@ -493,12 +521,16 @@ class MonitorMixin:
                 folder_state = state.get_folder_state(folder)
                 folder_state.pending_files.extend(folder_files)
             MonitorStateStore.save(state, owner_profile)
+            paused_now = bool(self._auto_pause_reason)
+            if paused_now:
+                self._pending_watcher_run = True
 
         # The debounce callback runs on threading.Timer's worker thread.
         # Request the run through a Qt signal so _start_run executes on the
         # GUI thread rather than mutating widgets from the watcher thread.
         if (
-            signals is not None
+            not paused_now
+            and signals is not None
             and not self._is_monitor_inactive()
             and self._monitor_profile_name() == owner_profile
             and self.monitor_state is state
@@ -652,7 +684,12 @@ class MonitorMixin:
         reason = getattr(self, "_network_pause_reason", None) or getattr(
             self, "_activity_pause_reason", None
         )
-        self._auto_pause_reason = reason
+        lock = getattr(self, "_state_lock", None)
+        if lock is not None:
+            with lock:
+                self._auto_pause_reason = reason
+        else:
+            self._auto_pause_reason = reason
         if reason:
             self._pause_uploads(reason)
         else:
@@ -819,24 +856,50 @@ class MonitorMixin:
 
     def _resume_uploads(self) -> None:
         """Resume upload activity."""
-        self._monitor_runner_state.set_paused(False)
-        self._monitor_runner_state.pause_event.set()
+        rs = getattr(self, "_monitor_runner_state", None)
+        if rs is not None:
+            rs.set_paused(False)
+            rs.pause_event.set()
         if self._has_monitor_widget("btn_monitor_pause"):
             self.btn_monitor_pause.setText("Pause")
-        if self._has_monitor_widget("progress_card"):
-            self.progress_card.set_running(
-                self._monitor_runner_state.get_current_folder(),
-                self._monitor_runner_state.get_completed_folders(),
-                self._monitor_runner_state.get_total_folders(),
-            )
-        if (
-            getattr(self, "_pending_retry", False)
-            and not self._auto_pause_reason
-            and self.monitor_config.monitor_enabled
-            and not self._monitor_runner_state.get_running()
-        ):
-            self._pending_retry = False
-            self._start_run(full_rescan=False, trigger="retry")
+        if rs is not None and self._has_monitor_widget("progress_card"):
+            if rs.get_running():
+                self.progress_card.set_running(
+                    rs.get_current_folder(),
+                    rs.get_completed_folders(),
+                    rs.get_total_folders(),
+                )
+            else:
+                self.progress_card.set_idle()
+        if rs is not None:
+            dispatch_trigger: str | None = None
+            lock = getattr(self, "_state_lock", None)
+            if lock is not None:
+                with lock:
+                    if (
+                        not self._auto_pause_reason
+                        and self.monitor_config.monitor_enabled
+                        and not rs.get_running()
+                    ):
+                        if getattr(self, "_pending_watcher_run", False):
+                            self._pending_watcher_run = False
+                            dispatch_trigger = "watcher"
+                        elif getattr(self, "_pending_retry", False):
+                            self._pending_retry = False
+                            dispatch_trigger = "retry"
+            elif (
+                not self._auto_pause_reason
+                and self.monitor_config.monitor_enabled
+                and not rs.get_running()
+            ):
+                if getattr(self, "_pending_watcher_run", False):
+                    self._pending_watcher_run = False
+                    dispatch_trigger = "watcher"
+                elif getattr(self, "_pending_retry", False):
+                    self._pending_retry = False
+                    dispatch_trigger = "retry"
+            if dispatch_trigger is not None:
+                self._start_run(full_rescan=False, trigger=dispatch_trigger)
 
     # ── Run Orchestration ──────────────────────────────────
 
@@ -851,6 +914,8 @@ class MonitorMixin:
         if hasattr(self, "_retry_timer"):
             self._retry_timer.stop()
         self._pending_retry = False
+        if trigger != "retry":
+            self._pending_watcher_run = False
 
         folders = [f for f in self.monitor_config.folders if os.path.isdir(f)]
         if trigger == "retry":
@@ -970,7 +1035,8 @@ class MonitorMixin:
                             except OSError:
                                 pass
                 except OSError as exc:
-                    self._monitor_signals.log_entry.emit(
+                    self._safe_monitor_emit(
+                        "log_entry",
                         "monitor",
                         f"Could not create monitor log directory {default_log_dir}: "
                         f"{exc}; continuing without file logs.",
@@ -1044,7 +1110,8 @@ class MonitorMixin:
                         total_failed_folders,
                     )
 
-                    self._monitor_signals.progress_update.emit(
+                    self._safe_monitor_emit(
+                        "progress_update",
                         os.path.basename(folder) or folder,
                         completed,
                         len(folders),
@@ -1054,7 +1121,8 @@ class MonitorMixin:
                         result.files_errored,
                     )
 
-                    self._monitor_signals.log_entry.emit(
+                    self._safe_monitor_emit(
+                        "log_entry",
                         os.path.basename(folder) or folder,
                         f"Folder complete: {result.message} "
                         f"({result.duration_seconds:.1f}s)",
@@ -1080,8 +1148,9 @@ class MonitorMixin:
                     state.last_run_result = "failure"
                 MonitorStateStore.save(state, profile)
 
-            self._monitor_signals.state_changed.emit("complete")
-            self._monitor_signals.log_entry.emit(
+            self._safe_monitor_emit("state_changed", "complete")
+            self._safe_monitor_emit(
+                "log_entry",
                 "",
                 f"Run complete: {total_uploaded} uploaded, {total_skipped} skipped, "
                 f"{total_failed_folders} folders failed",
@@ -1097,21 +1166,62 @@ class MonitorMixin:
                 max_failed_retry = max((rc for _, rc in eligible), default=0)
                 delay_min = self._compute_retry_delay_minutes(max_failed_retry, cfg)
                 if delay_min is not None:
-                    self._monitor_signals.log_entry.emit(
+                    self._safe_monitor_emit(
+                        "log_entry",
                         "",
                         f"Scheduling retry {max_failed_retry}/{cfg.max_retries} in {delay_min} min",
                         "warn",
                     )
-                    self._monitor_signals.retry_requested.emit(delay_min * 60 * 1000)
+                    self._safe_monitor_emit("retry_requested", delay_min * 60 * 1000)
         except Exception as exc:
             # Never leave rs.running stuck True: any worker-thread failure
             # must release the run lock so future runs can start.
-            self._monitor_signals.log_entry.emit("", f"Run aborted: {exc}", "error")
-            self._monitor_signals.state_changed.emit("complete")
+            self._safe_monitor_emit("log_entry", "", f"Run aborted: {exc}", "error")
+            self._safe_monitor_emit("state_changed", "complete")
         finally:
             rs.set_running(False)
             rs.set_current_file("")
             rs.set_current_folder("")
+            should_dispatch_watcher = False
+            lock = getattr(self, "_state_lock", None)
+            if lock is not None:
+                with lock:
+                    current_owner = getattr(self, "_monitor_state_owner", None)
+                    profile = self._monitor_profile_name()
+                    should_dispatch_watcher = (
+                        bool(getattr(self, "_pending_watcher_run", False))
+                        and cfg.monitor_enabled
+                        and not rs.cancel_event.is_set()
+                        and not self._auto_pause_reason
+                        and not self._is_monitor_inactive()
+                        and (current_owner is None or current_owner == profile)
+                    )
+            else:
+                current_owner = getattr(self, "_monitor_state_owner", None)
+                profile = self._monitor_profile_name()
+                should_dispatch_watcher = (
+                    bool(getattr(self, "_pending_watcher_run", False))
+                    and cfg.monitor_enabled
+                    and not rs.cancel_event.is_set()
+                    and not self._auto_pause_reason
+                    and not self._is_monitor_inactive()
+                    and (current_owner is None or current_owner == profile)
+                )
+            if should_dispatch_watcher:
+                self._safe_monitor_emit("run_requested", False, "watcher")
+
+    def _safe_monitor_emit(self, signal_name: str, *args) -> None:
+        """Emit a monitor signal, ignoring RuntimeError after Qt teardown."""
+        signals = getattr(self, "_monitor_signals", None)
+        if signals is None:
+            return
+        sig = getattr(signals, signal_name, None)
+        if sig is None:
+            return
+        try:
+            sig.emit(*args)
+        except RuntimeError:
+            pass
 
     def _run_single_folder(
         self,
@@ -1155,7 +1265,8 @@ class MonitorMixin:
         # Count pending files for duplicate awareness
         filter_rules = cfg.get_folder_filter(folder)
         pending_count = count_pending_files(folder, since, filter_rules)
-        self._monitor_signals.log_entry.emit(
+        self._safe_monitor_emit(
+            "log_entry",
             os.path.basename(folder) or folder,
             f"Pre-scan: ~{pending_count} files since {since.strftime('%Y-%m-%d')}",
             "info",
@@ -1172,8 +1283,8 @@ class MonitorMixin:
             since_utc=since,
             log_dir=log_dir,
             state=rs,
-            on_log=lambda fk, msg: self._monitor_signals.log_entry.emit(
-                fk, msg, "info"
+            on_log=lambda fk, msg: self._safe_monitor_emit(
+                "log_entry", fk, msg, "info"
             ),
             advanced_state=advanced_state,
             skip_ssl=skip_ssl,

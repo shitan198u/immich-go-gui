@@ -752,3 +752,30 @@ def test_download_file_rejects_redirect_downgrade_and_allows_github_cdn(tmp_path
         assert mock_get.call_args_list[0].kwargs["allow_redirects"] is False
         assert mock_get.call_args_list[1].kwargs["allow_redirects"] is False
     assert dest.read_bytes() == b"abc"
+
+
+def test_handle_appimage_update_result_distinguishes_download_error_from_cancel(gui):
+    statuses: list[tuple[str, str]] = []
+    warnings: list[tuple] = []
+    infos: list[tuple] = []
+    gui._set_app_update_status = lambda msg, state: statuses.append((msg, state))
+
+    with (
+        patch.object(QMessageBox, "warning", lambda *a: warnings.append(a)),
+        patch.object(QMessageBox, "information", lambda *a: infos.append(a)),
+    ):
+        gui._handle_appimage_update_result(
+            AppImageUpdateResult(
+                False, "Download failed or was cancelled.", cancelled=False
+            )
+        )
+        gui._handle_appimage_update_result(
+            AppImageUpdateResult(False, "Update cancelled.", cancelled=True)
+        )
+
+    assert statuses == [
+        ("Update failed — see message", "err"),
+        ("Update cancelled", "default"),
+    ]
+    assert len(warnings) == 1
+    assert len(infos) == 1

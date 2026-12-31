@@ -147,8 +147,11 @@ class AppUpdateMixin:
             self._update_check_signals = signals
 
     def check_for_application_updates(self) -> None:
-        if getattr(self, "_appimage_update_active", False):
+        if getattr(self, "_appimage_update_active", False) or getattr(
+            self, "_update_check_active", False
+        ):
             return
+        self._update_check_active = True
         self._ensure_update_check_worker()
         installed = _gui_version()
         is_dev = not is_parseable_semver(installed) or installed == "dev"
@@ -164,6 +167,7 @@ class AppUpdateMixin:
         )
 
     def _handle_update_check_result(self, release) -> None:
+        self._update_check_active = False
         if getattr(self, "_is_closing", False):
             return
         installed, is_dev = getattr(self, "_pending_update_check", ("dev", True))
@@ -262,7 +266,9 @@ class AppUpdateMixin:
         dialog open (the cancel handler re-shows it) until the worker
         reports back; once inactive, close normally.
         """
-        if getattr(self, "_appimage_update_active", False):
+        if getattr(self, "_appimage_update_active", False) and not getattr(
+            self, "_is_closing", False
+        ):
             self._on_appimage_update_cancel_requested()
             event.ignore()
         else:
@@ -330,10 +336,15 @@ class AppUpdateMixin:
         progress = getattr(self, "_appimage_update_progress", None)
         if progress is not None:
             progress.close()
+            progress.deleteLater()
             self._appimage_update_progress = None
         if hasattr(self, "btn_check_app_updates"):
             self.btn_check_app_updates.setEnabled(True)
         if not result.ok:
+            if getattr(result, "cancelled", False):
+                self._set_app_update_status("Update cancelled", "default")
+                QMessageBox.information(self, "Update Cancelled", result.message)
+                return
             self._set_app_update_status("Update failed — see message", "err")
             QMessageBox.warning(self, "Update Failed", result.message)
             return
@@ -343,10 +354,16 @@ class AppUpdateMixin:
                 self, "Update Complete", "The AppImage was updated."
             )
             return
+        runner_state = getattr(self, "_monitor_runner_state", None)
+        monitor_warning = (
+            "\n\nNote: an active Monitor upload is running and will be cancelled on restart."
+            if runner_state is not None and runner_state.get_running()
+            else ""
+        )
         answer = QMessageBox.question(
             self,
             "Update Complete",
-            f"{result.message}\n\nRestart now to use the new version?",
+            f"{result.message}{monitor_warning}\n\nRestart now to use the new version?",
             QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
         )
         if answer == QMessageBox.StandardButton.Yes:

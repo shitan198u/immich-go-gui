@@ -94,7 +94,7 @@ def appimage_zsync_update_info() -> str:
 
     ``gh-releases-zsync`` (not a pinned ``zsync|<url>``) makes the tool
     resolve ``/releases/latest`` and pick the newest matching asset, so an
-    image built as 1.7.0 can delta-update to 1.8.0. The filename is a
+    image built as 1.8.0 can delta-update to 1.9.0. The filename is a
     glob (``*`` + pattern, sorted newest-first upstream); the ``.zsync``
     asset name is derived by appending ``.zsync`` to the AppImage name.
     Upstream splits ``owner/repo`` into separate components.

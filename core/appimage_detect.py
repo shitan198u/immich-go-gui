@@ -241,6 +241,8 @@ def _elf_section_headers(f) -> tuple[list[_SectionHeader], int]:
     if shnum == 0 or shnum > (file_size - shoff) // shentsize:
         return [], -1
     table_size = shnum * shentsize
+    if table_size > 16 * 1024 * 1024:
+        return [], -1
     f.seek(shoff)
     raw_table = f.read(table_size)
     if len(raw_table) < table_size:

@@ -1053,10 +1053,15 @@ def test_deferred_close_revalidates_configuration(gui, monkeypatch) -> None:
     """Edits made while finalization is pending must not be silently dropped."""
     monkeypatch.setattr(gui, "_pending_close_after_cancel", True)
     monkeypatch.setattr(gui, "_quit_on_deferred_close", True)
-    monkeypatch.setattr(gui, "_force_close", True)
+    monkeypatch.setattr(gui, "_force_close", True, raising=False)
     monkeypatch.setattr(gui, "_pending_restart_command", ["/tmp/new.AppImage"])
     monkeypatch.setattr(gui, "has_unsaved_changes", lambda: True)
     monkeypatch.setattr(gui, "has_unsaved_server_details", lambda: False)
+    monkeypatch.setattr(
+        gui,
+        "_prompt_save_pending_configuration",
+        lambda _ctx: QMessageBox.StandardButton.Save,
+    )
     saved = []
     monkeypatch.setattr(
         gui,

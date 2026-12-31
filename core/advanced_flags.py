@@ -87,7 +87,7 @@ def advanced_flag_args(def_: AdvancedFlagDef, value: Any) -> list[str]:
 
 def _validate_int_flag(def_: AdvancedFlagDef, value: Any) -> str | None:
     """Return a validation error message for an int/duration_minutes flag, or None."""
-    if isinstance(value, bool):
+    if isinstance(value, (bool, float)):
         return f"Invalid {def_.label}: must be an integer."
     try:
         int_val = int(value)

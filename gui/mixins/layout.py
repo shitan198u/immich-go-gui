@@ -22,6 +22,7 @@ from PySide6.QtWidgets import (
 
 from core.profile_manager import active_profile_name
 from gui.widgets import (
+    ElidingLabel,
     NavItem,
     StatusCard,
     SwitchButton,
@@ -588,9 +589,8 @@ class LayoutMixin:
         )
         footer_layout.addWidget(self.btn_view_run)
 
-        self.lbl_footer_status = QLabel("")
+        self.lbl_footer_status = ElidingLabel("", Qt.TextElideMode.ElideRight)
         self.lbl_footer_status.setObjectName("FooterReadiness")
-        self.lbl_footer_status.setWordWrap(False)
         self.lbl_footer_status.setMinimumWidth(0)
         self.lbl_footer_status.setSizePolicy(
             QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred

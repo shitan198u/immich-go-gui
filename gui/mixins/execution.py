@@ -96,6 +96,8 @@ class ExecutionMixin:
             pass
 
         if not os.path.isfile(binary_path) and not self.update_binary():
+            if getattr(self, "_is_closing", False):
+                return
             QMessageBox.critical(
                 self, "Error", "Immich-Go binary is missing or not executable."
             )
@@ -188,23 +190,20 @@ class ExecutionMixin:
                     self._collect_server_snapshot(),
                 )
                 discard_still_applies = current_snapshot == discarded_snapshot
-            # Finalization done: re-validate configuration before any forced
-            # close, so edits made during the wait are not silently dropped
-            # by a successor launch against stale settings — unless the user
-            # explicitly chose Discard for this exact configuration state.
+            # Finalization done: prompt before saving any unconfirmed edits
+            # made during the wait unless the user already chose Discard for
+            # this exact configuration snapshot.
             if not discard_still_applies and (
                 self.has_unsaved_changes() or self.has_unsaved_server_details()
             ):
-                should_save = True
-                if skip_save:
-                    reply = self._prompt_save_pending_configuration("closing")
-                    if reply == QMessageBox.StandardButton.Cancel:
-                        self._pending_close_after_cancel = False
-                        self._pending_restart_command = None
-                        self._quit_on_deferred_close = False
-                        self._force_close = False
-                        return
-                    should_save = reply == QMessageBox.StandardButton.Save
+                reply = self._prompt_save_pending_configuration("closing")
+                if reply == QMessageBox.StandardButton.Cancel:
+                    self._pending_close_after_cancel = False
+                    self._pending_restart_command = None
+                    self._quit_on_deferred_close = False
+                    self._force_close = False
+                    return
+                should_save = reply == QMessageBox.StandardButton.Save
                 if should_save and not self._save_pending_configuration(
                     show_popup=False
                 ):
@@ -218,10 +217,11 @@ class ExecutionMixin:
                     return
             self._pending_close_after_cancel = False
             quit_app = bool(getattr(self, "_quit_on_deferred_close", False))
-            self._quit_on_deferred_close = False
             self._force_close = True
             closed = self.close()
             self._force_close = False
+            if closed or not getattr(self, "_pending_close_after_cancel", False):
+                self._quit_on_deferred_close = False
             if closed:
                 if getattr(self, "_pending_restart_command", None):
                     self._launch_pending_restart()

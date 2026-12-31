@@ -34,7 +34,7 @@ Release Please bumps `pyproject.toml`, `core/version.py`, the manifest, and the 
 
 To recover an incomplete or failed `v*` production tag release, re-run the original tag-push workflow run once fixes are ready — never manually dispatch `workflow_dispatch` against a stable `v*` tag (both `prepare-release` and `scripts/verify_release_assets.py` reject non-prerelease `v*` tags for `--prerelease`).
 
-**Important:** Update `.github/.release-please-manifest.json` when performing manual version bumps so Release Please tracks the correct baseline.
+**Important:** Update `.github/.release-please-manifest.json` when performing manual version bumps so Release Please tracks the correct baseline. On each release PR, also update the `date="YYYY-MM-DD"` attribute on `<release>` in `packaging/linux/immich-go-gui.appdata.xml` and `packaging/linux/immich-go-gui.metainfo.xml` (`scripts/sync_version.py` syncs only the version string and intentionally avoids reading the system clock so CI checks remain deterministic).
 
 Current version is defined in `pyproject.toml` (e.g. `1.7.0`<!-- x-release-please-version -->).
 
@@ -44,7 +44,7 @@ Built with Nuitka (directives embedded at top of `app.py`):
 
 | Platform | Formats |
 |----------|---------|
-| Windows | Setup `.exe`, portable `.exe` |
+| Windows | Setup `.exe`, portable `.zip` |
 | macOS | `.dmg` app bundle |
 | Linux | AppImage (plus `.zsync` update file), `.deb`, `.rpm`, `.tar.gz`, `.flatpak` |
 
@@ -58,11 +58,11 @@ Immich-Go-GUI-{VERSION}-{OS}-{ARCH}.{ext}
 
 Examples:
 
-- `Immich-Go-GUI-1.1.0-Windows-x86_64-Setup.exe`
-- `Immich-Go-GUI-1.1.0-x86_64.AppImage`
+- `Immich-Go-GUI-1.8.0-Windows-x86_64-Setup.exe`
+- `Immich-Go-GUI-1.8.0-x86_64.AppImage`
 
 
-The AppImage is built with `appimagetool -u "gh-releases-zsync|shitan198u|immich-go-gui|latest|Immich-Go-GUI-*-x86_64.AppImage.zsync"` (see `.github/actions/build-and-verify/action.yml`), which embeds update information and generates the `.zsync` file (the build fails if the `.zsync` is missing or empty). The `gh-releases-zsync` scheme (not a pinned `zsync|<url>`) resolves `/releases/latest`, so an image built as 1.7.0 can delta-update to 1.8.0. The publish gate in `scripts/verify_release_assets.py` requires the `.zsync` as a Linux deliverable and includes it in the Linux `SHA256SUMS.txt` manifest, so the AppImage can self-update in place via `appimageupdatetool`.
+The AppImage is built with `appimagetool -u "gh-releases-zsync|shitan198u|immich-go-gui|latest|Immich-Go-GUI-*-x86_64.AppImage.zsync"` (see `.github/actions/build-and-verify/action.yml`), which embeds update information and generates the `.zsync` file (the build fails if the `.zsync` is missing or empty). The `gh-releases-zsync` scheme (not a pinned `zsync|<url>`) resolves `/releases/latest`, so starting with `v1.8.0` (the first release shipping `.zsync`), an image built as `1.8.0` can delta-update to `1.9.0+`. The publish gate in `scripts/verify_release_assets.py` requires the `.zsync` as a Linux deliverable and includes it in the Linux `SHA256SUMS.txt` manifest, so the AppImage can self-update in place via `appimageupdatetool`.
 
 ## Packaging Configs
 

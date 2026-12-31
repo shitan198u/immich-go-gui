@@ -1,6 +1,6 @@
 # Testing
 
-The test suite lives in `tests/` (951 tests across 38 modules) using `pytest` and `pytest-qt`.
+The test suite lives in `tests/` (987 tests across 38 modules) using `pytest` and `pytest-qt`.
 
 ## Running Tests
 
@@ -119,7 +119,9 @@ bash scripts/e2e/dev_immich.sh down    # tear down containers and cache dir
 
 ```bash
 QT_QPA_PLATFORM=offscreen xvfb-run -a uv run python app.py --smoke-test-gui --smoke-screenshot /tmp/smoke.png
-```### CLI Contract Tests
+```
+
+### CLI Contract Tests
 
 `core/cli_contract.py` compares:
 

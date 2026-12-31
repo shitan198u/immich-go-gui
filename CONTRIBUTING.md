@@ -109,12 +109,12 @@ docs: document admin API key and job pausing
 
 ## Release Verification Checklist (Maintainers)
 
-Before approving the `production-release` deployment gate in `release.yml` to publish a stable Draft release as `Latest`:
+Before publishing a stable Draft release as `Latest` in GitHub Releases (PR #220 leaves `release.yml` production builds as verified Drafts):
 
-1. Confirm `release-please` PR checks (`✅ Fast Feedback Complete`, including `compiled-smoke-macos` and Linux real E2E) all passed on `master`.
-2. For UI/packaging changes, cut an RC prerelease via **Manual Prerelease** / `release.yml` (`workflow_dispatch`, e.g. `1.6.0-rc1`) and inspect `release-smoke-screenshots-{linux,windows,macos}`.
+1. Confirm `release-please` PR checks (`✅ Fast Feedback Complete`, including macOS smoke and Linux real E2E) all passed on `master`.
+2. For UI/packaging changes, cut an RC prerelease via **Manual Prerelease** / `release.yml` (`workflow_dispatch`, e.g. `1.8.0-rc1`) and inspect `release-smoke-screenshots-{linux,windows,macos}`.
 3. Spot-check the generated Windows Setup `.exe`, macOS `.dmg`, and Linux `.AppImage`/`.deb` on target machines.
-4. Once `finalize-production` reaches `production-release` approval (all 10 assets & SHA256SUMS present in the Draft), approve the deployment to undraft and publish `Latest`.
+4. Once `verify-production-draft` passes (all 12 assets — 9 deliverables plus 3 `SHA256SUMS.txt` manifests — verified inside the Draft), open the Draft URL from the workflow summary and click **Publish release** with **Set as the latest release** checked.
 
 ## Branching policy
 
