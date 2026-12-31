@@ -341,39 +341,35 @@ def test_folder_list_rejects_nonexistent_folder(qapp, tmp_path, monkeypatch):
     assert fl.get_folders() == [str(existing)]
 
 
+def _walk_focus_chain(start, *, visible_only: bool = False):
+    chain = []
+    seen: set[int] = set()
+    cur = start
+    while cur is not None and id(cur) not in seen:
+        seen.add(id(cur))
+        if not visible_only or cur.isVisible():
+            chain.append(cur)
+        cur = cur.nextInFocusChain()
+    return chain
+
+
 def test_upload_tab_focus_chain_reaches_form_controls(gui):
-    from PySide6.QtWidgets import QComboBox, QLineEdit, QPushButton
+    from PySide6.QtWidgets import QComboBox, QLineEdit, QPlainTextEdit, QPushButton
 
-    gui.switch_to_section("upload")
-    gui.show()
-    cur = gui.upload_tabs.tabBar()
-    visited = []
-    for _ in range(15):
-        visited.append(cur)
-        nxt = cur.nextInFocusChain()
-        if nxt is None or nxt is gui.upload_tabs.tabBar():
-            break
-        cur = nxt
-
-    assert any(isinstance(w, QLineEdit) for w in visited)
-    assert any(isinstance(w, QPushButton) for w in visited)
-    assert any(isinstance(w, QComboBox) for w in visited)
-
-    # Google Takeout's DroppablePlainTextEdit must precede browse buttons
-    from PySide6.QtWidgets import QPlainTextEdit
-
+    was_visible = gui.isVisible()
     prev_idx = gui.upload_tabs.currentIndex()
     try:
+        gui.switch_to_section("upload")
+        gui.show()
+        visited = _walk_focus_chain(gui.upload_tabs.tabBar(), visible_only=True)
+
+        assert any(isinstance(w, QLineEdit) for w in visited)
+        assert any(isinstance(w, QPushButton) for w in visited)
+        assert any(isinstance(w, QComboBox) for w in visited)
+
+        # Google Takeout's DroppablePlainTextEdit must precede browse buttons
         gui.upload_tabs.setCurrentIndex(1)
-        cur = gui.upload_tabs.tabBar()
-        takeout_visited = []
-        for _ in range(40):
-            if cur.isVisible():
-                takeout_visited.append(cur)
-            nxt = cur.nextInFocusChain()
-            if nxt is None or nxt is gui.upload_tabs.tabBar():
-                break
-            cur = nxt
+        takeout_visited = _walk_focus_chain(gui.upload_tabs.tabBar(), visible_only=True)
         first_editor = next(
             (i for i, w in enumerate(takeout_visited) if isinstance(w, QPlainTextEdit)),
             None,
@@ -387,6 +383,8 @@ def test_upload_tab_focus_chain_reaches_form_controls(gui):
         assert first_editor < first_btn
     finally:
         gui.upload_tabs.setCurrentIndex(prev_idx)
+        if not was_visible:
+            gui.hide()
 
 
 def test_standalone_breadcrumbs_capitalized(gui):
@@ -421,14 +419,7 @@ def test_advanced_rows_precede_footer_in_tab_order(gui):
         sample_row = next(
             r for r in adv_rows.values() if getattr(r, "value_widget", None) is not None
         )
-        chain = []
-        cur = gui.upload_tabs.tabBar()
-        for _ in range(500):
-            chain.append(cur)
-            nxt = cur.nextInFocusChain()
-            if nxt is None or nxt is gui.upload_tabs.tabBar():
-                break
-            cur = nxt
+        chain = _walk_focus_chain(gui.upload_tabs.tabBar())
         assert sample_row.enable in chain
         assert sample_row.value_widget in chain
         assert gui.btn_run in chain
