@@ -359,6 +359,35 @@ def test_upload_tab_focus_chain_reaches_form_controls(gui):
     assert any(isinstance(w, QPushButton) for w in visited)
     assert any(isinstance(w, QComboBox) for w in visited)
 
+    # Google Takeout's DroppablePlainTextEdit must precede browse buttons
+    from PySide6.QtWidgets import QPlainTextEdit
+
+    prev_idx = gui.upload_tabs.currentIndex()
+    try:
+        gui.upload_tabs.setCurrentIndex(1)
+        cur = gui.upload_tabs.tabBar()
+        takeout_visited = []
+        for _ in range(40):
+            if cur.isVisible():
+                takeout_visited.append(cur)
+            nxt = cur.nextInFocusChain()
+            if nxt is None or nxt is gui.upload_tabs.tabBar():
+                break
+            cur = nxt
+        first_editor = next(
+            (i for i, w in enumerate(takeout_visited) if isinstance(w, QPlainTextEdit)),
+            None,
+        )
+        first_btn = next(
+            (i for i, w in enumerate(takeout_visited) if isinstance(w, QPushButton)),
+            None,
+        )
+        assert first_editor is not None
+        assert first_btn is not None
+        assert first_editor < first_btn
+    finally:
+        gui.upload_tabs.setCurrentIndex(prev_idx)
+
 
 def test_standalone_breadcrumbs_capitalized(gui):
     gui.switch_to_section("configuration")

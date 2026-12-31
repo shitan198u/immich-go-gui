@@ -245,7 +245,10 @@ class LayoutMixin:
                     if w.focusPolicy() != Qt.FocusPolicy.NoFocus
                     and w.isEnabled()
                     and w.objectName() != "qt_scrollarea_viewport"
-                    and not w.inherits("QAbstractScrollArea")
+                    and (
+                        w.inherits("QPlainTextEdit")
+                        or not w.inherits("QAbstractScrollArea")
+                    )
                     and w.window() is win
                 ]
                 if focusable:
