@@ -5,6 +5,18 @@ All notable changes to the Immich-Go GUI project will be documented in this file
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.8.1](https://github.com/shitan198u/immich-go-gui/compare/v1.8.0...v1.8.1) (2027-01-02)
+
+
+### 📚 Documentation
+
+* link upstream immich-go API key permissions and clarify API-only access ([#226](https://github.com/shitan198u/immich-go-gui/issues/226)) ([a58e711](https://github.com/shitan198u/immich-go-gui/commit/a58e7110c96debc2e4e037380b9ff09f1ede2c2a))
+
+
+### 🔧 Refactoring & Architecture
+
+* post-v1.8.0 cleanup and consolidation (phases 1–6) ([#223](https://github.com/shitan198u/immich-go-gui/issues/223)) ([80701c4](https://github.com/shitan198u/immich-go-gui/commit/80701c49964a4127608557df39b11c8b8262d6f3))
+
 ## [1.8.0](https://github.com/shitan198u/immich-go-gui/compare/v1.7.0...v1.8.0) (2026-12-31)
 
 **v1.8.0** adds AppImage in-place self-updates, completes a repo-wide security and reliability hardening sweep, fixes Flatpak tray/notification permissions, modernizes the docs site, and ships live E2E UI/UX polish across every screen. Tested with `immich-go 0.32.0` and verified with **993 tests across 38 modules**.
