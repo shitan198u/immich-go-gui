@@ -51,7 +51,7 @@ On first launch, the GUI can automatically download a compatible `immich-go` bin
 
 1. **Open the Config tab** (sidebar, gear icon).
 2. **Enter your Immich server URL** (e.g. `https://photos.example.com`).
-3. **Enter your API key** — stored in your OS keychain, not in plain config files.
+3. **Enter your API key** — stored in your OS keychain, not in plain config files. See upstream [`immich-go` API Permissions](https://github.com/simulot/immich-go/blob/main/docs/installation.md#api-permissions) for the required scopes.
 4. Click **Test Connection** — fix URL/key/SSL issues before a long job.
 5. (Optional) Enter an **Admin API key** if you want Immich background jobs paused during uploads. Without it, the GUI auto-disables job pausing. See [Configuration](configuration.md#admin-api-key-and-job-pausing).
 6. Confirm an immich-go binary is installed (Config tab can download **0.32.0**).

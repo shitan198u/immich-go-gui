@@ -8,9 +8,9 @@ The **Config** tab holds global settings shared across workflow tabs: Immich ser
 |-------|-------------|
 | **Server URL** | Base URL of your Immich instance (e.g. `https://immich.local`). Used by upload tabs, Stack, and Archive from Immich. |
 | **Skip SSL verification** | Bypass TLS certificate validation. Shows an inline warning when enabled. Use only for local/self-signed setups. |
-| **API Key** | Your Immich user API key. Stored in the OS keychain by default — never written to plain TOML. |
+| **API Key** | Your Immich user API key. Stored in the OS keychain by default — never written to plain TOML. Required scopes are defined upstream by [`immich-go` API Permissions](https://github.com/simulot/immich-go/blob/main/docs/installation.md#api-permissions). |
 | **Client Timeout** | How long each HTTP call to Immich may run (minutes). Low values may fail long uploads or archives. Applied globally as `--client-timeout` (and `--from-client-timeout` on Immich-to-Immich tabs). |
-| **Admin API Key** | Optional elevated key. Required only if you want Immich background jobs paused during upload/stack. Also stored in the keyring. |
+| **Admin API Key** | Optional elevated key. Required only if you want Immich background jobs paused during upload/stack (`job.create`, `job.read` in [`immich-go` API Permissions](https://github.com/simulot/immich-go/blob/main/docs/installation.md#api-permissions)). Also stored in the keyring. |
 
 ### Connection Testing and Saving Server Details
 
